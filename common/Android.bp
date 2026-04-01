@@ -19,7 +19,7 @@ rust_proc_macro {
     defaults: ["beto_rust_defaults"],
     crate_root: "pourover_macro/src/lib.rs",
     rustlibs: [
-        "libjni",
+        "libjni_legacy",
         "libnom",
         "libquote",
         "libsyn",
@@ -33,7 +33,7 @@ rust_library_rlib {
     defaults: ["beto_rust_defaults"],
     srcs: ["pourover/src/lib.rs"],
     rustlibs: [
-        "libjni",
+        "libjni_legacy",
     ],
     proc_macros: [
         "libpourover_macro",

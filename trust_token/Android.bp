@@ -39,7 +39,7 @@ rust_ffi_shared {
         "libcoset",
         "libcrypto_provider_default",
         "libhandle_map",
-        "libjni",
+        "libjni_legacy",
         "libtrust_token",
         "libpourover",
     ],
