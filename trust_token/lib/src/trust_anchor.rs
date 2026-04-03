@@ -13,15 +13,16 @@
 // limitations under the License.
 
 use crate::common::get_current_system_time;
-use crate::{common, PublicKey};
+use crate::{common, IntermediateKeyIdentifier, PublicKey};
 use crate::{Seconds, SignatureError};
 use alloc::string::String;
 use alloc::vec::Vec;
 use coset::{cbor, cwt, CborSerializable, CoseError, CoseSign1};
 use crypto_provider::CryptoProvider;
+use thiserror::Error;
 
-const INTERMEDIATE_PUBLIC_KEY_CLAIM_ID: i64 = -11255477;
-const INTERMEDIATE_USAGE_CLAIM_ID: i64 = -11255479;
+pub(crate) const INTERMEDIATE_PUBLIC_KEY_CLAIM_ID: i64 = -11255477;
+pub(crate) const INTERMEDIATE_USAGE_CLAIM_ID: i64 = -11255479;
 
 /// A set of verified intermediate certificates which can be used to verify
 /// the signature of a TrustToken.
@@ -33,13 +34,13 @@ pub struct TrustAnchor {
 /// Represents a verified intermediate certificate containing its claims.
 #[derive(Debug, Clone)]
 
-struct IntermediateCertificate {
+pub struct IntermediateCertificate {
     // TODO: remove
     #[allow(unused)]
     /// Standard Issuer claim (iss, 1). Key identifier of the issuing root.
     issuer: String,
     /// Standard Subject claim (sub, 2). Key identifier for this intermediate.
-    subject: String,
+    subject: IntermediateKeyIdentifier,
     /// Standard Expiration time claim (exp, 4).
     expiration_time: Seconds,
     /// Standard Issued at claim (iat, 6).
@@ -61,7 +62,7 @@ pub enum IntermediateClaim {
     ExpirationTime,
     /// The time of issuance, as a NumericDate value.
     IssuedAt,
-    /// The associated authority public key, encoded as a COSE_Key. This key can either be a signing key or an encryption key, as indicated by the usage field. Since HPKE key representation for COSE has not been standardized, an encryption key for use with the Tink scheme DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_128_GCM is represented as an EC2 public key with the alg and key_ops fields omitted.
+    /// The associated authority public key, encoded as a COSE_Key. This key can either be a signing key or an encryption key, as indicated by the usage field.
     PublicKey,
     /// Indicates what the key is to be used for. See [IntermediateUsage].
     Usage,
@@ -78,46 +79,71 @@ pub enum IntermediateUsage {
 }
 
 /// Error types for TrustAnchor operations
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum TrustAnchorError {
     /// The CoseSign1 payload is missing.
+    #[error("The CoseSign1 payload is missing.")]
     MissingPayload,
+    /// Failed to serialize the payload as a CWT claims set.
+    #[error("Failed to serialize the payload as a CWT claims set: {0}")]
+    CborSerialization(CoseError),
     /// Failed to deserialize the payload as a CWT claims set.
+    #[error("Failed to deserialize the payload as a CWT claims set: {0}")]
     CborDeserialization(CoseError),
     /// A required claim was missing.
+    #[error("A required claim was missing: {0:?}")]
     MissingClaim(IntermediateClaim),
     /// A claim had an unexpected format.
+    #[error("A claim had an unexpected format: {0:?}")]
     InvalidClaimFormat(IntermediateClaim),
     /// The intermediate certificate was not signed by a trust anchor.
+    #[error("The intermediate certificate was not signed by a trust anchor.")]
     SignatureError,
     /// Multiple errors occurred
+    #[error("Multiple errors occurred: {0:?}")]
     ErrorSet(Vec<TrustAnchorError>),
     /// A problem with the root key
+    #[error("A problem with the root key.")]
     RootKeyInvalid,
     /// Verification of a token against the trust anchor failed
+    #[error("Verification of a token against the trust anchor failed: {0:?}")]
     VerificationFailed(VerificationError),
 }
 
 /// Error types verification
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum VerificationError {
     /// No intermediate with a subject that matches the token's issuer was found.
+    #[error("No intermediate with a subject that matches the token's issuer was found.")]
     IntermediateNotFound,
     /// The signature in the token had an invalid format.
+    #[error("The signature in the token had an invalid format.")]
     InvalidSignatureFormat,
     /// The crypto verification failed
+    #[error("The crypto verification failed: {0:?}")]
     VerificationFailed(SignatureError),
     /// The intermediate certificate is not used for signatures.
+    #[error("The intermediate certificate is not used for signatures.")]
     IncorrectKeyUsage,
     /// The token has a missing payload.
+    #[error("The token has a missing payload.")]
     MissingPayload,
     /// The token's payload could not be deserialized.
+    #[error("The token's payload could not be deserialized: {0}")]
     CborDeserialization(CoseError),
     /// The token has a missing issuer claim, so we cannot determine which certificate to use.
+    #[error(
+        "The token has a missing issuer claim, so we cannot determine which certificate to use."
+    )]
     MissingIssuerClaim,
+    /// The token has a invalid issuer claim.
+    #[error("The token has a invalid issuer claim.")]
+    InvalidIssuerClaim,
     /// The current time has passed the expiration time of the cert.
+    #[error("The current time has passed the expiration time of the cert.")]
     ExpiredCertificate,
     /// The issued at time is in the future which is invalid.
+    #[error("The issued at time is in the future which is invalid.")]
     InvalidIssuedAtTime,
 }
 
@@ -195,12 +221,18 @@ impl TrustAnchor {
         let claims = cwt::ClaimsSet::from_slice(payload_bytes)
             .map_err(|e| VerificationError::CborDeserialization(e))?;
 
-        let issuer = claims.issuer.as_ref().ok_or(VerificationError::MissingIssuerClaim)?;
+        let issuer = claims
+            .issuer
+            .as_ref()
+            .ok_or(VerificationError::MissingIssuerClaim)?
+            .as_str()
+            .try_into()
+            .map_err(|_| VerificationError::InvalidIssuerClaim)?;
 
         let intermediate_cert = self
             .intermediates
             .iter()
-            .find(|cert| cert.subject.eq(issuer))
+            .find(|cert| cert.subject.eq(&issuer))
             .ok_or(VerificationError::IntermediateNotFound)?;
 
         intermediate_cert.verify::<C>(encoded_token)?;
@@ -234,6 +266,15 @@ impl TrustAnchor {
 }
 
 impl IntermediateCertificate {
+    /// Constructs an |IntermediateCertificate| from its encoded form.
+    pub fn from_encoded<C: CryptoProvider>(encoded: &[u8]) -> Result<Self, TrustAnchorError> {
+        let cose_sign1 = CoseSign1::from_slice(encoded)
+            .map_err(|err| TrustAnchorError::CborDeserialization(err))?;
+        let payload_bytes = cose_sign1.payload.ok_or(TrustAnchorError::MissingPayload)?;
+        let claims = cwt::ClaimsSet::from_slice(&payload_bytes)?;
+        Self::new::<C>(claims)
+    }
+
     /// Creates a new IntermediateCertificate by extracting required claims.
     /// Returns an error if any required claim is missing or invalid.
     pub(crate) fn new<C>(claims: cwt::ClaimsSet) -> Result<Self, TrustAnchorError>
@@ -242,8 +283,11 @@ impl IntermediateCertificate {
     {
         let issuer =
             claims.issuer.ok_or(TrustAnchorError::MissingClaim(IntermediateClaim::Issuer))?;
-        let subject =
-            claims.subject.ok_or(TrustAnchorError::MissingClaim(IntermediateClaim::Subject))?;
+        let subject = claims
+            .subject
+            .ok_or(TrustAnchorError::MissingClaim(IntermediateClaim::Subject))?
+            .try_into()
+            .map_err(|_| TrustAnchorError::InvalidClaimFormat(IntermediateClaim::Subject))?;
 
         let expiration_time = common::get_timestamp_claim_as_seconds(&claims.expiration_time)
             .ok_or(TrustAnchorError::MissingClaim(IntermediateClaim::ExpirationTime))?;
@@ -269,6 +313,11 @@ impl IntermediateCertificate {
         let usage = IntermediateUsage::try_from(usage_uint)?;
 
         Ok(Self { issuer, subject, expiration_time, issued_at, verifying_key, usage })
+    }
+
+    /// Returns the identifier.
+    pub fn identifier(&self) -> &IntermediateKeyIdentifier {
+        &self.subject
     }
 
     fn verify<C>(&self, token: CoseSign1) -> Result<(), VerificationError>
@@ -323,7 +372,7 @@ mod test {
         let (public_key, _) = generate_key::<CryptoProviderImpl>();
         let expired_cert = IntermediateCertificate {
             issuer: "abcd".into(),
-            subject: "abcd".into(),
+            subject: IntermediateKeyIdentifier::new([0, 1, 2, 3, 4, 5, 6, 7, 8]),
             expiration_time: Seconds(3),
             issued_at: Seconds(1),
             usage: IntermediateUsage::Signing,
@@ -341,7 +390,7 @@ mod test {
         let (public_key, _) = generate_key::<CryptoProviderImpl>();
         let expired_cert = IntermediateCertificate {
             issuer: "abcd".into(),
-            subject: "abcd".into(),
+            subject: IntermediateKeyIdentifier::new([0, 1, 2, 3, 4, 5, 6, 7, 8]),
             expiration_time: Seconds(u32::MAX),
             issued_at: Seconds(u32::MAX),
             usage: IntermediateUsage::Signing,

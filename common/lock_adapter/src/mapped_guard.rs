@@ -95,14 +95,12 @@ where
 
         fn map<'a>(&self, arg: &'a Self::Arg) -> &'a Self::Ret {
             let u = self.0.map(arg);
-            let r = self.1.map(u);
-            r
+            self.1.map(u)
         }
 
         fn map_mut<'a>(&self, arg: &'a mut Self::Arg) -> &'a mut Self::Ret {
             let u = self.0.map_mut(arg);
-            let r = self.1.map_mut(u);
-            r
+            self.1.map_mut(u)
         }
     }
 

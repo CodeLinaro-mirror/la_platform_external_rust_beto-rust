@@ -74,10 +74,7 @@ impl PublicKey {
 
     /// Constructs the public key from a Cose_Key.
     pub fn from_cose_key<C: CryptoProvider>(key: &CoseKey) -> Result<PublicKey, KeyError> {
-        // Since HPKE key representation for COSE has not been standardized, an encryption key for
-        // use with the Tink scheme DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_128_GCM is represented
-        // as an EC2 public key with the alg and key_ops fields omitted.
-        if key.kty != coset::KeyType::Assigned(iana::KeyType::EC2)
+        if key.kty != coset::KeyType::Assigned(iana::KeyType::OKP)
             || key.alg.is_some()
             || !key.key_ops.is_empty()
         {
@@ -123,7 +120,7 @@ impl PublicKey {
 impl From<PublicKey> for CoseKey {
     fn from(key: PublicKey) -> Self {
         CoseKeyBuilder::new()
-            .key_type(iana::KeyType::EC2)
+            .key_type(iana::KeyType::OKP)
             .param(
                 iana::Ec2KeyParameter::Crv as i64,
                 Value::from(iana::EllipticCurve::Ed25519 as u64),
@@ -183,6 +180,7 @@ pub fn generate_key<C: CryptoProvider>() -> (PublicKey, PrivateKey) {
 #[cfg(test)]
 mod test {
     use super::*;
+    use base64::{prelude::BASE64_STANDARD, Engine};
     use crypto_provider_default::CryptoProviderImpl;
 
     #[test]
@@ -207,5 +205,19 @@ mod test {
             PublicKey::from_bytes::<CryptoProviderImpl>(&public_key.clone().to_bytes())?
         );
         Ok(())
+    }
+
+    #[test]
+    fn test_parse_device_root_key() -> Result<(), KeyError> {
+        const KEY: &[u8] = b"owEBIAYhWCDiPYeS2gXsjBBU1+8CrU1C3aARTGh9J+bhP6UNIX9QtQ==";
+        let cose_key = CoseKey::from_slice(&BASE64_STANDARD.decode(KEY).unwrap()).unwrap();
+        PublicKey::from_cose_key::<CryptoProviderImpl>(&cose_key).map(|_| ())
+    }
+
+    #[test]
+    fn test_parse_server_root_key() -> Result<(), KeyError> {
+        const KEY: &[u8] = b"owEBIAYhWCAFFACH5Qw4GHbD/JzceGYDjc/QeCMVV/wwrfEkUYZOpg==";
+        let cose_key = CoseKey::from_slice(&BASE64_STANDARD.decode(KEY).unwrap()).unwrap();
+        PublicKey::from_cose_key::<CryptoProviderImpl>(&cose_key).map(|_| ())
     }
 }

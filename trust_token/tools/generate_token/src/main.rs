@@ -97,16 +97,11 @@ fn main() -> Result<()> {
         .expiration_time(trust_token::Seconds(args.exp))
         .issued_at(trust_token::Seconds(args.iat))
         .policy(args.policy)
-        .public_key(
-            PublicKey::from_bytes::<CryptoProviderImpl>(&args.subject_public_key)
-                .expect("the key should be valid"),
-        );
+        .public_key(PublicKey::from_bytes::<CryptoProviderImpl>(&args.subject_public_key)?);
     if let Some(hash) = args.encrypted_identity_hash {
         builder = builder.encrypted_identity_hash(trust_token::EncryptedIdentityHash(hash));
     }
-    let token = builder
-        .build::<CryptoProviderImpl>()
-        .map_err(|e| anyhow!("Failed to build token: {:?}", e))?;
+    let token = builder.build::<CryptoProviderImpl>()?;
 
     // --- Sign TrustToken ---
     let pem_content = fs::read_to_string(&args.key_pem).context("Read key-pem")?;
@@ -115,7 +110,7 @@ fn main() -> Result<()> {
         .map_err(|e| anyhow!("Failed to parse key PEM: {}", e))
         .and_then(|key| {
             PrivateKey::from_bytes(key.as_bytes(), &RawPrivateKeyPermit::default())
-                .map_err(|e| anyhow!("Invalid key: {}", e))
+                .map_err(anyhow::Error::from)
         })?;
     let signed_token = token
         .sign::<CryptoProviderImpl>(&signing_key)

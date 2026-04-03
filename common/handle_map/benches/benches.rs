@@ -14,7 +14,7 @@
 
 #![allow(missing_docs, unused_results, clippy::unwrap_used)]
 
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, black_box, criterion_group, criterion_main};
 use handle_map::*;
 use std::sync::Arc;
 use std::thread;
@@ -274,8 +274,13 @@ fn read_and_write_contention_multithreaded(
     per_object_rw_count: ReadWriteCount,
     c: &mut Criterion,
 ) {
-    let name = format!("read_and_write_contention_multithreaded(threads: {}, objects: {}, reads/object: {}, writes/object:{})",
-                       num_threads, num_distinct_objects, per_object_rw_count.num_reads, per_object_rw_count.num_writes);
+    let name = format!(
+        "read_and_write_contention_multithreaded(threads: {}, objects: {}, reads/object: {}, writes/object:{})",
+        num_threads,
+        num_distinct_objects,
+        per_object_rw_count.num_reads,
+        per_object_rw_count.num_writes
+    );
     // Default to 8 shards, ultimately doesn't matter much since we only ever access a few shards.
     // This needs to be `'static` in order to pass a ref off to `bench_multithreaded`.
     let handle_map = Arc::new(build_handle_map(8));

@@ -19,3 +19,17 @@ default = ["rustcrypto"]
 std = ["crypto_provider_rustcrypto/std"]
 rustcrypto = ["crypto_provider_rustcrypto"]
 boringssl = ["crypto_provider_boringssl"]
+
+[[example]]
+name = "aes_ctr_benchmark"
+required-features = ["std"]
+
+[dev-dependencies]
+clap = { workspace = true, features = ["derive"] }
+hdrhistogram = { workspace = true }
+ctr = { workspace = true }
+aes = { workspace = true }
+subtle = { workspace = true }
+sha2 = { workspace = true }
+rand = { workspace = true }
+rand_ext = { path = "../../presence/rand_ext" }

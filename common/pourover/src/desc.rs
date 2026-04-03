@@ -38,9 +38,9 @@
 #![allow(unsafe_code)]
 
 use jni::{
+    JNIEnv,
     descriptors::Desc,
     objects::{GlobalRef, JClass, JFieldID, JMethodID, JObject, JStaticFieldID, JStaticMethodID},
-    JNIEnv,
 };
 use std::sync::{LockResult, RwLock, RwLockReadGuard};
 

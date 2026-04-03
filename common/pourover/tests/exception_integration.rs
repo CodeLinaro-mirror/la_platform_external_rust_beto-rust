@@ -21,14 +21,14 @@
 )]
 
 use jni::{
+    JNIEnv, JavaVM,
     descriptors::Desc,
     objects::{JObject, JString},
     sys::jint,
-    JNIEnv, JavaVM,
 };
 use pourover::{
     desc::ClassDesc,
-    exception::{null_pointer_exception, runtime_exception, JniResultExt, ThrowableJniResultExt},
+    exception::{JniResultExt, ThrowableJniResultExt, null_pointer_exception, runtime_exception},
 };
 use std::error::Error;
 
@@ -36,7 +36,7 @@ mod common;
 
 use common::foo_class::*;
 
-#[pourover::jni_method(package = "com.example", class = "Foo")]
+#[unsafe(pourover::jni_method(package = "com.example", class = "Foo"))]
 extern "system" fn nativeReturnsInt<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,
@@ -50,11 +50,11 @@ extern "system" fn nativeReturnsInt<'local>(
     .unwrap_or_throw(&mut env)
 }
 
-#[pourover::jni_method(
+#[unsafe(pourover::jni_method(
 package = "com.example",
 class = "Foo",
 panic_returns = JObject::null().into(),
-)]
+))]
 extern "system" fn nativeReturnsObject<'local>(
     _env: JNIEnv<'local>,
     _this: JObject<'local>,

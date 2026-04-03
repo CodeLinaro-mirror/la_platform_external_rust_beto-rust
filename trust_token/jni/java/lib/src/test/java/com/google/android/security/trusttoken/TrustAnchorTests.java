@@ -22,24 +22,25 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-import java.util.Base64;
+import java.io.IOException;
 import java.util.List;
 
 @RunWith(JUnit4.class)
 public final class TrustAnchorTests {
-    static final byte[] ROOT_KEY =
-            Base64.getDecoder()
-                    .decode("owECIAYhWCBvxFYpAr0HqX26+VcNbYzByA+hgDGZGkN5Z4lTvVE0eQ==".getBytes());
-    static final byte[] INTERMEDIATE_CERTIFICATE =
-            Base64.getDecoder()
-                    .decode(
-                            "hEOhASehBE9Bc3ltbWV0cmljRWREU0FYVKYBZlJvb3RDYQJsQVFJREJBVUdCd2dKBBr/////BgE6AKu+tFgoowECIAYhWCApwprQfS8rTVIgP0bX97hALape+sCUd12KoMp6ExLdcDoAq762AVhAx3u65K5sIDFKg77sXAZcBPLFpnhkhZCsGw/z8gEVXtnw8WWssJrifrs5lxE0W3Qide02ys6PYxAFfvyQTsUSBw=="
-                                    .getBytes());
-    static final byte[] TRUST_TOKEN =
-            Base64.getDecoder()
-                    .decode(
-                            "hEOhASehBE9Bc3ltbWV0cmljRWREU0FYa6YBbEFRSURCQVVHQndnSgQa/////wYBOgCrvrRYICoqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqOgCrvrVYIGNjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjOgCrvrMCWEAWF/YwfLiNY3G3O+1Ex/K5hQOSSytBggxGhIx43JT+n/iP5sE7G/rWLEKBFNrGMXFxUMv2NZ8QG6P+W18pGasH"
-                                    .getBytes());
+    static final byte[] ROOT_KEY = testdata("root_1_public");
+    static final byte[] INTERMEDIATE_CERTIFICATE = testdata("root_1_intermediate_1");
+    static final byte[] TRUST_TOKEN = testdata("root_1_intermediate_1_token_1");
+
+    static byte[] testdata(String path) {
+        try {
+            return Thread.currentThread()
+                    .getContextClassLoader()
+                    .getResourceAsStream(path)
+                    .readAllBytes();
+        } catch (IOException e) {
+            return null;
+        }
+    }
 
     @Test
     public void testTrustAnchor_new() {

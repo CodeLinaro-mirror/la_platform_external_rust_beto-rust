@@ -76,9 +76,11 @@ ble = { path = "medium/ble" }
 mdns = {path = "medium/mdns"}
 ip_network = {path = "medium/ip_network"}
 wifi_direct = { path = "medium/wifi_direct" }
+wifi_utilities = { path = "medium/wifi_utilities" }
 common = { path = "common" }
 credential_proto = { path = "identity/credential_proto" }
 identity_common = { path = "identity/common" }
+unified_protocol_common = { path = "unified_protocol/common" }
 identity_codec = { path = "identity/identity_codec" }
 identity_manager = { path = "identity/identity_manager" }
 identity_provider = { path = "identity/identity_provider" }
@@ -89,7 +91,7 @@ crypto_provider_boringssl = { path = "crypto/crypto_provider_boringssl" }
 crypto_provider_rustcrypto = { path = "crypto/crypto_provider_rustcrypto" }
 crypto_provider_stubs = { path = "crypto/crypto_provider_stubs" }
 crypto_provider_test = { path = "crypto/crypto_provider_test" }
-device_info = { path = "device_info" }
+device_info = { path = "../common/device_info" }
 event_loop = { path = "presence/event_loop" }
 np_discovery = { path = "presence/engine/presence_rust" }
 nc = { path = "connections/nc" }
@@ -114,6 +116,7 @@ sink = { path = "presence/sink" }
 test_vector_hkdf = { path = "presence/test_vector_hkdf" }
 
 # from utils workspace
+cfg_blaze = { path = "../common/cfg_blaze" }
 collection_history = { path = "../common/collection_history" }
 handle_map = { path = "../common/handle_map" }
 lock_adapter = { path = "../common/lock_adapter" }
@@ -130,8 +133,12 @@ ph_client = { path = "../common/1p_internal/ph_client" }
 analytics_logger = { path = "../common/1p_internal/clearcut/analytics_logger" }
 clearcut_logger = { path = "../common/1p_internal/clearcut/internal/clearcut_logger" }
 
+# oauth
+oauth = { path = "../common/1p_internal/oauth" }
+
 
 # from crates.io
+bitflags = "2.5.0"
 boring = { version = "4.19.0" }
 rand = { version = "0.8.5", default-features = false }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
@@ -159,14 +166,15 @@ serde_json = { version = "1.0.108", features = [
     "alloc",
 ], default-features = false }
 base64 = "0.22.1"
-bytes = "1.6.0"
+bytes = "1.11.1"
 x25519-dalek = { version = "2.0.0", default-features = false }
 subtle = { version = "2.5.0", default-features = false }
 rand_chacha = { version = "0.3.1", default-features = false }
 p256 = { version = "0.13.2", default-features = false }
 sec1 = "0.7.3"
-protobuf = "=3.7.2"
-protobuf-codegen = "=3.7.2"
+protobuf = "4.33.4-release"
+protobuf-codegen = "4.33.4-release"
+protobuf-well-known-types = "4.33.4-release"
 reqwest = { version = "0.11.22", default-features = false, features = [
     "blocking",
     "rustls-tls",
@@ -229,9 +237,9 @@ derive_fuzztest = "0.1.4"
 derive_fuzztest_macro = "0.1.4"
 async-trait = "0.1.89"
 directories = "5.0.1"
-uuid = { version = "1.11.0", features = ["v4"] }
+uuid = { version = "1.16.0", features = ["v4"] }
 mockall = "0.13.1"
-uniffi = "0.30.0"
+uniffi = "0.31.0"
 async-stream = "0.3.6"
 prost = "0.14.1"
 ascii85 = "0.2.1"
@@ -253,8 +261,8 @@ windows-core = "0.62.2"
 googletest = "0.14.2"
 
 dispatch2 = { version = "0.3.0" }
-objc2 = { version = "0.6.1" }
-objc2-foundation = { version = "0.3.1", features = [
+objc2 = { version = "0.6.2" }
+objc2-foundation = { version = "0.3.2", features = [
     "NSArray",
     "NSData",
     "NSDictionary",
@@ -265,9 +273,10 @@ objc2-foundation = { version = "0.3.1", features = [
     "NSUUID",
     "NSValue",
 ] }
-objc2-core-bluetooth = { version = "0.3.1" }
+objc2-core-bluetooth = { version = "0.3.2" }
 android_logger = "0.15.1"
 num_enum = "0.7.5"
+quiche = "0.24.7"
 
 [workspace.package]
 version = "0.1.0"

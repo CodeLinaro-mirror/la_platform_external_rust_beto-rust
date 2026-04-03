@@ -41,23 +41,31 @@ pub struct TrustToken {
 }
 
 /// Error type for conversion failures.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum TrustTokenError {
     /// The CoseSign1 payload is missing.
+    #[error("the COSE Sign1 payload is missing")]
     MissingPayload,
     /// Failed to deserialize the payload as a CWT claims set.
+    #[error("failed to deserialize the payload as a CWT claims set: {0}")]
     CborDeserialization(CoseError),
     /// A required claim was missing.
+    #[error("a required claim was missing: {0:?}")]
     MissingClaim(TrustTokenClaim),
     /// A claim had an unexpected CBOR type or value.
+    #[error("a claim had an unexpected CBOR type or value: {0:?}")]
     InvalidClaimFormat(TrustTokenClaim),
     /// The issuer had an invalid format.
+    #[error("the issuer had an invalid format: {0}")]
     IntermediateIssuer(IntermediateKeyIdentifierError),
     /// The token was not signed by a trust anchor.
+    #[error("the token was not signed by a trust anchor: {0}")]
     SignatureError(VerificationError),
     /// The token is expired.
+    #[error("the token is expired")]
     Expired,
     /// Error if issued at time is invalid (in the future)
+    #[error("error if issued at time is invalid (in the future)")]
     InvalidIssuedAtTime,
 }
 

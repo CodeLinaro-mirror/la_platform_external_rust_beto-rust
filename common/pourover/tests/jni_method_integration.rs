@@ -21,11 +21,11 @@
 )]
 
 use jni::{
+    JNIEnv, JavaVM,
     descriptors::Desc,
     objects::{JObject, JString},
     signature::{Primitive, ReturnType},
     sys::jint,
-    JNIEnv, JavaVM,
 };
 use std::{
     error::Error,
@@ -39,11 +39,11 @@ use common::foo_class::*;
 static NATIVE_METHOD_CALLED: AtomicBool = AtomicBool::new(false);
 static TEST_PANIC: AtomicBool = AtomicBool::new(false);
 
-#[pourover::jni_method(
+#[unsafe(pourover::jni_method(
 package = "com.example",
 class = "Foo",
 panic_returns = - 1
-)]
+))]
 extern "system" fn nativeReturnsInt<'local>(
     mut env: JNIEnv<'local>,
     this: JObject<'local>,
@@ -60,11 +60,11 @@ extern "system" fn nativeReturnsInt<'local>(
     n * foo_value
 }
 
-#[pourover::jni_method(
+#[unsafe(pourover::jni_method(
 package = "com.example",
 class = "Foo",
 panic_returns = JObject::null().into(),
-)]
+))]
 extern "system" fn nativeReturnsObject<'local>(
     env: JNIEnv<'local>,
     _this: JObject<'local>,

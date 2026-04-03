@@ -72,7 +72,10 @@ if (ENABLE_FUZZ)
         MESSAGE(FATAL_ERROR "fuzzing is only enabed when building with Clang, please set CC and CXX to use clang instead of ${CMAKE_CXX_COMPILER_ID}")
     endif ()
 
+    set(BUILD_TESTING OFF CACHE BOOL "Disable BoringSSL tests" FORCE)
     add_subdirectory(${THIRD_PARTY_DIR}/boringssl boringssl-build)
+    unset(BUILD_TESTING CACHE)
+
     add_subdirectory(${THIRD_PARTY_DIR}/fuzztest fuzztest-build)
     enable_testing()
     include(GoogleTest)

@@ -14,7 +14,7 @@
 
 #![allow(missing_docs)]
 
-use jni::{objects::JObject, JavaVM};
+use jni::{JavaVM, objects::JObject};
 use std::error::Error;
 
 mod common;

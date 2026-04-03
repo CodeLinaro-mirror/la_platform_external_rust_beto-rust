@@ -12,17 +12,23 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use core::any::Any;
-use core::ops::{Deref, DerefMut};
-use lock_adapter::RwLock as _;
-use std::collections::hash_map::Entry::{Occupied, Vacant};
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
-
-use crate::guard::{
-    LookupByHandle, RawReadGuard, RawReadWriteGuard, ReadGuard, ReadWriteGuard, RwLock,
+use core::{
+    any::Any,
+    ops::{Deref, DerefMut},
 };
-use crate::{Handle, HandleNotPresentError};
+use lock_adapter::RwLock as _;
+use std::{
+    collections::{
+        HashMap,
+        hash_map::Entry::{Occupied, Vacant},
+    },
+    sync::atomic::{AtomicU32, Ordering},
+};
+
+use crate::{
+    Handle, HandleNotPresentError,
+    guard::{LookupByHandle, RawReadGuard, RawReadWriteGuard, ReadGuard, ReadWriteGuard, RwLock},
+};
 
 // Bunch o' type aliases to make talking about them much easier in the shard code.
 pub type ShardValue = Box<dyn Any + Send + Sync + 'static>;
@@ -82,7 +88,10 @@ impl Default for HandleMapShard {
 }
 
 impl HandleMapShard {
-    pub fn get(&self, handle: Handle) -> Result<ReadGuard<LookupByHandle>, HandleNotPresentError> {
+    pub fn get(
+        &'_ self,
+        handle: Handle,
+    ) -> Result<ReadGuard<'_, LookupByHandle>, HandleNotPresentError> {
         let map_read_guard = ShardReadWriteLock::read(&self.data);
         let read_only_map_ref = map_read_guard.deref();
         if read_only_map_ref.contains_key(&handle) {
@@ -97,9 +106,9 @@ impl HandleMapShard {
     /// Gets a read-write guard on the entire shard map if an entry for the given
     /// handle exists, but if not, yield [`HandleNotPresentError`].
     fn get_read_write_guard_if_entry_exists(
-        &self,
+        &'_ self,
         handle: Handle,
-    ) -> Result<ShardReadWriteGuard, HandleNotPresentError> {
+    ) -> Result<ShardReadWriteGuard<'_>, HandleNotPresentError> {
         let contains_key = {
             let map_ref = self.data.read();
             map_ref.contains_key(&handle)
@@ -118,9 +127,9 @@ impl HandleMapShard {
     }
 
     pub fn get_mut(
-        &self,
+        &'_ self,
         handle: Handle,
-    ) -> Result<ReadWriteGuard<LookupByHandle>, HandleNotPresentError> {
+    ) -> Result<ReadWriteGuard<'_, LookupByHandle>, HandleNotPresentError> {
         let map_read_write_guard = self.get_read_write_guard_if_entry_exists(handle)?;
         // Expose only the pointed-to object with a mapped read-write guard
         let object_read_write_guard =

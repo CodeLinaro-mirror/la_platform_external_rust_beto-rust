@@ -537,6 +537,19 @@ impl ecdsa::PublicKey for P256EcdsaPublicKeyStubs {
     ) -> Result<(), ecdsa::VerifyError> {
         unimplemented!()
     }
+
+    fn from_compressed_bytes(
+        bytes: &ecdsa::RawP256CompressedKey,
+    ) -> Result<Self, ecdsa::InvalidPublicKeyBytes>
+    where
+        Self: Sized,
+    {
+        unimplemented!()
+    }
+
+    fn to_compressed_bytes(&self) -> ecdsa::RawP256CompressedKey {
+        unimplemented!()
+    }
 }
 
 pub struct P256EcdsaSignatureStubs;
