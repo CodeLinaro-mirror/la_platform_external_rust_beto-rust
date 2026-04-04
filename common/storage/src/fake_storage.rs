@@ -15,6 +15,8 @@
 // limitations under the License.
 //
 
+#[cfg(target_os = "android")]
+use crate::raw_fd_provider::RawFdProvider;
 use crate::{Key, PreferenceKeyValueStorage, StorageError};
 use std::any::Any;
 use std::collections::HashMap;
@@ -48,6 +50,13 @@ impl FakeStorage {
     /// for API compatibility with other storage implementations.
     #[allow(dead_code)]
     pub fn new(_path: PathBuf) -> Self {
+        Self::default()
+    }
+
+    #[allow(dead_code)]
+    #[allow(missing_docs)]
+    #[cfg(target_os = "android")]
+    pub fn new_with_adapter(file_path: PathBuf, raw_fd_provider: Arc<dyn RawFdProvider>) -> Self {
         Self::default()
     }
 }

@@ -22,9 +22,7 @@ use crate::{
             encrypted_section::{
                 EncryptedSectionContents, MicEncryptedSection, SectionIdentityResolutionContents,
             },
-            section::header::{
-                CiphertextExtendedIdentityToken, EncryptedSectionHeader, SectionHeader,
-            },
+            section::header::{EncryptedSectionHeader, SectionHeader},
             DataElementParsingIterator, Section, SectionMic,
         },
         salt::{derive_section_salt, MultiSalt},
@@ -149,30 +147,6 @@ impl<'a> IntermediateSection<'a> {
             })
         }
 
-        fn build_mic_section(
-            adv_header: V1AdvHeader,
-            format_byte: u8,
-            salt: MultiSalt,
-            token: CiphertextExtendedIdentityToken,
-            contents_len: u8,
-            contents: &[u8],
-        ) -> Option<IntermediateSection<'_>> {
-            split_at_mic(contents).map(|(before_mic, mic)| {
-                IntermediateSection::Ciphertext(CiphertextSection::MicEncrypted(
-                    MicEncryptedSection {
-                        contents: EncryptedSectionContents::new(
-                            adv_header,
-                            format_byte,
-                            salt,
-                            token,
-                            contents_len,
-                            before_mic,
-                        ),
-                        mic,
-                    },
-                ))
-            })
-        }
         match section_contents.header {
             SectionHeader::Unencrypted => Some(IntermediateSection::Plaintext(
                 PlaintextSection::new(section_contents.contents),
@@ -182,25 +156,43 @@ impl<'a> IntermediateSection<'a> {
                 let contents = section_contents.contents;
                 let contents_len = section_contents.contents_len;
                 match e {
-                    EncryptedSectionHeader::MicShortSalt { salt, token } => build_mic_section(
-                        adv_header,
-                        format_byte,
-                        salt.into(),
-                        token,
-                        contents_len,
-                        contents,
-                    ),
-                    EncryptedSectionHeader::MicEncrypted { token } => {
+                    EncryptedSectionHeader::MicEncrypted { identity_hint, token } => {
                         let root_salt = adv_header.root_salt()?;
                         let section_salt = derive_section_salt::<C>(&root_salt, section_index)?;
-                        build_mic_section(
-                            adv_header,
-                            format_byte,
-                            MultiSalt::Derived(section_salt),
-                            token,
-                            contents_len,
-                            contents,
-                        )
+                        split_at_mic(contents).map(|(before_mic, mic)| {
+                            IntermediateSection::Ciphertext(CiphertextSection::MicEncrypted(
+                                MicEncryptedSection {
+                                    contents: EncryptedSectionContents::new(
+                                        adv_header,
+                                        format_byte,
+                                        MultiSalt::Derived(section_salt),
+                                        identity_hint,
+                                        token,
+                                        contents_len,
+                                        before_mic,
+                                    ),
+                                    mic,
+                                },
+                            ))
+                        })
+                    }
+                    EncryptedSectionHeader::MicShortSalt { salt, token, identity_hint } => {
+                        split_at_mic(contents).map(|(before_mic, mic)| {
+                            IntermediateSection::Ciphertext(CiphertextSection::MicEncrypted(
+                                MicEncryptedSection {
+                                    contents: EncryptedSectionContents::new(
+                                        adv_header,
+                                        format_byte,
+                                        salt.into(),
+                                        identity_hint,
+                                        token,
+                                        contents_len,
+                                        before_mic,
+                                    ),
+                                    mic,
+                                },
+                            ))
+                        })
                     }
                 }
             }

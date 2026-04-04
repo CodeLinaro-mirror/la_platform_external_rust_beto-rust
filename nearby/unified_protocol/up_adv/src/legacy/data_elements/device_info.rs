@@ -21,7 +21,7 @@ use crate::legacy::data_elements::{
 };
 use crate::legacy::PacketFlavor;
 use crate::private::Sealed;
-use crate::shared_data::{DeviceInfo, DeviceType};
+use crate::shared_data::{DeviceInfo, FormFactor};
 use sink::Sink;
 
 /// Data element holding a [DeviceInfo].
@@ -81,12 +81,13 @@ impl DeserializeDataElement for DeviceInfoDataElement {
         }
 
         let type_and_trunc = de_contents[0];
-        let device_type = DeviceType::from_repr(type_and_trunc & 0b01111111)
-            .ok_or(DataElementDeserializeError::DeserializeError { de_type: Self::DE_TYPE_CODE })?;
+        let form_factor = FormFactor::try_from(type_and_trunc & 0b01111111).map_err(|_| {
+            DataElementDeserializeError::DeserializeError { de_type: Self::DE_TYPE_CODE }
+        })?;
         let name_truncated = (type_and_trunc & 0b10000000) != 0;
         let device_name = &de_contents[1..];
 
-        let device_info = DeviceInfo::try_from((device_type, name_truncated, device_name))
+        let device_info = DeviceInfo::try_from((form_factor, name_truncated, device_name))
             .map_err(|_| DataElementDeserializeError::DeserializeError {
                 de_type: Self::DE_TYPE_CODE,
             })?;

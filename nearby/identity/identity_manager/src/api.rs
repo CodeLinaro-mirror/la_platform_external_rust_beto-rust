@@ -11,13 +11,14 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-use crate::{
-    errors::{AuthenticationError, IdentityManagerError},
-    types::{BroadcastSessionId, StableDeviceId},
-};
+use crate::errors::AuthenticationError;
+use crate::errors::IdentityManagerError;
+#[cfg(feature = "encrypted_identity")]
+use crate::types::IdentityHandle;
+use crate::types::{BroadcastSessionId, StableDeviceId};
 
 use async_trait::async_trait;
-use identity_common::definitions::{DeviceInfo, DeviceType, VisibilityScope};
+use identity_common::definitions::{DeviceInfo, FormFactor, VisibilityScope};
 #[cfg(feature = "test-utils")]
 use mockall::automock;
 
@@ -35,19 +36,6 @@ pub trait IdentityManager: Send + Sync {
         config: identity_common::definitions::IdentityProviderConfig,
     );
 
-    /// An identity provider requests for the system to regenerate credentials for
-    /// a given visibility scope.
-    /// -> SELF scope rotate: this will rotate the stable device ID and regenerate SELF
-    /// scope credentials for *all* identity providers.
-    /// -> CONTACT scope rotate: this will rotate CONTACT scope credentials *only* for the
-    /// identity provider that requested the rotation.
-    #[cfg(feature = "encrypted_identity")]
-    async fn rotate_credentials(
-        &self,
-        provider_name: identity_common::definitions::ProviderName,
-        visibility_level: identity_common::definitions::VisibilityLevel,
-    ) -> Result<(), IdentityManagerError>;
-
     /// Update the device information for metadata generation.
     async fn update_device_info(&self, device_info: DeviceInfo)
         -> Result<(), IdentityManagerError>;
@@ -60,7 +48,7 @@ pub trait IdentityManager: Send + Sync {
     /// The type of the local device.
     ///
     /// This helps the remote device to display the correct icon for this device.
-    fn local_device_type(&self) -> DeviceType;
+    fn local_device_type(&self) -> FormFactor;
 
     /// The stable device ID of the local device.
     ///
@@ -94,7 +82,7 @@ pub trait IdentityManager: Send + Sync {
     #[cfg(feature = "encrypted_identity")]
     fn get_v1_broadcast_credential(
         &self,
-        visibility: &identity_common::definitions::VisibilityScope,
+        visibility: &VisibilityScope,
     ) -> Result<up_adv::credential::v1::V1BroadcastCredential, crate::errors::CredentialsError>;
 
     /// Fetch the private group discovery credential book (includes self + family scope credentials).
@@ -138,10 +126,7 @@ pub trait IdentityManager: Send + Sync {
 
     /// Derive visibility scope of a decrypted advertisement from the decrypted discovery credential ID.
     #[cfg(feature = "encrypted_identity")]
-    fn get_visibility_scope_from_id(
-        &self,
-        id: i64,
-    ) -> Option<identity_common::definitions::VisibilityScope>;
+    fn get_identity_handle_from_id(&self, id: i64) -> Option<IdentityHandle>;
 
     /// Broadcast credential change listener.
     async fn broadcast_credentials_changed(&self) -> Result<VisibilityScope, IdentityManagerError>;

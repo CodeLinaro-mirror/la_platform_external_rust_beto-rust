@@ -20,4 +20,10 @@
 //
 //
 
+mod test_utils;
+
+#[cfg(feature = "api_v1")]
 mod integration_tests;
+
+#[cfg(feature = "api_v2")]
+mod integration_tests_v2;

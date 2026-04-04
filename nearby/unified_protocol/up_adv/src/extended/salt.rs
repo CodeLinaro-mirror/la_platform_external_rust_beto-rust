@@ -14,14 +14,11 @@
 
 //! Various representations of salts for extended advertisements.
 
-use nom::combinator;
-
 use crypto_provider::hkdf::Hkdf;
 use crypto_provider::{aes::ctr::AesCtrNonce, CryptoProvider, CryptoRng, FromCryptoRng};
 
 use crate::extended::UP_V1_ADV_MAX_SECTION_COUNT;
 use crate::header::V1_HEADER_SALT_LEN;
-use crate::helpers::parse_byte_array;
 
 pub use np_hkdf::v1_salt::{DeType, ExtendedV1Salt, OptionDeType};
 
@@ -73,10 +70,6 @@ impl From<[u8; SHORT_SALT_LEN]> for ShortV1Salt {
 impl ShortV1Salt {
     pub(crate) fn bytes(&self) -> &[u8; SHORT_SALT_LEN] {
         &self.0
-    }
-
-    pub(crate) fn parse(input: &[u8]) -> nom::IResult<&[u8], Self> {
-        combinator::map(parse_byte_array::<SHORT_SALT_LEN>, Self)(input)
     }
 }
 

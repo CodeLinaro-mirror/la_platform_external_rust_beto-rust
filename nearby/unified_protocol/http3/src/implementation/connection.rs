@@ -20,18 +20,41 @@
 //
 //
 
-use super::{BUFFER_SIZE, FILE_STREAM_SIZE};
+use super::{STREAM_CHUNK_SIZE, UDP_RECV_BUFFER_SIZE};
 use crate::{
-    BodyReader, ConnectionID, Content, Headers, Http3ConnectionEvent, Http3Error, HttpRequest,
-    Method,
+    BodyReader, ConnectionID, Headers, Http3ConnectionEvent, Http3Error, HttpRequest, Method,
 };
 use log::{debug, error, trace, warn};
 use quiche::h3::NameValue;
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{mpsc, watch};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::{mpsc, oneshot, watch};
+
+pub(crate) struct QuicheConnection(pub(crate) quiche::Connection);
+
+// SAFETY: QuicheConnection wraps quiche::Connection which contains raw pointers to
+// BoringSSL structs on internal system. These are !Send and !Sync. However, we ensure that
+// QuicheConnection is never accessed from other threads in current codebase.
+#[cfg(feature = "blaze")]
+unsafe impl Send for QuicheConnection {}
+#[cfg(feature = "blaze")]
+unsafe impl Sync for QuicheConnection {}
+
+impl std::ops::Deref for QuicheConnection {
+    type Target = quiche::Connection;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for QuicheConnection {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 
 // Named constants for header names
 const HEADER_METHOD: &[u8] = b":method";
@@ -46,37 +69,68 @@ struct OutgoingDataChunk {
     data: Vec<u8>,
     offset: usize,
     fin: bool,
+    ack: Option<oneshot::Sender<()>>,
 }
 
 #[derive(Debug)]
-struct OutgoingStreamState {
-    queue: VecDeque<OutgoingDataChunk>,
+enum OutgoingStreamState {
+    SendingBody { chunks: VecDeque<OutgoingDataChunk> },
 }
 
 #[derive(Debug)]
-enum StreamState {
+enum IncomingStreamState {
     HeaderReceived { headers: Vec<quiche::h3::Header> },
     ReceivingBody { writer: tokio::io::DuplexStream },
-    ControlStreamConnecting,
-    ControlStreamConnected { buffer: Vec<u8> },
+}
+
+#[derive(Debug)]
+enum ControlIncomingStreamState {
+    Connecting,
+    ReceivingBody { buffer: Vec<u8> },
 }
 
 #[derive(Default)]
 struct StreamManager {
-    streams: HashMap<u64, StreamState>,
+    data_incoming: HashMap<u64, IncomingStreamState>,
+    ctrl_incoming: HashMap<u64, ControlIncomingStreamState>,
+    outgoing: HashMap<u64, OutgoingStreamState>,
 }
 
 impl StreamManager {
-    fn insert(&mut self, stream_id: u64, state: StreamState) {
-        let _ = self.streams.insert(stream_id, state);
+    fn insert_data_incoming(&mut self, stream_id: u64, state: IncomingStreamState) {
+        let _ = self.data_incoming.insert(stream_id, state);
     }
 
-    fn remove(&mut self, stream_id: u64) -> Option<StreamState> {
-        self.streams.remove(&stream_id)
+    fn remove_data_incoming(&mut self, stream_id: u64) -> Option<IncomingStreamState> {
+        self.data_incoming.remove(&stream_id)
     }
 
-    fn get_mut(&mut self, stream_id: u64) -> Option<&mut StreamState> {
-        self.streams.get_mut(&stream_id)
+    fn get_data_incoming_mut(&mut self, stream_id: u64) -> Option<&mut IncomingStreamState> {
+        self.data_incoming.get_mut(&stream_id)
+    }
+
+    fn insert_ctrl_incoming(&mut self, stream_id: u64, state: ControlIncomingStreamState) {
+        let _ = self.ctrl_incoming.insert(stream_id, state);
+    }
+
+    fn remove_ctrl_incoming(&mut self, stream_id: u64) -> Option<ControlIncomingStreamState> {
+        self.ctrl_incoming.remove(&stream_id)
+    }
+
+    fn get_ctrl_incoming_mut(&mut self, stream_id: u64) -> Option<&mut ControlIncomingStreamState> {
+        self.ctrl_incoming.get_mut(&stream_id)
+    }
+
+    fn insert_outgoing(&mut self, stream_id: u64, state: OutgoingStreamState) {
+        let _ = self.outgoing.insert(stream_id, state);
+    }
+
+    fn remove_outgoing(&mut self, stream_id: u64) -> Option<OutgoingStreamState> {
+        self.outgoing.remove(&stream_id)
+    }
+
+    fn get_outgoing_mut(&mut self, stream_id: u64) -> Option<&mut OutgoingStreamState> {
+        self.outgoing.get_mut(&stream_id)
     }
 }
 
@@ -86,9 +140,9 @@ struct ConnectionInner {
     id: ConnectionID,
     h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
     stream_manager: StreamManager,
-    outgoing_streams: HashMap<u64, OutgoingStreamState>,
     is_server: bool,
     control_stream_id: Option<u64>,
+    auth_mode: crate::AuthMode,
 }
 
 impl ConnectionInner {
@@ -98,6 +152,7 @@ impl ConnectionInner {
         id: ConnectionID,
         h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
         is_server: bool,
+        auth_mode: crate::AuthMode,
     ) -> Self {
         Self {
             local_addr,
@@ -105,9 +160,9 @@ impl ConnectionInner {
             id,
             h3_event_sender,
             stream_manager: StreamManager::default(),
-            outgoing_streams: HashMap::new(),
             is_server,
             control_stream_id: None,
+            auth_mode,
         }
     }
 
@@ -117,7 +172,7 @@ impl ConnectionInner {
         list: Vec<quiche::h3::Header>,
         has_body: bool,
         h3_conn: &mut quiche::h3::Connection,
-        quiche_conn: &mut quiche::Connection,
+        quiche_conn: &mut QuicheConnection,
     ) -> Result<(), Http3Error> {
         let (method, uri, headers) = Self::parse_request_headers(&list);
 
@@ -125,17 +180,19 @@ impl ConnectionInner {
             return self.handle_request_headers_for_connect(stream_id, &uri, h3_conn, quiche_conn);
         }
 
-        self.stream_manager.insert(stream_id, StreamState::HeaderReceived { headers: list });
+        self.stream_manager
+            .insert_data_incoming(stream_id, IncomingStreamState::HeaderReceived { headers: list });
 
         let (reader, writer) = if has_body {
-            let (r, w) = tokio::io::duplex(FILE_STREAM_SIZE);
+            let (r, w) = tokio::io::duplex(STREAM_CHUNK_SIZE);
             (Some(BodyReader(Box::pin(r))), Some(w))
         } else {
             (None, None)
         };
 
         if let Some(w) = writer {
-            self.stream_manager.insert(stream_id, StreamState::ReceivingBody { writer: w });
+            self.stream_manager
+                .insert_data_incoming(stream_id, IncomingStreamState::ReceivingBody { writer: w });
         }
 
         let peer_info = crate::PeerInfo { connection_id: self.id.clone(), addr: self.remote_addr };
@@ -158,13 +215,15 @@ impl ConnectionInner {
         stream_id: u64,
         uri: &str,
         h3_conn: &mut quiche::h3::Connection,
-        quiche_conn: &mut quiche::Connection,
+        quiche_conn: &mut QuicheConnection,
     ) -> Result<(), Http3Error> {
         match uri {
             CONTROL_STREAM_URI => {
                 self.control_stream_id = Some(stream_id);
-                self.stream_manager
-                    .insert(stream_id, StreamState::ControlStreamConnected { buffer: Vec::new() });
+                self.stream_manager.insert_ctrl_incoming(
+                    stream_id,
+                    ControlIncomingStreamState::ReceivingBody { buffer: Vec::new() },
+                );
                 let response_headers = vec![quiche::h3::Header::new(b":status", b"200")];
                 h3_conn.send_response(quiche_conn, stream_id, &response_headers, false)?;
                 Ok(())
@@ -183,26 +242,31 @@ impl ConnectionInner {
             if ctrl_id == stream_id {
                 // TODO: Check the status code. If the server rejected the control
                 // stream, the client should handle it.
-                self.stream_manager
-                    .insert(stream_id, StreamState::ControlStreamConnected { buffer: Vec::new() });
+                self.stream_manager.insert_ctrl_incoming(
+                    stream_id,
+                    ControlIncomingStreamState::ReceivingBody { buffer: Vec::new() },
+                );
                 return Ok(());
             }
         }
 
         let (status, headers) = Self::parse_response_headers(&list);
 
-        self.stream_manager
-            .insert(stream_id, StreamState::HeaderReceived { headers: list.clone() });
+        self.stream_manager.insert_data_incoming(
+            stream_id,
+            IncomingStreamState::HeaderReceived { headers: list.clone() },
+        );
 
         let (reader, writer) = if has_body {
-            let (r, w) = tokio::io::duplex(FILE_STREAM_SIZE);
+            let (r, w) = tokio::io::duplex(STREAM_CHUNK_SIZE);
             (Some(BodyReader(Box::pin(r))), Some(w))
         } else {
             (None, None)
         };
 
         if let Some(w) = writer {
-            self.stream_manager.insert(stream_id, StreamState::ReceivingBody { writer: w });
+            self.stream_manager
+                .insert_data_incoming(stream_id, IncomingStreamState::ReceivingBody { writer: w });
         }
 
         let peer_info = crate::PeerInfo { connection_id: self.id.clone(), addr: self.remote_addr };
@@ -219,98 +283,107 @@ impl ConnectionInner {
         Ok(())
     }
 
-    async fn handle_http_body(
+    async fn handle_body(
         &mut self,
         stream_id: u64,
         h3_conn: &mut quiche::h3::Connection,
-        quiche_conn: &mut quiche::Connection,
+        quiche_conn: &mut QuicheConnection,
     ) -> Result<(), Http3Error> {
-        let state = self.stream_manager.get_mut(stream_id);
-        match state {
-            Some(StreamState::ControlStreamConnected { buffer }) => {
-                let mut buf = [0; BUFFER_SIZE];
-                loop {
-                    match h3_conn.recv_body(quiche_conn, stream_id, &mut buf) {
-                        Ok(read) => {
-                            trace!("[{stream_id}] Received DATA {read} bytes");
-                            if read == 0 {
-                                break;
-                            }
-                            if let Some(data) = buf.get(..read) {
-                                buffer.extend_from_slice(data);
-                            }
-
-                            loop {
-                                if buffer.len() < 4 {
+        if self.control_stream_id == Some(stream_id) {
+            let state = self.stream_manager.get_ctrl_incoming_mut(stream_id);
+            match state {
+                Some(ControlIncomingStreamState::ReceivingBody { buffer }) => {
+                    let mut buf = [0; UDP_RECV_BUFFER_SIZE];
+                    loop {
+                        match h3_conn.recv_body(quiche_conn, stream_id, &mut buf) {
+                            Ok(read) => {
+                                trace!("[{stream_id}] Received DATA {read} bytes");
+                                if read == 0 {
                                     break;
                                 }
+                                if let Some(data) = buf.get(..read) {
+                                    buffer.extend_from_slice(data);
+                                }
 
-                                let len_bytes: [u8; 4] =
-                                    match buffer.get(0..4).and_then(|s| s.try_into().ok()) {
-                                        Some(b) => b,
+                                loop {
+                                    if buffer.len() < 4 {
+                                        break;
+                                    }
+
+                                    let len_bytes: [u8; 4] =
+                                        match buffer.get(0..4).and_then(|s| s.try_into().ok()) {
+                                            Some(b) => b,
+                                            None => break,
+                                        };
+                                    let len = u32::from_be_bytes(len_bytes) as usize;
+
+                                    if buffer.len() < 4 + len {
+                                        break;
+                                    }
+
+                                    let message = match buffer.get(4..4 + len) {
+                                        Some(m) => m.to_vec(),
                                         None => break,
                                     };
-                                let len = u32::from_be_bytes(len_bytes) as usize;
+                                    drop(buffer.drain(0..4 + len));
 
-                                if buffer.len() < 4 + len {
+                                    let peer_info = crate::PeerInfo {
+                                        connection_id: self.id.clone(),
+                                        addr: self.remote_addr,
+                                    };
+                                    self.h3_event_sender
+                                        .send(Http3ConnectionEvent::OnControlMessageReceived {
+                                            peer_info,
+                                            message,
+                                        })
+                                        .await?;
+                                }
+                            }
+                            Err(quiche::h3::Error::Done) => break,
+                            Err(e) => return Err(e.into()),
+                        }
+                    }
+                }
+                Some(ControlIncomingStreamState::Connecting) => {
+                    warn!("[{stream_id}] Received data in ControlStreamConnecting state");
+                }
+                None => {
+                    debug!("[{stream_id}] Received data for unknown control stream");
+                }
+            }
+        } else {
+            let state = self.stream_manager.get_data_incoming_mut(stream_id);
+            match state {
+                Some(IncomingStreamState::ReceivingBody { writer }) => {
+                    let mut buf = [0; UDP_RECV_BUFFER_SIZE];
+                    loop {
+                        match h3_conn.recv_body(quiche_conn, stream_id, &mut buf) {
+                            Ok(read) => {
+                                trace!("[{stream_id}] Received DATA {read} bytes");
+                                if read == 0 {
                                     break;
                                 }
-
-                                let message = match buffer.get(4..4 + len) {
-                                    Some(m) => m.to_vec(),
-                                    None => break,
-                                };
-                                drop(buffer.drain(0..4 + len));
-
-                                let peer_info = crate::PeerInfo {
-                                    connection_id: self.id.clone(),
-                                    addr: self.remote_addr,
-                                };
-                                self.h3_event_sender
-                                    .send(Http3ConnectionEvent::OnControlMessageReceived {
-                                        peer_info,
-                                        message,
-                                    })
-                                    .await?;
-                            }
-                        }
-                        Err(quiche::h3::Error::Done) => break,
-                        Err(e) => return Err(e.into()),
-                    }
-                }
-            }
-            Some(StreamState::ReceivingBody { writer }) => {
-                let mut buf = [0; BUFFER_SIZE];
-                loop {
-                    match h3_conn.recv_body(quiche_conn, stream_id, &mut buf) {
-                        Ok(read) => {
-                            trace!("[{stream_id}] Received DATA {read} bytes");
-                            if read == 0 {
-                                break;
-                            }
-                            if let Some(data) = buf.get(..read) {
-                                // TODO: This blocks the event loop if the consumer is
-                                // slow. Consider stopping reading from quiche for this stream until
-                                // the writer is ready.
-                                if let Err(e) = writer.write_all(data).await {
-                                    warn!("[{stream_id}] Failed to write to stream body pipe: {e}");
-                                    // Continue consuming data to drain quiche buffer
+                                if let Some(data) = buf.get(..read) {
+                                    // TODO: This blocks the event loop if the consumer is
+                                    // slow. Consider stopping reading from quiche for this stream until
+                                    // the writer is ready.
+                                    if let Err(e) = writer.write_all(data).await {
+                                        warn!("[{stream_id}] Failed to write to stream body pipe: {e}");
+                                        // Continue consuming data to drain quiche buffer
+                                    }
                                 }
                             }
+                            Err(quiche::h3::Error::Done) => break,
+                            Err(e) => return Err(e.into()),
                         }
-                        Err(quiche::h3::Error::Done) => break,
-                        Err(e) => return Err(e.into()),
                     }
                 }
-            }
-            Some(StreamState::HeaderReceived { headers }) => {
-                error!("[{stream_id}] Received data in HeaderReceived state: {headers:?}");
-            }
-            Some(StreamState::ControlStreamConnecting) => {
-                warn!("[{stream_id}] Received data in ControlStreamConnecting state");
-            }
-            None => {
-                debug!("[{stream_id}] Received data for unknown stream");
+                Some(IncomingStreamState::HeaderReceived { headers }) => {
+                    error!("[{stream_id}] Received data in HeaderReceived state: {headers:?}");
+                }
+                None => {
+                    debug!("[{stream_id}] Received data for unknown stream");
+                }
             }
         }
         Ok(())
@@ -318,7 +391,11 @@ impl ConnectionInner {
 
     fn handle_finished(&mut self, stream_id: u64) {
         debug!("[{stream_id}] STREAM FINISHED");
-        let _ = self.stream_manager.remove(stream_id);
+        if self.control_stream_id == Some(stream_id) {
+            let _ = self.stream_manager.remove_ctrl_incoming(stream_id);
+        } else {
+            let _ = self.stream_manager.remove_data_incoming(stream_id);
+        }
     }
 
     fn parse_request_headers(headers: &[quiche::h3::Header]) -> (Method, String, Headers) {
@@ -372,13 +449,14 @@ pub(crate) enum ConnectionState {
 }
 
 pub(crate) struct QuicheHttp3Connection {
-    quiche_conn: quiche::Connection,
+    quiche_conn: QuicheConnection,
     h3_conn: Option<quiche::h3::Connection>,
     inner: ConnectionInner,
     state_notifier: watch::Sender<ConnectionState>,
 }
 
 impl QuicheHttp3Connection {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         quiche_conn: quiche::Connection,
         local_addr: SocketAddr,
@@ -387,11 +465,19 @@ impl QuicheHttp3Connection {
         h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
         is_server: bool,
         state_notifier: watch::Sender<ConnectionState>,
+        auth_mode: crate::AuthMode,
     ) -> QuicheHttp3Connection {
         QuicheHttp3Connection {
-            quiche_conn,
+            quiche_conn: QuicheConnection(quiche_conn),
             h3_conn: None,
-            inner: ConnectionInner::new(local_addr, remote_addr, id, h3_event_sender, is_server),
+            inner: ConnectionInner::new(
+                local_addr,
+                remote_addr,
+                id,
+                h3_event_sender,
+                is_server,
+                auth_mode,
+            ),
             state_notifier,
         }
     }
@@ -403,9 +489,9 @@ impl QuicheHttp3Connection {
         Ok(())
     }
 
-    pub(crate) async fn send_http_request(
+    pub(crate) fn send_request_headers(
         &mut self,
-        request: HttpRequest,
+        request: &HttpRequest,
     ) -> Result<u64, Http3Error> {
         let h3_conn = match self.h3_conn.as_mut() {
             Some(conn) => conn,
@@ -421,7 +507,7 @@ impl QuicheHttp3Connection {
             quiche::h3::Header::new(HEADER_SCHEME, b"http"),
         ];
 
-        for (name, values) in request.headers.inner {
+        for (name, values) in &request.headers.inner {
             for value in values {
                 headers.push(quiche::h3::Header::new(name.as_bytes(), value.as_bytes()));
             }
@@ -431,51 +517,53 @@ impl QuicheHttp3Connection {
         let fin = !has_body && request.method != Method::Connect;
         let stream_id = h3_conn.send_request(&mut self.quiche_conn, &headers, fin)?;
 
-        if let Some(body) = request.body {
-            let bytes = match body {
-                Content::Bytes(b) => b,
-                Content::File(mut r) => {
-                    // TODO: This blocks the event loop by reading the entire stream
-                    // into memory. This prevents other events (like ACKs or new requests) from
-                    // being processed while reading. Spawn a task to read chunks and feed them to
-                    // the connection event loop.
-                    let mut b = Vec::new();
-                    let _ = r.read_to_end(&mut b).await?;
-                    b
-                }
-            };
-            self.send_body_internal(stream_id, bytes, request.method != Method::Connect)?;
-        }
-
         Ok(stream_id)
     }
 
-    fn send_body_internal(
+    pub(crate) fn send_body(
         &mut self,
         stream_id: u64,
         body: Vec<u8>,
         fin: bool,
+        ack: Option<oneshot::Sender<()>>,
     ) -> Result<(), Http3Error> {
         let h3_conn = self.h3_conn.as_mut().ok_or(Http3Error::InvalidConnectionID)?;
 
-        if let Some(state) = self.inner.outgoing_streams.get_mut(&stream_id) {
-            state.queue.push_back(OutgoingDataChunk { data: body, offset: 0, fin });
+        // If there are already queued chunks for this stream, append the new data
+        // to the queue to maintain order.
+        if let Some(state) = self.inner.stream_manager.get_outgoing_mut(stream_id) {
+            match state {
+                OutgoingStreamState::SendingBody { chunks } => {
+                    chunks.push_back(OutgoingDataChunk { data: body, offset: 0, fin, ack });
+                }
+            }
             return Ok(());
         }
 
+        // Try to send the body directly.
         // If a partial write happens, quiche will set the fin flag to false internally.
+        let mut blocked = false;
         let sent = match h3_conn.send_body(&mut self.quiche_conn, stream_id, &body, fin) {
             Ok(n) => n,
-            Err(quiche::h3::Error::Done) => 0,
+            Err(quiche::h3::Error::Done) => {
+                blocked = true;
+                0
+            } // Stream is blocked, queue the data.
             Err(e) => return Err(e.into()),
         };
 
-        // The sending operation is pending until the stream becomes writable.
-        if sent < body.len() {
+        // If the entire body wasn't sent (partial write or blocked), queue the remaining data.
+        // The sending operation will be resumed when the stream becomes writable.
+        if sent < body.len() || blocked {
             debug!("[{}] Partial write: {}/{}", stream_id, sent, body.len());
-            let mut queue = VecDeque::new();
-            queue.push_back(OutgoingDataChunk { data: body, offset: sent, fin });
-            let _ = self.inner.outgoing_streams.insert(stream_id, OutgoingStreamState { queue });
+            let mut chunks = VecDeque::new();
+            chunks.push_back(OutgoingDataChunk { data: body, offset: sent, fin, ack });
+            self.inner
+                .stream_manager
+                .insert_outgoing(stream_id, OutgoingStreamState::SendingBody { chunks });
+        } else if let Some(ack_tx) = ack {
+            // Data was fully sent immediately; trigger the ack
+            let _ = ack_tx.send(());
         }
         Ok(())
     }
@@ -495,23 +583,23 @@ impl QuicheHttp3Connection {
         loop {
             match h3_conn.poll(quiche_conn) {
                 Ok((stream_id, event)) => match event {
-                    quiche::h3::Event::Headers { list, has_body } => {
+                    quiche::h3::Event::Headers { list, more_frames } => {
                         if inner.is_server {
                             inner
                                 .handle_request_headers(
                                     stream_id,
                                     list,
-                                    has_body,
+                                    more_frames,
                                     h3_conn,
                                     quiche_conn,
                                 )
                                 .await?;
                         } else {
-                            inner.handle_response_headers(stream_id, list, has_body).await?;
+                            inner.handle_response_headers(stream_id, list, more_frames).await?;
                         }
                     }
                     quiche::h3::Event::Data => {
-                        inner.handle_http_body(stream_id, h3_conn, quiche_conn).await?;
+                        inner.handle_body(stream_id, h3_conn, quiche_conn).await?;
                     }
                     quiche::h3::Event::Finished => {
                         inner.handle_finished(stream_id);
@@ -534,7 +622,7 @@ impl QuicheHttp3Connection {
     }
 
     pub(crate) fn flush_egress(&mut self) -> Result<Vec<u8>, Http3Error> {
-        let mut buf = [0; BUFFER_SIZE];
+        let mut buf = [0; UDP_RECV_BUFFER_SIZE];
 
         let (write, _) = match self.quiche_conn.send(&mut buf) {
             Ok(v) => v,
@@ -560,6 +648,23 @@ impl QuicheHttp3Connection {
         {
             self.create_http3_connection()?;
             debug!("HTTP/3 connection created");
+
+            #[cfg(not(feature = "blaze"))]
+            let tls_keying_material = {
+                let ssl: &mut boring::ssl::SslRef = self.quiche_conn.0.as_mut();
+                crate::implementation::auth::generate_tls_keying_material(
+                    ssl,
+                    &self.inner.auth_mode,
+                )
+                .unwrap_or_else(|e| {
+                    log::warn!("Failed to export keying material: {e}");
+                    vec![]
+                })
+            };
+
+            #[cfg(feature = "blaze")]
+            let tls_keying_material = vec![];
+
             self.inner
                 .h3_event_sender
                 .send(Http3ConnectionEvent::OnConnected {
@@ -567,6 +672,7 @@ impl QuicheHttp3Connection {
                         connection_id: self.inner.id.clone(),
                         addr: self.inner.remote_addr,
                     },
+                    tls_keying_material,
                 })
                 .await?;
             let _ = self.state_notifier.send(ConnectionState::Connected);
@@ -631,10 +737,10 @@ impl QuicheHttp3Connection {
         );
     }
 
-    pub(crate) async fn send_http_response(
+    pub(crate) fn send_response_headers(
         &mut self,
         stream_id: u64,
-        response: crate::HttpResponse,
+        response: &crate::HttpResponse,
     ) -> Result<(), Http3Error> {
         let h3_conn = match self.h3_conn.as_mut() {
             Some(conn) => conn,
@@ -643,7 +749,7 @@ impl QuicheHttp3Connection {
 
         let mut headers =
             vec![quiche::h3::Header::new(HEADER_STATUS, response.status.to_string().as_bytes())];
-        for (name, values) in response.headers.inner {
+        for (name, values) in &response.headers.inner {
             for value in values {
                 headers.push(quiche::h3::Header::new(name.as_bytes(), value.as_bytes()));
             }
@@ -651,28 +757,14 @@ impl QuicheHttp3Connection {
 
         let has_body = response.body.is_some();
         h3_conn.send_response(&mut self.quiche_conn, stream_id, &headers, !has_body)?;
-
-        if let Some(body) = response.body {
-            let bytes = match body {
-                Content::Bytes(b) => b,
-                Content::File(mut r) => {
-                    // TODO: This blocks the event loop by reading the entire stream
-                    // into memory. This prevents other events (like ACKs or new requests) from
-                    // being processed while reading. Spawn a task to read chunks and feed them to
-                    // the connection event loop.
-                    let mut b = Vec::new();
-                    let _ = r.read_to_end(&mut b).await?;
-                    b
-                }
-            };
-            self.send_body_internal(stream_id, bytes, true)?;
-        }
         Ok(())
     }
 
     pub(crate) fn set_control_stream_id(&mut self, stream_id: u64) {
         self.inner.control_stream_id = Some(stream_id);
-        self.inner.stream_manager.insert(stream_id, StreamState::ControlStreamConnecting);
+        self.inner
+            .stream_manager
+            .insert_ctrl_incoming(stream_id, ControlIncomingStreamState::Connecting);
     }
 
     pub(crate) fn send_control_message(&mut self, message: &[u8]) -> Result<(), Http3Error> {
@@ -684,7 +776,7 @@ impl QuicheHttp3Connection {
         payload.extend_from_slice(&(message.len() as u32).to_be_bytes());
         payload.extend_from_slice(message);
 
-        self.send_body_internal(stream_id, payload, false)?;
+        self.send_body(stream_id, payload, false, None)?;
         Ok(())
     }
 
@@ -702,41 +794,65 @@ impl QuicheHttp3Connection {
         self.quiche_conn.is_closed()
     }
 
-    pub(crate) fn resume_writes(&mut self) -> Result<(), Http3Error> {
+    #[cfg(feature = "api_v2")]
+    pub(crate) fn cancel_stream(&mut self, stream_id: u64) {
+        let error_code = quiche::h3::WireErrorCode::RequestCancelled as u64;
+        let _ = self.quiche_conn.stream_shutdown(stream_id, quiche::Shutdown::Read, error_code);
+        let _ = self.quiche_conn.stream_shutdown(stream_id, quiche::Shutdown::Write, error_code);
+    }
+
+    pub(crate) fn process_pending_writes(&mut self) -> Result<(), Http3Error> {
         let writable: Vec<u64> = self.quiche_conn.writable().collect();
         for stream_id in writable {
-            if let Some(state) = self.inner.outgoing_streams.get_mut(&stream_id) {
+            if let Some(state) = self.inner.stream_manager.get_outgoing_mut(stream_id) {
                 let h3_conn = self.h3_conn.as_mut().ok_or(Http3Error::InvalidConnectionID)?;
-                while let Some(chunk) = state.queue.front_mut() {
+                let chunks = match state {
+                    OutgoingStreamState::SendingBody { chunks } => chunks,
+                };
+
+                while let Some(chunk) = chunks.front_mut() {
                     let body_chunk = chunk.data.get(chunk.offset..).ok_or_else(|| {
                         Http3Error::InternalError("Offset out of bounds".to_string())
                     })?;
 
-                    match h3_conn.send_body(&mut self.quiche_conn, stream_id, body_chunk, chunk.fin)
-                    {
-                        Ok(sent) => {
-                            chunk.offset += sent;
-                            debug!("[{}] Resumed write: +{}/{}", stream_id, sent, chunk.data.len());
-                            if chunk.offset >= chunk.data.len() {
-                                let _ = state.queue.pop_front();
-                            } else {
-                                // Partial write, still blocked
-                                break;
-                            }
-                        }
+                    let mut blocked = false;
+                    let sent = match h3_conn.send_body(
+                        &mut self.quiche_conn,
+                        stream_id,
+                        body_chunk,
+                        chunk.fin,
+                    ) {
+                        Ok(n) => n,
                         Err(quiche::h3::Error::Done) => {
-                            // Still blocked
-                            break;
+                            blocked = true;
+                            0
                         }
                         Err(e) => {
                             error!("Failed to resume write for stream {stream_id}: {e:?}");
-                            let _ = self.inner.outgoing_streams.remove(&stream_id);
+                            let _ = self.inner.stream_manager.remove_outgoing(stream_id);
                             return Err(e.into());
                         }
+                    };
+
+                    chunk.offset += sent;
+                    if sent > 0 {
+                        debug!("[{}] Resumed write: +{}/{}", stream_id, sent, chunk.data.len());
+                    }
+
+                    if chunk.offset >= chunk.data.len() && !blocked {
+                        if let Some(mut c) = chunks.pop_front() {
+                            if let Some(ack_tx) = c.ack.take() {
+                                let _ = ack_tx.send(());
+                            }
+                        }
+                    } else {
+                        // Partial write or completely blocked
+                        break;
                     }
                 }
-                if state.queue.is_empty() {
-                    let _ = self.inner.outgoing_streams.remove(&stream_id);
+
+                if chunks.is_empty() {
+                    let _ = self.inner.stream_manager.remove_outgoing(stream_id);
                 }
             }
         }

@@ -12,59 +12,79 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 #![allow(clippy::expect_used)]
+#![cfg(not(target_os = "android"))]
 
 use crate::file_based_storage::FileBasedStorageError;
 use crate::{
-    value_variant::values::Token, Key, PreferenceKeyValueStorage, StorageError, ValueType,
+    Key, PreferenceKeyValueStorage, StorageError, ValueType, value_variant::values::Token,
 };
-use std::collections::HashMap;
-use std::fs;
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::{collections::HashMap, path::PathBuf, sync::RwLock};
 
 /// File based storage implementation.
 pub struct FileBasedStorageImpl {
     file_path: PathBuf,
-    mutex: Mutex<()>,
+    cache: RwLock<Option<HashMap<String, serde_json::Value>>>,
 }
 
 impl PreferenceKeyValueStorage for FileBasedStorageImpl {
     fn set<K: Key>(&self, value: K::Value) -> Result<(), StorageError> {
-        let _lock = self
-            .mutex
-            .lock()
-            .expect("We should be able to acquire the FileBasedStorage lock.");
-
-        let mut map: HashMap<String, serde_json::Value> = if Self::file_exists(&self.file_path) {
-            let json_bytes = self
-                .get_bytes_locked()
-                .map_err(|e| StorageError::FileBasedStorageError(e.to_string()))?;
-            serde_json::from_slice(&json_bytes).map_err(|_| StorageError::SerializationFailure)
+        let mut cache_write = self
+            .cache
+            .write()
+            .expect("Cache RwLock should not be poisoned");
+        let mut map = if let Some(map) = cache_write.as_ref() {
+            map.clone()
         } else {
-            Ok(HashMap::new())
-        }?;
+            match self.get_bytes_locked() {
+                Ok(json_bytes) => serde_json::from_slice(&json_bytes)
+                    .map_err(|_| StorageError::SerializationFailure)?,
+                Err(FileBasedStorageError::FileDoesNotExist) => HashMap::new(),
+                Err(e) => return Err(StorageError::FileBasedStorageError(e.to_string())),
+            }
+        };
+
         let final_value = value.to_value(Token);
         if let Some(existing_value) = map.get(K::KEY) {
             if existing_value == &final_value {
-                // The value already exists, don't bother doing anything else.
+                // Prime the cache if it was empty, even if the value matches
+                if cache_write.is_none() {
+                    *cache_write = Some(map);
+                }
                 return Ok(());
             }
         }
         let _ = map.insert(K::KEY.to_string(), final_value);
         let new_bytes = serde_json::to_vec(&map).map_err(|_| StorageError::SerializationFailure)?;
-        self.set_bytes_locked(new_bytes)
-            .map_err(|e| StorageError::FileBasedStorageError(e.to_string()))
+
+        // Atomic write via temp file
+        self.set_bytes_atomic(new_bytes)
+            .map_err(|e| StorageError::FileBasedStorageError(e.to_string()))?;
+
+        // Update cache
+        *cache_write = Some(map);
+
+        Ok(())
     }
 
     fn get<K: Key>(&self) -> Option<K::Value> {
-        let _lock = self
-            .mutex
-            .lock()
-            .expect("We should be able to acquire the FileBasedStorage lock.");
+        let cache_read = self
+            .cache
+            .read()
+            .expect("Cache RwLock should not be poisoned");
+        if let Some(map) = cache_read.as_ref() {
+            return map
+                .get(K::KEY)
+                .and_then(|v| K::Value::try_from_value(v.clone(), Token).ok());
+        }
+        drop(cache_read);
 
         let json_bytes = self.get_bytes_locked().ok()?;
         let map: HashMap<String, serde_json::Value> = serde_json::from_slice(&json_bytes).ok()?;
+
+        // Prime cache
+        let mut cache_write = self.cache.write().ok()?;
+        *cache_write = Some(map.clone());
+
         map.get(K::KEY)
             .and_then(|v| K::Value::try_from_value(v.clone(), Token).ok())
     }
@@ -76,63 +96,29 @@ impl FileBasedStorageImpl {
     pub fn new(file_path: PathBuf) -> Self {
         Self {
             file_path,
-            mutex: Mutex::new(()),
+            cache: RwLock::new(None),
         }
     }
 
-    fn set_bytes_locked(&self, data: Vec<u8>) -> Result<(), FileBasedStorageError> {
-        let parent_dir = PathBuf::from(
-            self.file_path
-                .parent()
-                .ok_or(FileBasedStorageError::InvalidFilePath)?,
-        );
-        if !Self::file_exists(&self.file_path) {
-            let result = Self::create_directories(&parent_dir);
-            {
-                if let Err(err) = result {
-                    if err.kind() == ErrorKind::AlreadyExists {
-                        // The directory already exists.
-                        return Ok(());
-                    }
-                    log::error!("Failed to create data path with error: {err:?}.");
-                    Err(FileBasedStorageError::from(err))
-                } else {
-                    Ok(())
-                }
-            }?;
-        }
+    fn set_bytes_atomic(&self, data: Vec<u8>) -> Result<(), FileBasedStorageError> {
+        let temp_path = self.get_temp_path()?;
 
-        // Create {stem}_backup.{extension} file:
-        let mut backup_path = parent_dir;
-        let mut file_stem = self
-            .file_path
-            .file_stem()
-            .ok_or(FileBasedStorageError::InvalidFilePath)?
-            .to_string_lossy()
-            .to_string();
-        file_stem.push_str("_backup");
-        backup_path.push(file_stem);
-        let _ = backup_path.set_extension(
-            self.file_path
-                .extension()
-                .ok_or(FileBasedStorageError::InvalidFilePath)?,
-        );
-        if Self::file_exists(&self.file_path) {
-            log::info!("Making backup of data file.");
-            Self::rename(&self.file_path, &backup_path)?;
+        // 1. Write to the temporary file
+        if let Some(parent) = temp_path.parent() {
+            std::fs::create_dir_all(parent).map_err(FileBasedStorageError::from)?;
         }
+        std::fs::write(&temp_path, &data).map_err(|err| {
+            log::error!("Failed to write to temp data file: {err}");
+            FileBasedStorageError::from(err)
+        })?;
 
-        fs::write(&self.file_path, &data)
-            .map(|()| {
-                self.attempt_load().map(|_| Ok(())).map_err(|err| {
-                    log::error!("Data saved to disk in corrupted state: {err}");
-                    err
-                })?
-            })
-            .map_err(|err| {
-                log::error!("Failed to save data file: {err}");
-                err
-            })?
+        // 2. Rename temp file to primary file
+        std::fs::rename(&temp_path, &self.file_path).map_err(|err| {
+            log::error!("Failed to rename temp file to primary file: {err}");
+            FileBasedStorageError::from(err)
+        })?;
+
+        Ok(())
     }
 
     fn get_bytes_locked(&self) -> Result<Vec<u8>, FileBasedStorageError> {
@@ -143,65 +129,64 @@ impl FileBasedStorageImpl {
     }
 
     fn attempt_load(&self) -> Result<Vec<u8>, FileBasedStorageError> {
-        let parent_dir = PathBuf::from(
-            self.file_path
-                .parent()
-                .ok_or(FileBasedStorageError::InvalidFilePath)?,
-        );
-        log::debug!(
-            "Parent dir: {parent_dir:?}, file_path: {:?}",
-            &self.file_path
-        );
-        if !Self::directory_exists(&parent_dir) || !Self::file_exists(&self.file_path) {
-            log::warn!("Could not load data file, trying backup.");
-            return self.restore_from_backup();
+        log::debug!("Attempting to load file_path: {:?}", &self.file_path);
+
+        if self.file_path.exists() {
+            if let Ok(bytes) = std::fs::read(&self.file_path) {
+                return Ok(bytes);
+            }
         }
 
-        fs::read(&self.file_path).map_err(FileBasedStorageError::from)
+        log::warn!("Could not load data file, trying backup.");
+        self.restore_from_backup()
     }
 
     fn restore_from_backup(&self) -> Result<Vec<u8>, FileBasedStorageError> {
-        let parent_dir = PathBuf::from(
-            self.file_path
-                .parent()
-                .ok_or(FileBasedStorageError::InvalidFilePath)?,
-        );
-        let file_name = self
-            .file_path
-            .file_name()
-            .ok_or(FileBasedStorageError::InvalidFilePath)?;
-        let backup_file_name = file_name.to_string_lossy().replace(".json", "_backup.json");
-        let backup_path = parent_dir.join(backup_file_name);
-
-        if !Self::file_exists(&backup_path) {
-            log::warn!("Backup requested but no backup data file found.");
-            return Err(FileBasedStorageError::FileDoesNotExist);
-        }
-
-        Self::rename(&backup_path, &self.file_path)?;
+        let backup_path = self.get_backup_path()?;
 
         log::info!("Attempting to read from backup data.");
-        fs::read(&self.file_path).map_err(FileBasedStorageError::from)
+        if backup_path.exists() {
+            return std::fs::read(&backup_path).map_err(FileBasedStorageError::from);
+        }
+
+        Err(FileBasedStorageError::FileDoesNotExist)
     }
 
-    fn file_exists(path: &Path) -> bool {
-        path.metadata().map(|m| m.is_file()).unwrap_or(false)
+    fn get_backup_path(&self) -> Result<PathBuf, FileBasedStorageError> {
+        let parent_dir = self
+            .file_path
+            .parent()
+            .ok_or(FileBasedStorageError::InvalidFilePath)?;
+        let file_stem = self
+            .file_path
+            .file_stem()
+            .ok_or(FileBasedStorageError::InvalidFilePath)?
+            .to_string_lossy();
+        let extension = self
+            .file_path
+            .extension()
+            .ok_or(FileBasedStorageError::InvalidFilePath)?
+            .to_string_lossy();
+
+        Ok(parent_dir.join(format!("{file_stem}_backup.{extension}")))
     }
 
-    fn rename(old_path: &PathBuf, new_path: &PathBuf) -> Result<(), std::io::Error> {
-        log::debug!("old_path: {old_path:?}");
-        log::debug!("new_path: {new_path:?}");
-        std::fs::rename(old_path, new_path).map_err(|err| {
-            log::error!("Failed to rename data backup file: {err}");
-            err
-        })
-    }
+    fn get_temp_path(&self) -> Result<PathBuf, FileBasedStorageError> {
+        let parent_dir = self
+            .file_path
+            .parent()
+            .ok_or(FileBasedStorageError::InvalidFilePath)?;
+        let file_stem = self
+            .file_path
+            .file_stem()
+            .ok_or(FileBasedStorageError::InvalidFilePath)?
+            .to_string_lossy();
+        let extension = self
+            .file_path
+            .extension()
+            .ok_or(FileBasedStorageError::InvalidFilePath)?
+            .to_string_lossy();
 
-    fn directory_exists(path: &Path) -> bool {
-        path.metadata().map(|m| m.is_dir()).unwrap_or(false)
-    }
-
-    fn create_directories(path: &PathBuf) -> Result<(), std::io::Error> {
-        std::fs::create_dir_all(path)
+        Ok(parent_dir.join(format!("{file_stem}_tmp.{extension}")))
     }
 }

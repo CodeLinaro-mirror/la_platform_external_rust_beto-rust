@@ -344,6 +344,18 @@ rust_library_rlib {
 }
 
 rust_library_rlib {
+    name: "libunified_protocol_common",
+    crate_name: "unified_protocol_common",
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    srcs: ["unified_protocol/common/lib.rs"],
+    rustlibs: [
+        "libup_adv",
+        "libuuid",
+    ],
+}
+
+rust_library_rlib {
     name: "libidentity_common",
     crate_name: "identity_common",
     defaults: ["beto_rust_defaults"],
@@ -364,6 +376,7 @@ rust_library_rlib {
     rustlibs: [
         "libprotobuf",
         "libidentity_common",
+        "libcredential_rust_proto",
     ],
 }
 
@@ -398,22 +411,6 @@ rust_library_rlib {
 }
 
 rust_library_rlib {
-    name: "libdevice_info_nearby",
-    crate_name: "device_info",
-    defaults: ["beto_rust_defaults"],
-    host_supported: false,
-    srcs: ["device_info/src/lib.rs"],
-    rustlibs: [
-        "libcfg_if",
-        "liblazy_static",
-        "liblog_rust",
-        "libthiserror",
-        "libtokio",
-    ],
-    proc_macros: ["libasync_trait"],
-}
-
-rust_library_rlib {
     name: "libkeystore_nearby",
     crate_name: "keystore",
     defaults: ["beto_rust_defaults"],
@@ -438,7 +435,7 @@ rust_library_rlib {
     srcs: ["identity/identity_manager/src/lib.rs"],
     rustlibs: [
         "libcrypto_provider",
-        "libdevice_info_nearby",
+        "libdevice_info",
         "libidentity_common",
         "libidentity_provider_nearby",
         "liblog_rust",
@@ -464,7 +461,7 @@ rust_library_rlib {
         "libbase64_rust",
         "libcommon_nearby",
         "libcrypto_provider",
-        "libdevice_info_nearby",
+        "libdevice_info",
         "libidentity_common",
         "libidentity_manager_nearby",
         "liblog_rust",
@@ -475,6 +472,7 @@ rust_library_rlib {
         "libstorage_beto",
         "libthiserror",
         "libtokio",
+        "libunified_protocol_common",
         "libup_adv",
     ],
     proc_macros: ["libasync_trait"],

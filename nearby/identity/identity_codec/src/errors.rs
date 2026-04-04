@@ -74,12 +74,12 @@ pub enum EncodingWithVisibilityError {
     /// Unsupported V0 action.
     #[error("Unsupported V0 action: {0}")]
     UnsupportedV0Action(u32),
-    /// V1 Actions error.
-    #[error("V1 Actions error")]
-    V1ActionsEncodingError {
-        /// Actions error.
+    /// V1 Service ID error.
+    #[error("V1 Service ID error")]
+    V1ServiceIdEncodingError {
+        /// Service ID error.
         #[from]
-        source: up_adv::extended::data_elements::ActionsDataElementError,
+        source: up_adv::extended::data_elements::ServiceIdError,
     },
     /// Credentials error.
     #[error("Credentials error")]
@@ -152,11 +152,11 @@ pub enum DecodingWithVisibilityError {
         #[from]
         source: up_adv::AdvDeserializationError,
     },
-    /// Actions deserialization error.
-    #[error("Actions deserialization error")]
-    ActionsDeserializationError {
-        /// Conversion for up_adv::extended::data_elements::actions::ActionsDeserializationError.
-        error: up_adv::extended::data_elements::actions::ActionsDeserializationError,
+    /// Supported services deserialization error.
+    #[error("Supported services deserialization error")]
+    SupportedServicesDeserializationError {
+        /// Conversion for up_adv::extended::data_elements::service_info::SupportedServicesDeserializationError.
+        error: up_adv::extended::data_elements::service_info::SupportedServicesDeserializationError,
     },
     /// V1 Data element deserialization error.
     #[error("V1 Data element deserialization error")]
@@ -180,13 +180,6 @@ pub enum DecodingWithVisibilityError {
         /// Error conversion from up_adv::extended::data_elements::TxPowerMalformed.
         error: up_adv::extended::data_elements::TxPowerMalformed,
     },
-    /// Action ID out of range
-    #[error("Action ID out of range")]
-    ActionIdOutOfRange {
-        /// Error conversion from up_adv::extended::data_elements::actions::ActionIdOutOfRange.
-        #[from]
-        source: up_adv::extended::data_elements::actions::ActionIdOutOfRange,
-    },
     /// Failed to retrieve encrypted metadata for decryption.
     #[error("Metadata retrieval failed: {0}")]
     MetadataRetrievalFailed(String),
@@ -196,7 +189,7 @@ pub enum DecodingWithVisibilityError {
     /// Protobuf decode error.
     #[error("Failed to decode metadata with protobuf library")]
     ProtobufDecodeError {
-        /// Error conversion from protobuf::DecodeError.
+        /// Error conversion from protobuf::Error.
         #[from]
         source: protobuf::Error,
     },
@@ -212,6 +205,28 @@ pub enum DecodingWithVisibilityError {
     /// Public V1 section illegally chained with other V1 sections.
     #[error("Invalid public V1 frame chained with other V1 sections.")]
     InvalidPublicV1Frame,
+    /// Invalid advertisement format for the current decoding mode.
+    #[error("Invalid advertisement format: {0}")]
+    InvalidAdvertisementFormat(String),
+    /// BLE L2CAP PSM malformed.
+    #[error("BLE L2CAP PSM malformed")]
+    BleL2capPsmMalformed {
+        /// Conversion for up_adv::extended::data_elements::BleL2capPsmMalformed.
+        error: up_adv::extended::data_elements::BleL2capPsmMalformed,
+    },
+    /// Wi-Fi Aware supported malformed.
+    #[error("Wi-Fi Aware supported malformed")]
+    WifiAwareSupportedMalformed {
+        /// Conversion for up_adv::extended::data_elements::WifiAwareSupportedMalformed.
+        error: up_adv::extended::data_elements::WifiAwareSupportedMalformed,
+    },
+    /// Service information deserialization error.
+    #[error("Service information deserialization error")]
+    ServiceInformationDeserializationError {
+        /// Conversion for up_adv::extended::data_elements::service_info::ServiceInformationDeserializationError.
+        error:
+            up_adv::extended::data_elements::service_info::ServiceInformationDeserializationError,
+    },
     /// Idenitity manager error.
     #[error("Identity manager error")]
     IdentityManagerError(#[from] IdentityManagerError),
@@ -256,11 +271,11 @@ pub enum V1DataElementDeserializationError {
         /// Conversion for up_adv::extended::data_elements::CapabilityBitsetDeserializationError.
         error: up_adv::shared_data::CapabilityBitsetDeserializationError,
     },
-    /// Device name deserialization error.
-    #[error("Device name deserialization error")]
-    DeviceNameDeserializationError {
-        /// Conversion for up_adv::extended::data_elements::DeviceNameDeserializationError.
-        error: up_adv::extended::data_elements::DeviceNameDeserializationError,
+    /// Device info deserialization error.
+    #[error("Device information deserialization error")]
+    DeviceInformationDeserializationError {
+        /// Conversion for up_adv::extended::data_elements::DeviceInformationDeserializationError.
+        error: up_adv::extended::data_elements::DeviceInformationDeserializationError,
     },
     /// Discovery type deserialization error.
     #[error("Discovery type deserialization error")]
@@ -276,17 +291,43 @@ pub enum V1DataElementDeserializationError {
     },
 }
 
+impl From<up_adv::extended::data_elements::service_info::ServiceInformationDeserializationError>
+    for DecodingWithVisibilityError
+{
+    fn from(
+        source: up_adv::extended::data_elements::service_info::ServiceInformationDeserializationError,
+    ) -> Self {
+        DecodingWithVisibilityError::ServiceInformationDeserializationError { error: source }
+    }
+}
+
+impl From<up_adv::extended::data_elements::BleL2capPsmMalformed> for DecodingWithVisibilityError {
+    fn from(source: up_adv::extended::data_elements::BleL2capPsmMalformed) -> Self {
+        DecodingWithVisibilityError::BleL2capPsmMalformed { error: source }
+    }
+}
+
+impl From<up_adv::extended::data_elements::WifiAwareSupportedMalformed>
+    for DecodingWithVisibilityError
+{
+    fn from(source: up_adv::extended::data_elements::WifiAwareSupportedMalformed) -> Self {
+        DecodingWithVisibilityError::WifiAwareSupportedMalformed { error: source }
+    }
+}
+
 impl From<up_adv::extended::data_elements::TxPowerMalformed> for DecodingWithVisibilityError {
     fn from(source: up_adv::extended::data_elements::TxPowerMalformed) -> Self {
         DecodingWithVisibilityError::TxPowerMalformed { error: source }
     }
 }
 
-impl From<up_adv::extended::data_elements::actions::ActionsDeserializationError>
+impl From<up_adv::extended::data_elements::service_info::SupportedServicesDeserializationError>
     for DecodingWithVisibilityError
 {
-    fn from(source: up_adv::extended::data_elements::actions::ActionsDeserializationError) -> Self {
-        DecodingWithVisibilityError::ActionsDeserializationError { error: source }
+    fn from(
+        source: up_adv::extended::data_elements::service_info::SupportedServicesDeserializationError,
+    ) -> Self {
+        DecodingWithVisibilityError::SupportedServicesDeserializationError { error: source }
     }
 }
 
@@ -346,12 +387,15 @@ impl From<up_adv::shared_data::CapabilityBitsetDeserializationError>
     }
 }
 
-impl From<up_adv::extended::data_elements::DeviceNameDeserializationError>
+impl From<up_adv::extended::data_elements::DeviceInformationDeserializationError>
     for DecodingWithVisibilityError
 {
-    fn from(source: up_adv::extended::data_elements::DeviceNameDeserializationError) -> Self {
-        let v1_error =
-            V1DataElementDeserializationError::DeviceNameDeserializationError { error: source };
+    fn from(
+        source: up_adv::extended::data_elements::DeviceInformationDeserializationError,
+    ) -> Self {
+        let v1_error = V1DataElementDeserializationError::DeviceInformationDeserializationError {
+            error: source,
+        };
         DecodingWithVisibilityError::from(v1_error)
     }
 }

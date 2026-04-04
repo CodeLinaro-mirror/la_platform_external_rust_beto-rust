@@ -31,6 +31,7 @@ use crate::{
             },
             DataElement, DataElementParseError, Section,
         },
+        identity_hint::IdentityHint,
         salt::{MultiSalt, ShortV1Salt, Unsalted, SHORT_SALT_LEN},
         serialize::{
             AdvBuilder, ByteSliceSinkWriter, MicEncryptedSectionEncoder, WriteDataElement,
@@ -64,10 +65,11 @@ fn deserialize_mic_encrypted_correct_keys_short_salt() {
 fn deserialize_mic_encrypted_correct_keys(salt: MultiSalt, root_salt: Option<[u8; 16]>) {
     let identity_token = V1IdentityToken::from([1; 16]);
     let key_seed = [2; 32];
-    let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token);
+    let broadcast_cred =
+        V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0x00));
 
     let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
     let mut encoder =
         MicEncryptedSectionEncoder::<_>::new::<CryptoProviderImpl>(salt, &broadcast_cred);
@@ -114,8 +116,9 @@ fn deserialize_mic_encrypted_correct_keys(salt: MultiSalt, root_salt: Option<[u8
     let CiphertextSection::MicEncrypted(contents) = &enc_section;
 
     // deserializing to Section works
-    let discovery_credential = V1BroadcastCredential::new(key_seed, identity_token)
-        .derive_discovery_credential::<CryptoProviderImpl>();
+    let discovery_credential =
+        V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0x00))
+            .derive_discovery_credential::<CryptoProviderImpl>();
 
     let mut buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
     let arena = deserialization_arena!(&mut buffer);
@@ -142,7 +145,7 @@ fn deserialize_mic_encrypted_correct_keys(salt: MultiSalt, root_salt: Option<[u8
         MultiSalt::Short(_) => None,
         MultiSalt::Derived(salt) => Some(salt),
     };
-    assert_eq!(data_elements, &[DataElement::new(0x05_u8.into(), &[5], maybe_extended_salt)]);
+    assert_eq!(data_elements, &[DataElement::new(0x03_u8.into(), &[5], maybe_extended_salt)]);
 
     // Check salt matches expected
     assert_eq!(contents.contents.salt(), salt);
@@ -409,10 +412,11 @@ fn arena_out_of_space_on_mic_verify() {
     let section_salt =
         crate::extended::salt::derive_section_salt::<CryptoProviderImpl>(&root_salt, 0).unwrap();
 
-    let broadcast_cm = V1BroadcastCredential::new(key_seed, identity_token);
+    let broadcast_cm =
+        V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0x00));
 
     let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
     let mut encoder = MicEncryptedSectionEncoder::<_>::new::<CryptoProviderImpl>(
         MultiSalt::Derived(section_salt),
@@ -454,8 +458,9 @@ fn arena_out_of_space_on_mic_verify() {
     let CiphertextSection::MicEncrypted(contents) = &enc_section;
 
     // deserializing to Section works
-    let discovery_credential = V1BroadcastCredential::new(key_seed, identity_token)
-        .derive_discovery_credential::<CryptoProviderImpl>();
+    let discovery_credential =
+        V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0x00))
+            .derive_discovery_credential::<CryptoProviderImpl>();
 
     let mut buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
     let arena = deserialization_arena!(&mut buffer);
@@ -485,9 +490,10 @@ fn do_bad_deserialize_params<C: CryptoProvider>(
     let key_seed_hkdf = np_hkdf::NpKeySeedHkdf::<C>::new(&key_seed);
 
     let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
-    let broadcast_cm = V1BroadcastCredential::new(key_seed, identity_token);
+    let broadcast_cm =
+        V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0x00));
 
     let mut section_builder = adv_builder
         .section_builder(MicEncryptedSectionEncoder::<_>::new::<CryptoProviderImpl>(
@@ -520,6 +526,7 @@ fn do_bad_deserialize_params<C: CryptoProvider>(
     // start with correct crypto material
     let mut crypto_material = V1DiscoveryCredential::new(
         key_seed,
+        IdentityHint::from_byte(0x00),
         key_seed_hkdf
             .v1_mic_short_salt_keys()
             .identity_token_hmac_key()
@@ -564,9 +571,10 @@ fn do_bad_deserialize_tampered(
     let key_seed = [2; 32];
 
     let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
-    let broadcast_cm = V1BroadcastCredential::new(key_seed, metadata_key);
+    let broadcast_cm =
+        V1BroadcastCredential::new(key_seed, metadata_key, IdentityHint::from_byte(0x00));
 
     let mut section_builder = adv_builder
         .section_builder(MicEncryptedSectionEncoder::<_>::new::<CryptoProviderImpl>(
@@ -608,8 +616,9 @@ fn do_bad_deserialize_tampered(
     let enc_section = section.as_ciphertext().unwrap();
     let CiphertextSection::MicEncrypted(contents) = &enc_section;
 
-    let discovery_credential = V1BroadcastCredential::new(key_seed, metadata_key)
-        .derive_discovery_credential::<CryptoProviderImpl>();
+    let discovery_credential =
+        V1BroadcastCredential::new(key_seed, metadata_key, IdentityHint::from_byte(0x00))
+            .derive_discovery_credential::<CryptoProviderImpl>();
 
     let mut buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
     match contents.try_resolve_identity_and_deserialize::<CryptoProviderImpl>(

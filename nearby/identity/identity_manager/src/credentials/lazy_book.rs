@@ -22,13 +22,14 @@
 
 use crate::credentials::EncryptedMetadata;
 use crate::identity_storage::credentials_database::CredentialsDatabase;
-use credential_proto::proto::credential::DiscoveryCredential;
+use credential_proto::proto::DiscoveryCredential;
 use identity_common::definitions::ProviderName;
 use std::sync::Arc;
 use up_adv::credential::book::CredentialBook;
 use up_adv::credential::matched::MatchedCredentialWithId;
 use up_adv::credential::v0::V0DiscoveryCredential;
 use up_adv::credential::v1::V1DiscoveryCredential;
+use up_adv::extended::identity_hint::IdentityHint;
 
 /// A credential book that loads credentials from the database on demand.
 ///
@@ -62,7 +63,12 @@ impl LazyDiscoveryCredentialBook {
                     database
                         .get_remote_credentials(provider_name)
                         .ok()
-                        .map(|book| book.contacts_remote_credentials)
+                        .map(|book| {
+                            book.contacts_remote_credentials()
+                                .into_iter()
+                                .map(|c| c.to_owned())
+                                .collect::<Vec<_>>()
+                        })
                         .unwrap_or_default()
                 })
                 .filter_map(map_fn),
@@ -79,22 +85,34 @@ impl<'a> CredentialBook<'a> for LazyDiscoveryCredentialBook {
 
     fn v0_iter(&'a self) -> Self::V0Iterator {
         Self::iter_creds(self.database.as_ref(), &self.provider_names, |cred| {
-            let key_seed: [u8; 32] = cred.key_seed.clone().try_into().ok()?;
-            let hmac: [u8; 32] = cred.identity_token_hmac_key_v0.clone().try_into().ok()?;
+            let key_seed: [u8; 32] = cred.key_seed().try_into().ok()?;
+            let hmac: [u8; 32] = cred.identity_token_hmac_key_v0().try_into().ok()?;
             let v0_cred = V0DiscoveryCredential::new(key_seed, hmac);
-            Some((v0_cred, EncryptedMetadata::new(cred.encrypted_metadata_bytes_v0, cred.id)))
+            Some((
+                v0_cred,
+                EncryptedMetadata::new(cred.encrypted_metadata_bytes_v0().to_vec(), cred.id()),
+            ))
         })
     }
 
     fn v1_iter(&'a self) -> Self::V1Iterator {
         Self::iter_creds(self.database.as_ref(), &self.provider_names, |cred| {
-            let key_seed: [u8; 32] = cred.key_seed.clone().try_into().ok()?;
+            let key_seed: [u8; 32] = cred.key_seed().try_into().ok()?;
             let short_hmac: [u8; 32] =
-                cred.identity_token_short_salt_adv_hmac_key_v1.clone().try_into().ok()?;
+                cred.identity_token_short_salt_adv_hmac_key_v1().try_into().ok()?;
             let extended_hmac: [u8; 32] =
-                cred.identity_token_extended_salt_adv_hmac_key_v1.clone().try_into().ok()?;
-            let v1_cred = V1DiscoveryCredential::new(key_seed, short_hmac, extended_hmac);
-            Some((v1_cred, EncryptedMetadata::new(cred.encrypted_metadata_bytes_v1, cred.id)))
+                cred.identity_token_extended_salt_adv_hmac_key_v1().try_into().ok()?;
+            let v1_cred = V1DiscoveryCredential::new(
+                key_seed,
+                // TODO: Use actual identity hint from credential.
+                IdentityHint::from_byte(0),
+                short_hmac,
+                extended_hmac,
+            );
+            Some((
+                v1_cred,
+                EncryptedMetadata::new(cred.encrypted_metadata_bytes_v1().to_vec(), cred.id()),
+            ))
         })
     }
 }
@@ -103,7 +121,7 @@ impl<'a> CredentialBook<'a> for LazyDiscoveryCredentialBook {
 mod tests {
     use super::*;
     use crate::identity_storage::credentials_database::CredentialsDatabase;
-    use credential_proto::proto::credential_book::RemoteCredentialBook;
+    use credential_proto::proto::RemoteCredentialBook;
     use std::sync::Mutex;
     use storage::StorageError;
 
@@ -131,29 +149,27 @@ mod tests {
         fn insert_local_credentials(
             &self,
             _: &ProviderName,
-            _: credential_proto::proto::credential_book::LocalCredentialBook,
+            _: credential_proto::proto::LocalCredentialBook,
         ) -> Result<(), StorageError> {
             Ok(())
         }
         fn get_local_credentials(
             &self,
             _: &ProviderName,
-        ) -> Result<credential_proto::proto::credential_book::LocalCredentialBook, StorageError>
-        {
+        ) -> Result<credential_proto::proto::LocalCredentialBook, StorageError> {
             Ok(Default::default())
         }
         fn insert_consumed_salts(
             &self,
             _: &ProviderName,
-            _: credential_proto::proto::credential_book::ConsumedSaltsBook,
+            _: credential_proto::proto::ConsumedSaltsBook,
         ) -> Result<(), StorageError> {
             Ok(())
         }
         fn get_consumed_salts(
             &self,
             _: &ProviderName,
-        ) -> Result<credential_proto::proto::credential_book::ConsumedSaltsBook, StorageError>
-        {
+        ) -> Result<credential_proto::proto::ConsumedSaltsBook, StorageError> {
             Ok(Default::default())
         }
         fn delete_all_credentials(&self) -> Result<(), StorageError> {

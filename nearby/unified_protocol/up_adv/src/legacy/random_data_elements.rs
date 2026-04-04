@@ -29,7 +29,7 @@ use crate::{
         deserialize::DeserializedDataElement,
         Ciphertext, PacketFlavor, Plaintext,
     },
-    shared_data::{DeviceInfo, DeviceType, TxPower},
+    shared_data::{DeviceInfo, FormFactor, TxPower},
 };
 use alloc::vec;
 use rand::prelude::IteratorRandom;
@@ -82,7 +82,7 @@ impl distributions::Distribution<ActionsDataElement<Ciphertext>> for distributio
 
 impl distributions::Distribution<TxPower> for distributions::Standard {
     fn sample<R: rand::Rng + ?Sized>(&self, rng: &mut R) -> TxPower {
-        let tx_power: i8 = rng.gen_range(-100..=20);
+        let tx_power: i8 = rng.gen_range(-127..=20);
         TxPower::try_from(tx_power).unwrap()
     }
 }
@@ -103,12 +103,12 @@ impl distributions::Distribution<PsmDataElement> for distributions::Standard {
 
 impl distributions::Distribution<DeviceInfoDataElement> for distributions::Standard {
     fn sample<R: rand::Rng + ?Sized>(&self, rng: &mut R) -> DeviceInfoDataElement {
-        let device_type = DeviceType::iter().choose(rng).unwrap();
+        let form_factor = FormFactor::iter().choose(rng).unwrap();
         let name_len = rng.gen_range(5..=9);
         let mut device_name = vec![0; name_len];
         rng.fill(&mut device_name[..]);
         let device_info =
-            DeviceInfo::try_from((device_type, false, device_name.as_slice())).unwrap();
+            DeviceInfo::try_from((form_factor, false, device_name.as_slice())).unwrap();
         DeviceInfoDataElement { device_info }
     }
 }

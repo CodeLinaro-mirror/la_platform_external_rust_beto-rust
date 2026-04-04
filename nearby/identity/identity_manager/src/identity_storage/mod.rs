@@ -211,9 +211,12 @@ pub(crate) fn create_preferences_manager(
 
 pub(crate) fn create_preferences_storage() -> Result<impl PreferenceKeyValueStorage, StorageError> {
     let path = storage::get_local_app_data_dir()?.join(IDENTITY_PREFERENCES_FILE_PATH);
-    // SAFETY: parent folder always exists.
-    #[allow(clippy::expect_used)]
-    fs::create_dir_all(path.parent().expect("No parent directory"))
-        .expect("Failed to create preferences storage");
+    #[cfg(not(feature = "test-fake"))]
+    {
+        // SAFETY: parent folder always exists.
+        #[allow(clippy::expect_used)]
+        fs::create_dir_all(path.parent().expect("No parent directory"))
+            .expect("Failed to create preferences storage");
+    }
     Ok(storage::get_store(path))
 }

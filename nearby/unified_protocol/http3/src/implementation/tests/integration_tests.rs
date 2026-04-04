@@ -23,188 +23,19 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::panic)]
 
+use super::test_utils::*;
+use crate::{new_client, new_client_with_socket, new_server, new_server_with_socket};
 use crate::{
-    new_client, new_client_with_packet_io, new_client_with_socket, new_server,
-    new_server_with_packet_io, new_server_with_socket, BodyReader, Content, Headers, Http3Client,
-    Http3ConnectionEvent, Http3Error, Http3Server, HttpRequest, HttpResponse, Method,
-    PacketReceiver, PacketSender, ProgressReader,
+    BodyReader, Content, Headers, Http3ConnectionEvent, Http3Error, HttpRequest, HttpResponse,
+    Method, ProgressReader,
 };
-use async_trait::async_trait;
-use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 use tokio::net::UdpSocket;
-use tokio::sync::{mpsc, Mutex};
 use tokio::time::{timeout, Duration};
 
-struct MockPacketSender {
-    /// Map of peer address to the channel sender that transmits packets to that peer.
-    peers: HashMap<SocketAddr, mpsc::Sender<(Vec<u8>, SocketAddr)>>,
-    /// The address of the sender itself, included in the packet data sent to peers.
-    source_addr: SocketAddr,
-}
-
-#[async_trait]
-impl PacketSender for MockPacketSender {
-    async fn send_to(&self, buf: &[u8], target: SocketAddr) -> std::io::Result<usize> {
-        if let Some(tx) = self.peers.get(&target) {
-            tx.send((buf.to_vec(), self.source_addr)).await.unwrap();
-            Ok(buf.len())
-        } else {
-            log::error!("MockPacketSender: No route to {target}");
-            Err(std::io::Error::new(std::io::ErrorKind::NotFound, "No route"))
-        }
-    }
-}
-
-struct MockPacketReceiver {
-    /// Channel receiver for incoming packets.
-    rx: Mutex<mpsc::Receiver<(Vec<u8>, SocketAddr)>>,
-}
-
-#[async_trait]
-impl PacketReceiver for MockPacketReceiver {
-    async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
-        let mut rx = self.rx.lock().await;
-        if let Some((data, addr)) = rx.recv().await {
-            let len = std::cmp::min(buf.len(), data.len());
-            if let (Some(target), Some(source)) = (buf.get_mut(..len), data.get(..len)) {
-                target.copy_from_slice(source);
-            }
-            Ok((len, addr))
-        } else {
-            // Emulate pending forever if channel closed,
-            // similar to a socket waiting for data.
-            std::future::pending().await
-        }
-    }
-}
-
-struct TestClient {
-    inner: Box<dyn Http3Client>,
-    addr: SocketAddr,
-}
-
-/// Allows calling `Http3Client` methods directly on `TestClient`.
-impl std::ops::Deref for TestClient {
-    type Target = dyn Http3Client;
-
-    fn deref(&self) -> &Self::Target {
-        &*self.inner
-    }
-}
-
-impl std::ops::DerefMut for TestClient {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut *self.inner
-    }
-}
-
-struct TestServer {
-    inner: Box<dyn Http3Server>,
-    addr: SocketAddr,
-}
-
-/// Allows calling `Http3Server` methods directly on `TestServer`.
-impl std::ops::Deref for TestServer {
-    type Target = dyn Http3Server;
-
-    fn deref(&self) -> &Self::Target {
-        &*self.inner
-    }
-}
-
-impl std::ops::DerefMut for TestServer {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut *self.inner
-    }
-}
-
-/// Sets up a mock server and a single client with packet I/O channels.
-fn setup_server_and_client() -> (TestServer, TestClient) {
-    let client_addr: SocketAddr = "127.0.0.1:1234".parse().unwrap();
-    let server_addr: SocketAddr = "127.0.0.1:5678".parse().unwrap();
-
-    // Channels for Client -> Server communication
-    let (client_tx, server_rx) = mpsc::channel(100);
-    // Channels for Server -> Client communication
-    let (server_tx, client_rx) = mpsc::channel(100);
-
-    let client_sender = Box::new(MockPacketSender {
-        peers: HashMap::from([(server_addr, client_tx)]),
-        source_addr: client_addr,
-    });
-    let client_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(client_rx) });
-
-    let server_sender = Box::new(MockPacketSender {
-        peers: HashMap::from([(client_addr, server_tx)]),
-        source_addr: server_addr,
-    });
-    let server_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(server_rx) });
-
-    let server = new_server_with_packet_io(server_sender, server_receiver, server_addr).unwrap();
-    let client =
-        new_client_with_packet_io(client_sender, client_receiver, client_addr, server_addr)
-            .unwrap();
-
-    (
-        TestServer { inner: server, addr: server_addr },
-        TestClient { inner: client, addr: client_addr },
-    )
-}
-
-/// Sets up a mock server and two clients with packet I/O channels.
-fn setup_server_and_two_clients() -> (TestServer, TestClient, TestClient) {
-    let client1_addr: SocketAddr = "127.0.0.1:10009".parse().unwrap();
-    let client2_addr: SocketAddr = "127.0.0.1:10010".parse().unwrap();
-    let server_addr: SocketAddr = "127.0.0.1:10011".parse().unwrap();
-
-    // Channels for Clients -> Server communication
-    let (clients_to_server_tx, server_rx) = mpsc::channel(100);
-    // Channels for Server -> Client 1 communication
-    let (server_to_client1_tx, client1_rx) = mpsc::channel(100);
-    // Channels for Server -> Client 2 communication
-    let (server_to_client2_tx, client2_rx) = mpsc::channel(100);
-
-    let server_sender = Box::new(MockPacketSender {
-        peers: HashMap::from([
-            (client1_addr, server_to_client1_tx),
-            (client2_addr, server_to_client2_tx),
-        ]),
-        source_addr: server_addr,
-    });
-    let server_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(server_rx) });
-
-    let client1_sender = Box::new(MockPacketSender {
-        peers: HashMap::from([(server_addr, clients_to_server_tx.clone())]),
-        source_addr: client1_addr,
-    });
-    let client1_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(client1_rx) });
-
-    let client2_sender = Box::new(MockPacketSender {
-        peers: HashMap::from([(server_addr, clients_to_server_tx.clone())]),
-        source_addr: client2_addr,
-    });
-    let client2_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(client2_rx) });
-
-    let server = new_server_with_packet_io(server_sender, server_receiver, server_addr).unwrap();
-    let client1 =
-        new_client_with_packet_io(client1_sender, client1_receiver, client1_addr, server_addr)
-            .unwrap();
-    let client2 =
-        new_client_with_packet_io(client2_sender, client2_receiver, client2_addr, server_addr)
-            .unwrap();
-
-    (
-        TestServer { inner: server, addr: server_addr },
-        TestClient { inner: client1, addr: client1_addr },
-        TestClient { inner: client2, addr: client2_addr },
-    )
-}
-
-/// Asserts that an event future resolves to an event that matches the given pattern,
 /// and returns the event.
 macro_rules! assert_and_get_http3_event {
     ($event_future:expr, $pattern:pat) => {
@@ -250,46 +81,50 @@ macro_rules! assert_http3_event {
     };
 }
 
+// TODO: Fix the test on macOS.
 #[tokio::test]
 #[ignore]
 async fn test_handshake_with_socket_address() {
     let server_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9005);
-    let server = new_server(server_addr).await.unwrap();
-    let client = new_client(server_addr, None).await.unwrap();
+    let server = new_server(server_addr, crate::AuthMode::Unauthenticated).await.unwrap();
+    let client = new_client(server_addr, None, crate::AuthMode::Unauthenticated).await.unwrap();
 
     assert_http3_event!(server.event(), Http3ConnectionEvent::OnConnected { .. }).await;
     assert_http3_event!(
         client.event(),
         Http3ConnectionEvent::OnConnected {
-            peer_info: crate::PeerInfo { addr, .. }
+            peer_info: crate::PeerInfo { addr, .. }, ..
         } if addr == server_addr
     )
     .await;
 }
 
+// TODO: Fix the test on macOS.
 #[tokio::test]
 #[ignore]
 async fn test_handshake_with_udp_socket() {
     let server_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let server_addr = server_socket.local_addr().unwrap();
-    let server = new_server_with_socket(Arc::new(server_socket)).unwrap();
+    let server =
+        new_server_with_socket(Arc::new(server_socket), crate::AuthMode::Unauthenticated).unwrap();
 
     let client_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let client_addr = client_socket.local_addr().unwrap();
     client_socket.connect(server_addr).await.unwrap();
-    let client = new_client_with_socket(Arc::new(client_socket)).unwrap();
+    let client =
+        new_client_with_socket(Arc::new(client_socket), crate::AuthMode::Unauthenticated).unwrap();
 
     assert_http3_event!(
         server.event(),
         Http3ConnectionEvent::OnConnected {
-            peer_info: crate::PeerInfo { addr, .. }
+            peer_info: crate::PeerInfo { addr, .. }, ..
         } if addr == client_addr
     )
     .await;
     assert_http3_event!(
         client.event(),
         Http3ConnectionEvent::OnConnected {
-            peer_info: crate::PeerInfo { addr, .. }
+            peer_info: crate::PeerInfo { addr, .. }, ..
         } if addr == server_addr
     )
     .await;
@@ -530,10 +365,10 @@ async fn test_client_close() {
     // Client and server should receive the connect event.
     assert_http3_event!(
         server.event(),
-        Http3ConnectionEvent::OnConnected { ref peer_info } if peer_info.addr == client.addr
+        Http3ConnectionEvent::OnConnected { ref peer_info, .. } if peer_info.addr == client.addr
     )
     .await;
-    assert_http3_event!(client.event(), Http3ConnectionEvent::OnConnected { ref peer_info } if peer_info.addr == server.addr ).await;
+    assert_http3_event!(client.event(), Http3ConnectionEvent::OnConnected { ref peer_info, .. } if peer_info.addr == server.addr ).await;
 
     // Client closes the connection
     client.close(Some(close_reason.as_bytes())).await.unwrap();
@@ -590,11 +425,21 @@ async fn test_file_transfer_over_http_request() {
     let temp_file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(temp_file.path(), &file_content).unwrap();
 
-    let tokio_file = tokio::fs::File::open(temp_file.path()).await.unwrap();
+    // Use duplex to simulate slow reading/delay to verify non-blocking
+    let (reader, mut writer) = tokio::io::duplex(8192);
+    let path = temp_file.path().to_path_buf();
+
+    #[allow(clippy::let_underscore_future)]
+    let _ = tokio::spawn(async move {
+        let mut file = tokio::fs::File::open(path).await.unwrap();
+        // Delay to ensure client.request() returns before data is ready
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let _ = tokio::io::copy(&mut file, &mut writer).await;
+    });
 
     let total_progress = Arc::new(AtomicU64::new(0));
     let progress_clone = total_progress.clone();
-    let progress_reader = ProgressReader::new(tokio_file, move |n| {
+    let progress_reader = ProgressReader::new(reader, move |n| {
         progress_clone.store(n, Ordering::SeqCst);
     });
 
@@ -605,7 +450,14 @@ async fn test_file_transfer_over_http_request() {
         body: Some(Content::File(BodyReader(Box::pin(progress_reader)))),
     };
 
+    let start = std::time::Instant::now();
     let _ = client.request(request).await.unwrap();
+    let duration = start.elapsed();
+    assert!(duration.as_millis() < 200, "client.request() blocked for {duration:?}");
+
+    // Send control message to verify interleaving
+    let ctrl_msg = b"interleaved".to_vec();
+    client.send_control_message(&ctrl_msg).await.unwrap();
 
     // Server receives the request
     if let Some(Http3ConnectionEvent::OnRequestReceived {
@@ -616,18 +468,36 @@ async fn test_file_transfer_over_http_request() {
     )
     .await
     {
-        let mut received_body = Vec::new();
+        // Start reading body in background
+        let server_body_reader = body_reader.unwrap();
+        let expected_body = file_content.clone();
         let received_progress = Arc::new(AtomicU64::new(0));
         let progress_clone_rx = received_progress.clone();
 
-        if let Some(reader) = body_reader {
-            let mut progress_reader = ProgressReader::new(reader, move |n| {
+        let body_handle = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let mut progress_reader = ProgressReader::new(server_body_reader, move |n| {
                 progress_clone_rx.store(n, Ordering::SeqCst);
             });
-            let _ = progress_reader.read_to_end(&mut received_body).await.unwrap();
+            let _ = progress_reader.read_to_end(&mut buf).await.unwrap();
+            assert_eq!(buf, expected_body);
+        });
+
+        // Receive control message concurrently
+        if let Some(Http3ConnectionEvent::OnControlMessageReceived { message, .. }) =
+            assert_and_get_http3_event!(
+                server.event(),
+                Http3ConnectionEvent::OnControlMessageReceived { .. }
+            )
+            .await
+        {
+            assert_eq!(message, ctrl_msg);
+        } else {
+            panic!("Did not receive control message");
         }
-        assert_eq!(received_body.len(), file_content.len());
-        assert_eq!(received_body, file_content);
+
+        // Wait for body to finish
+        body_handle.await.unwrap();
 
         // Check if progress was updated
         assert_eq!(total_progress.load(Ordering::SeqCst), file_content.len() as u64);
@@ -657,11 +527,22 @@ async fn test_file_transfer_over_http_response() {
 
     let temp_file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(temp_file.path(), &file_content).unwrap();
-    let tokio_file = tokio::fs::File::open(temp_file.path()).await.unwrap();
+    let path = temp_file.path().to_path_buf();
+
+    // Use duplex to simulate slow reading/delay
+    let (reader, mut writer) = tokio::io::duplex(8192);
+
+    #[allow(clippy::let_underscore_future)]
+    let _ = tokio::spawn(async move {
+        let mut file = tokio::fs::File::open(path).await.unwrap();
+        // Delay to ensure server.send_response() returns before data is ready
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let _ = tokio::io::copy(&mut file, &mut writer).await;
+    });
 
     let server_send_progress = Arc::new(AtomicU64::new(0));
     let server_progress_clone = server_send_progress.clone();
-    let progress_reader = ProgressReader::new(tokio_file, move |n| {
+    let progress_reader = ProgressReader::new(reader, move |n| {
         server_progress_clone.store(n, Ordering::SeqCst);
     });
 
@@ -673,6 +554,8 @@ async fn test_file_transfer_over_http_response() {
         body: None,
     };
     let _ = client.request(request).await.unwrap();
+
+    let ctrl_msg = b"interleaved_response".to_vec();
 
     // Server receives request and sends response with file body
     if let Some(Http3ConnectionEvent::OnRequestReceived { peer_info, stream_id, .. }) =
@@ -687,7 +570,14 @@ async fn test_file_transfer_over_http_response() {
             headers: Headers::new(),
             body: Some(Content::File(BodyReader(Box::pin(progress_reader)))),
         };
-        server.send_response(peer_info, stream_id, response).await.unwrap();
+
+        let start = std::time::Instant::now();
+        server.send_response(peer_info.clone(), stream_id, response).await.unwrap();
+        let duration = start.elapsed();
+        assert!(duration.as_millis() < 200, "server.send_response() blocked for {duration:?}");
+
+        // Send control message immediately
+        server.send_control_message(peer_info, &ctrl_msg).await.unwrap();
     }
 
     // Client receives response and reads body with progress
@@ -695,19 +585,37 @@ async fn test_file_transfer_over_http_response() {
         assert_and_get_http3_event!(client.event(), Http3ConnectionEvent::OnResponseReceived { .. })
             .await
     {
-        let mut received_body = Vec::new();
+        // Start reading body in background
+        let client_body_reader = body_reader.unwrap();
+        let expected_body = file_content.clone();
         let client_recv_progress = Arc::new(AtomicU64::new(0));
         let client_progress_clone = client_recv_progress.clone();
 
-        if let Some(reader) = body_reader {
-            let mut progress_reader = ProgressReader::new(reader, move |n| {
+        let body_handle = tokio::spawn(async move {
+            let mut received_body = Vec::new();
+            let mut progress_reader = ProgressReader::new(client_body_reader, move |n| {
                 client_progress_clone.store(n, Ordering::SeqCst);
             });
             let _ = progress_reader.read_to_end(&mut received_body).await.unwrap();
+            assert_eq!(received_body.len(), expected_body.len());
+            assert_eq!(received_body, expected_body);
+        });
+
+        // Receive control message concurrently
+        if let Some(Http3ConnectionEvent::OnControlMessageReceived { message, .. }) =
+            assert_and_get_http3_event!(
+                client.event(),
+                Http3ConnectionEvent::OnControlMessageReceived { .. }
+            )
+            .await
+        {
+            assert_eq!(message, ctrl_msg);
+        } else {
+            panic!("Did not receive control message");
         }
 
-        assert_eq!(received_body.len(), file_content.len());
-        assert_eq!(received_body, file_content);
+        // Wait for body to finish
+        body_handle.await.unwrap();
 
         // Check if progress was updated
         assert_eq!(server_send_progress.load(Ordering::SeqCst), file_content.len() as u64);
@@ -836,17 +744,13 @@ async fn test_long_polling() {
 async fn test_server_sends_control_message_to_client() {
     let (server, client) = setup_server_and_client();
 
-    let Some(Http3ConnectionEvent::OnConnected { peer_info: client_peer_info }) =
+    let Some(Http3ConnectionEvent::OnConnected { peer_info: client_peer_info, .. }) =
         assert_and_get_http3_event!(server.event(), Http3ConnectionEvent::OnConnected { .. }).await
     else {
         panic!("Server did not receive OnConnected");
     };
 
     assert_http3_event!(client.event(), Http3ConnectionEvent::OnConnected { .. }).await;
-
-    // Wait for control stream to be established.
-    // Client initiates it automatically on connection.
-    tokio::time::sleep(Duration::from_millis(100)).await;
 
     // 2. Server sends a control message to client. Verify the client successfully receives the message.
     let message_s2c_1 = b"Control message from server 1".to_vec();
@@ -946,16 +850,13 @@ async fn test_server_sends_control_message_to_client() {
 async fn test_client_sends_control_message_to_server() {
     let (server, client) = setup_server_and_client();
 
-    let Some(Http3ConnectionEvent::OnConnected { peer_info: client_peer_info }) =
+    let Some(Http3ConnectionEvent::OnConnected { peer_info: client_peer_info, .. }) =
         assert_and_get_http3_event!(server.event(), Http3ConnectionEvent::OnConnected { .. }).await
     else {
         panic!("Server did not receive OnConnected");
     };
 
     assert_http3_event!(client.event(), Http3ConnectionEvent::OnConnected { .. }).await;
-
-    // Wait for control stream to be established.
-    tokio::time::sleep(Duration::from_millis(100)).await;
 
     // 2. Client sends a control message to server. Verify the server successfully receives the message.
     let message_c2s_1 = b"Control message from client 1".to_vec();
@@ -1074,9 +975,6 @@ async fn test_control_message_coalescing() {
     assert_http3_event!(server.event(), Http3ConnectionEvent::OnConnected { .. }).await;
     assert_http3_event!(client.event(), Http3ConnectionEvent::OnConnected { .. }).await;
 
-    // Wait for control stream
-    tokio::time::sleep(Duration::from_millis(100)).await;
-
     let count = 100;
     for i in 0..count {
         let msg = format!("Message {i}").into_bytes();
@@ -1103,9 +1001,6 @@ async fn test_control_message_fragmentation() {
 
     assert_http3_event!(server.event(), Http3ConnectionEvent::OnConnected { .. }).await;
     assert_http3_event!(client.event(), Http3ConnectionEvent::OnConnected { .. }).await;
-
-    // Wait for control stream
-    tokio::time::sleep(Duration::from_millis(100)).await;
 
     // 2000 bytes message (larger than typical MTU ~1452, so it should be fragmented)
     let size = 2000;
@@ -1136,9 +1031,6 @@ async fn test_control_message_interleaved() {
 
     assert_http3_event!(server.event(), Http3ConnectionEvent::OnConnected { .. }).await;
     assert_http3_event!(client.event(), Http3ConnectionEvent::OnConnected { .. }).await;
-
-    // Wait for control stream
-    tokio::time::sleep(Duration::from_millis(100)).await;
 
     let size = 1500; // 1.5KB
     let mut big_msg = Vec::with_capacity(size);
@@ -1193,7 +1085,7 @@ async fn test_server_send_control_message_too_large() {
     let (server, client) = setup_server_and_client();
 
     assert_http3_event!(server.event(), Http3ConnectionEvent::OnConnected { .. }).await;
-    let Some(Http3ConnectionEvent::OnConnected { peer_info }) =
+    let Some(Http3ConnectionEvent::OnConnected { peer_info, .. }) =
         assert_and_get_http3_event!(client.event(), Http3ConnectionEvent::OnConnected { .. }).await
     else {
         panic!("Client did not receive OnConnected");
@@ -1208,4 +1100,98 @@ async fn test_server_send_control_message_too_large() {
     let result = server.send_control_message(peer_info, &big_msg).await;
     assert!(result.is_err());
     assert!(matches!(result.unwrap_err(), Http3Error::InvalidRequest(_)));
+}
+
+#[tokio::test]
+async fn test_client_request_queueing_max_streams() {
+    let (server, client) = setup_server_and_client();
+
+    assert_http3_event!(server.event(), Http3ConnectionEvent::OnConnected { .. }).await;
+    assert_http3_event!(client.event(), Http3ConnectionEvent::OnConnected { .. }).await;
+
+    let num_requests = 150; // MAX_CONCURRENT_STREAM_SIZE is 100
+    let client = Arc::new(client);
+    let server = Arc::new(server);
+
+    let server_clone = server.clone();
+    let server_task = tokio::spawn(async move {
+        let mut request_count = 0;
+        while let Some(event) = server_clone.event().await {
+            if let Http3ConnectionEvent::OnRequestReceived { peer_info, stream_id, .. } = event {
+                request_count += 1;
+                let response = HttpResponse { status: 200, headers: Headers::new(), body: None };
+                server_clone.send_response(peer_info, stream_id, response).await.unwrap();
+                if request_count == num_requests {
+                    break;
+                }
+            }
+        }
+    });
+
+    let client_clone = client.clone();
+    let receive_task = tokio::spawn(async move {
+        let mut responses = 0;
+        while let Some(event) = client_clone.event().await {
+            if let Http3ConnectionEvent::OnResponseReceived { .. } = event {
+                responses += 1;
+                if responses == num_requests {
+                    break;
+                }
+            }
+        }
+        responses
+    });
+
+    let mut request_tasks = Vec::new();
+    for i in 0..num_requests {
+        let request = HttpRequest {
+            method: Method::Get,
+            uri: format!("/test/{i}"),
+            headers: Headers::new(),
+            body: None,
+        };
+        let c = client.clone();
+        request_tasks.push(tokio::spawn(async move { c.request(request).await.unwrap() }));
+    }
+
+    // Wait for all requests to finish sending
+    for task in request_tasks {
+        let _ = task.await.unwrap();
+    }
+
+    // Wait for all responses
+    let received = receive_task.await.unwrap();
+    assert_eq!(received, num_requests);
+    let _ = server_task.await;
+}
+
+#[cfg(not(feature = "blaze"))]
+#[tokio::test]
+async fn test_handshake_unauthenticated_exports_tls_keying_material() {
+    let server_auth = crate::AuthMode::Unauthenticated;
+    let client_auth = crate::AuthMode::Unauthenticated;
+
+    let (server, client) = setup_server_and_client_with_auth(server_auth, client_auth);
+
+    let Some(Http3ConnectionEvent::OnConnected {
+        peer_info: _,
+        tls_keying_material: server_keying_material,
+    }) =
+        assert_and_get_http3_event!(server.event(), Http3ConnectionEvent::OnConnected { .. }).await
+    else {
+        panic!("Server did not receive OnConnected");
+    };
+
+    let Some(Http3ConnectionEvent::OnConnected {
+        peer_info: _,
+        tls_keying_material: client_keying_material,
+    }) =
+        assert_and_get_http3_event!(client.event(), Http3ConnectionEvent::OnConnected { .. }).await
+    else {
+        panic!("Client did not receive OnConnected");
+    };
+
+    assert!(!server_keying_material.is_empty(), "Server keying material is empty");
+    assert!(!client_keying_material.is_empty(), "Client keying material is empty");
+    assert_eq!(server_keying_material, client_keying_material, "TLS keying materials do not match");
 }

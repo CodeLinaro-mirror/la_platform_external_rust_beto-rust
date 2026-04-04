@@ -18,6 +18,7 @@ extern crate std;
 
 use crate::credential::v1::V1BroadcastCredential;
 use crate::extended::de_type::DeType;
+use crate::extended::identity_hint::IdentityHint;
 use crate::extended::salt::V1Salt;
 use crate::extended::serialize::{
     section_tests::{DummyDataElement, SectionBuilderExt},
@@ -86,13 +87,14 @@ fn mic_encrypted_test_vectors() -> Result<(), anyhow::Error> {
                 section_salt.compute_nonce::<CryptoProviderImpl>()
             );
 
-            let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token);
+            let broadcast_cred =
+                V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0));
 
             // Make an adv builder and populate it with a MIC section with
             // DEs as they were previously specified.
             let buffer = crate::buffer::StackBuffer::<TEST_BUFFER_SIZE>::new();
             let mut adv_builder =
-                AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+                AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
             let mut section_builder = adv_builder
                 .section_builder(MicEncryptedSectionEncoder::<_>::new::<CryptoProviderImpl>(
@@ -159,10 +161,11 @@ fn gen_mic_encrypted_test_vectors() {
 
         let key_seed_hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
 
-        let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token);
+        let broadcast_cred =
+            V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0));
         let buffer = crate::buffer::StackBuffer::<TEST_BUFFER_SIZE>::new();
         let mut adv_builder =
-            AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+            AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
         let section_salt =
             v1_salt::ExtendedV1Salt::from(test_vector_seed_hkdf.derive_array::<16>("salt"));

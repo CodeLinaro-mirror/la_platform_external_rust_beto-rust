@@ -18,7 +18,7 @@ use crate::{
 };
 use common::data_elements::{CoreDataElement, DeviceCapability, ServiceId};
 use crypto_provider_default::CryptoProviderImpl;
-use identity_common::definitions::{DeviceType, VisibilityLevel, VisibilityScope};
+use identity_common::definitions::{FormFactor, VisibilityLevel, VisibilityScope};
 use identity_manager::{api::IdentityManager, get_identity_manager_with_default_storage};
 use rstest::*;
 use std::collections::HashMap;
@@ -56,7 +56,7 @@ async fn test_v0_public_encode_decode_roundtrip(test_env: TestEnv) {
         visibility: visibility_level,
         data_elements: vec![
             CoreDataElement::BleL2capCocPsm(125),
-            CoreDataElement::ServiceIds(Vec::from([ServiceId(9)])),
+            CoreDataElement::ServiceIds(Vec::from([ServiceId::from(9)])),
         ],
     };
 
@@ -80,8 +80,8 @@ async fn test_v0_public_encode_decode_roundtrip(test_env: TestEnv) {
     assert_eq!(discovered_device_info.device_name.as_bytes().to_vec(), expected_device_name);
     assert_eq!(discovered_device_info.is_name_truncated, is_trucated);
     assert_eq!(
-        discovered_device_info.device_type,
-        DeviceType::try_from(device_info::device_type() as u8)
+        discovered_device_info.form_factor,
+        FormFactor::try_from(device_info::device_type() as u8)
             .expect("device type should be valid")
     );
     if let EncodingRequest::V0 { data_elements, .. } = request {
@@ -112,7 +112,7 @@ async fn test_v1_public_encode_decode_roundtrip(test_env: TestEnv) {
     // 1. Create encoding request for public visibility
     let mut data_elements = vec![
         CoreDataElement::BleTxPower(10),
-        CoreDataElement::ServiceIds(Vec::from([ServiceId(9)])),
+        CoreDataElement::ServiceIds(Vec::from([ServiceId::from(9)])),
         CoreDataElement::BleConnectionInformation {
             mac_address: vec![0, 1, 2, 3, 4, 5],
             gatt_characteristic: vec![6, 7, 8, 9, 10],
@@ -155,8 +155,8 @@ async fn test_v1_public_encode_decode_roundtrip(test_env: TestEnv) {
     assert_eq!(discovered_device_info.device_name.as_bytes().to_vec(), expected_device_name);
     assert!(!discovered_device_info.is_name_truncated);
     assert_eq!(
-        discovered_device_info.device_type,
-        DeviceType::try_from(device_info::device_type() as u8)
+        discovered_device_info.form_factor,
+        FormFactor::try_from(device_info::device_type() as u8)
             .expect("device type should be valid")
     );
     // Remove device info from DE vec, as device info is not included in final DE vec field. It is instead a dedicated field in discovered_device_info.
@@ -184,7 +184,7 @@ async fn test_control_long_format_encode_decode_roundtrip(test_env: TestEnv) {
     // 1. Create encoding request for control advertisement
     let data_elements = vec![
         CoreDataElement::Requirements(vec![DeviceCapability::InternetConnectivity]),
-        CoreDataElement::ServiceIds(Vec::from([ServiceId(9)])),
+        CoreDataElement::ServiceIds(Vec::from([ServiceId::from(9)])),
     ];
     let request =
         EncodingRequest::Control { short_format: false, data_elements: data_elements.clone() };
@@ -217,7 +217,7 @@ async fn test_control_short_format_encode_decode_roundtrip(test_env: TestEnv) {
     // 1. Create encoding request for control advertisement
     let data_elements = vec![
         CoreDataElement::Requirements(vec![DeviceCapability::InternetConnectivity]),
-        CoreDataElement::ServiceIds(Vec::from([ServiceId(9)])),
+        CoreDataElement::ServiceIds(Vec::from([ServiceId::from(9)])),
     ];
     let request =
         EncodingRequest::Control { short_format: true, data_elements: data_elements.clone() };

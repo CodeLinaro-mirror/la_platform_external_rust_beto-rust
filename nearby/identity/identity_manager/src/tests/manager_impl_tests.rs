@@ -31,7 +31,7 @@ use crate::{
     tests::{fake_credentials::FakeCredentialsStorage, fake_preferences::FakePreferencesManager},
 };
 use async_trait::async_trait;
-use credential_proto::proto::credential::{
+use credential_proto::proto::{
     DiscoveryCredential, VisibilityLevel as ProtoVisibilityLevel,
     VisibilityScope as ProtoVisibilityScope,
 };
@@ -41,7 +41,6 @@ use identity_common::definitions::{
 };
 use identity_provider::api::{IdentityProvider, IdentityProviderError, IdentityProviderEvent};
 use mockall::mock;
-use protobuf::{EnumOrUnknown, MessageField};
 use rstest::*;
 use serial_test::serial;
 use std::{
@@ -276,21 +275,18 @@ async fn test_remote_credentials_synced_event_triggers_update(#[future] mut test
     let (sender, _) = register_test_identity_provider(provider_name, test_env).await;
     #[allow(clippy::expect_used)]
     let identity_provider_event_sender = sender.expect("provider should successfully register");
-    let event = IdentityProviderEvent::RemoteCredentialsSynced {
-        remote_credentials: vec![DiscoveryCredential {
-            key_seed: [14; 32].to_vec(),
-            identity_token_hmac_key_v0: [15; 32].to_vec(),
-            encrypted_metadata_bytes_v0: b"v0_contact_meta2".to_vec(),
-            identity_token_short_salt_adv_hmac_key_v1: [16; 32].to_vec(),
-            identity_token_extended_salt_adv_hmac_key_v1: [17; 32].to_vec(),
-            encrypted_metadata_bytes_v1: b"v1_contact_meta2".to_vec(),
-            visibility_scope: MessageField::some(ProtoVisibilityScope {
-                level: EnumOrUnknown::new(ProtoVisibilityLevel::VISIBILITY_LEVEL_SELF_GROUP),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }],
-    };
+    let mut cred = DiscoveryCredential::new();
+    cred.set_key_seed([14; 32].to_vec());
+    cred.set_identity_token_hmac_key_v0([15; 32].to_vec());
+    cred.set_encrypted_metadata_bytes_v0(b"v0_contact_meta2".to_vec());
+    cred.set_identity_token_short_salt_adv_hmac_key_v1([16; 32].to_vec());
+    cred.set_identity_token_extended_salt_adv_hmac_key_v1([17; 32].to_vec());
+    cred.set_encrypted_metadata_bytes_v1(b"v1_contact_meta2".to_vec());
+    let mut scope = ProtoVisibilityScope::new();
+    scope.set_level(ProtoVisibilityLevel::SelfGroup);
+    cred.set_visibility_scope(scope);
+
+    let event = IdentityProviderEvent::RemoteCredentialsSynced { remote_credentials: vec![cred] };
     identity_provider_event_sender.send(event).await.unwrap();
 
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
@@ -357,16 +353,16 @@ async fn test_local_discovery_credentials_changed_event_triggers_update(
 async fn test_rotate_credentials_self_regenerates_device_id(#[future] mut test_env: TestEnv) {
     let test_env = &mut test_env.await;
     let provider_name = ProviderName::default();
-    let _ = register_test_identity_provider(provider_name.clone(), test_env).await;
+    let (sender_opt, _) = register_test_identity_provider(provider_name.clone(), test_env).await;
+    let sender = sender_opt.unwrap();
 
     let initial_device_id = test_env.preferences_reader.borrow().device_id;
 
     // Rotate self credentials
-    assert!(test_env
-        .identity_manager
-        .rotate_credentials(provider_name.clone(), VisibilityLevel::SelfScope)
+    sender
+        .send(IdentityProviderEvent::RotateCredentials(VisibilityLevel::SelfScope))
         .await
-        .is_ok());
+        .unwrap();
 
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
@@ -389,16 +385,13 @@ async fn test_rotate_credentials_self_regenerates_device_id(#[future] mut test_e
 async fn test_rotate_credentials_non_self_preserves_device_id(#[future] mut test_env: TestEnv) {
     let test_env = &mut test_env.await;
     let provider_name = ProviderName::default();
-    let _ = register_test_identity_provider(provider_name.clone(), test_env).await;
+    let (sender_opt, _) = register_test_identity_provider(provider_name.clone(), test_env).await;
+    let sender = sender_opt.unwrap();
 
     let initial_device_id = test_env.preferences_reader.borrow().device_id;
 
     // Rotate contacts credentials
-    assert!(test_env
-        .identity_manager
-        .rotate_credentials(provider_name.clone(), VisibilityLevel::Contact)
-        .await
-        .is_ok());
+    sender.send(IdentityProviderEvent::RotateCredentials(VisibilityLevel::Contact)).await.unwrap();
 
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 

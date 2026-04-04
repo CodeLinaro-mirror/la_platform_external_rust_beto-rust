@@ -12,17 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#![allow(missing_docs)]
 fn main() {
-    protobuf_codegen::Codegen::new()
-        .protoc()
-        .include("proto")
-        .inputs([
-            "proto/credential.proto",
-            "proto/credential_book.proto",
-            "proto/broadcast_credential.proto",
-            "proto/metadata.proto",
-        ])
-        .cargo_out_dir("proto")
-        .run_from_script()
+    let proto_files = vec![
+        "credential.proto",
+        "credential_book.proto",
+        "broadcast_credential.proto",
+        "metadata.proto",
+    ];
+
+    #[allow(clippy::expect_used)]
+    protobuf_codegen::CodeGen::new()
+        .dependency(protobuf_well_known_types::get_dependency("protobuf_well_known_types"))
+        .includes(["proto"].iter())
+        .inputs(proto_files)
+        .generate_and_compile()
+        .expect("proto generation failed");
 }

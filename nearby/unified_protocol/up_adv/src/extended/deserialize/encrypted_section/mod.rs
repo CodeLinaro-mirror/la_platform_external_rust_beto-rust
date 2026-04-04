@@ -17,9 +17,15 @@ use crate::extended::UP_ADV_MAX_SECTION_LEN;
 use crate::{
     credential::v1::*,
     extended::{
-        deserialize::{DecryptedSection, SectionMic, VerificationMode},
+        deserialize::{
+            section::header::CiphertextExtendedIdentityToken, DecryptedSection, SectionMic,
+            VerificationMode,
+        },
+        identity_hint::IdentityHint,
+        salt::{MultiSalt, V1Salt},
         V1IdentityToken, UP_ADV_MAX_SECTION_CONTENTS_LEN,
     },
+    header::V1AdvHeader,
 };
 
 use crate::deserialization_arena::DeserializationArenaAllocator;
@@ -27,13 +33,6 @@ use crate::deserialization_arena::DeserializationArenaAllocator;
 #[cfg(any(feature = "devtools", test))]
 extern crate alloc;
 
-use crate::{
-    extended::{
-        deserialize::section::header::CiphertextExtendedIdentityToken,
-        salt::{MultiSalt, V1Salt},
-    },
-    header::V1AdvHeader,
-};
 #[cfg(any(feature = "devtools", test))]
 use alloc::vec::Vec;
 #[cfg(feature = "devtools")]
@@ -147,6 +146,8 @@ pub(crate) struct EncryptedSectionContents<'adv, S> {
     adv_header: V1AdvHeader,
     format_byte: u8,
     pub(crate) salt: S,
+    /// The identity hint from the section header.
+    identity_hint: IdentityHint,
     /// Ciphertext of identity token (part of section header)
     identity_token: CiphertextExtendedIdentityToken,
     /// The contents of the section after the length byte.
@@ -166,10 +167,12 @@ impl<'adv, S: V1Salt> EncryptedSectionContents<'adv, S> {
     /// # Panics
     /// If `all_ciphertext` is greater than `UP_ADV_MAX_SECTION_CONTENTS_LEN` bytes,
     /// or less than `IDENTITY_TOKEN_LEN` bytes.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         adv_header: V1AdvHeader,
         format_byte: u8,
         salt: S,
+        identity_hint: IdentityHint,
         identity_token: CiphertextExtendedIdentityToken,
         section_contents_len: u8,
         section_contents: &'adv [u8],
@@ -179,6 +182,7 @@ impl<'adv, S: V1Salt> EncryptedSectionContents<'adv, S> {
             adv_header,
             format_byte,
             salt,
+            identity_hint,
             identity_token,
             total_section_contents_len: section_contents_len,
             section_contents,
@@ -188,6 +192,11 @@ impl<'adv, S: V1Salt> EncryptedSectionContents<'adv, S> {
     /// Gets the salt for this encrypted section
     pub(crate) fn salt(&self) -> MultiSalt {
         self.salt.into()
+    }
+
+    /// Gets the identity hint for this encrypted section
+    pub(crate) fn identity_hint(&self) -> IdentityHint {
+        self.identity_hint
     }
 
     /// Constructs some cryptographic contents for section identity-resolution
@@ -305,6 +314,8 @@ impl<'a> MicEncryptedSection<'a> {
         mic_hmac.update(&[self.contents.adv_header.contents()]);
         // section format
         mic_hmac.update(&[self.contents.format_byte]);
+        // identity hint
+        mic_hmac.update(&[self.contents.identity_hint.as_u8()]);
         // salt bytes
         mic_hmac.update(self.contents.salt.as_slice());
         // nonce
@@ -363,7 +374,7 @@ impl<'a> MicEncryptedSection<'a> {
         &self,
         allocator: &mut DeserializationArenaAllocator<'a>,
         crypto_material: &impl V1DiscoveryCryptoMaterial,
-    ) -> Result<DecryptedSection<'_>, IdentityResolutionOrDeserializationError<MicVerificationError>>
+    ) -> Result<DecryptedSection<'a>, IdentityResolutionOrDeserializationError<MicVerificationError>>
     {
         let section_identity_resolution_contents =
             self.contents.compute_identity_resolution_contents::<P>();

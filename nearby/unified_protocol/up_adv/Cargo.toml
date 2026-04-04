@@ -23,7 +23,6 @@ sink.workspace = true
 tinyvec.workspace = true
 itertools = { workspace = true, default-features = false }
 thiserror.workspace = true
-
 [features]
 default = ["alloc"]
 devtools = []

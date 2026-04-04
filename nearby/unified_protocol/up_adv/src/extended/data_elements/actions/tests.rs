@@ -163,7 +163,7 @@ fn create_adv_with_de(
     actions_de: ActionsDataElement,
 ) -> EncodedAdvertisement<StackBuffer<TEST_BUFFER_SIZE>> {
     let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
     let mut section_builder = adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
     section_builder.add_de(&actions_de).unwrap();
     section_builder.add_to_advertisement::<CryptoProviderImpl>();

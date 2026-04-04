@@ -15,7 +15,7 @@
 //! Cryptographic materials for v1 advertisement-format credentials.
 
 use crate::credential::{protocol_version_seal, DiscoveryMetadataCryptoMaterial, ProtocolVersion};
-use crate::extended::V1IdentityToken;
+use crate::extended::{identity_hint::IdentityHint, V1IdentityToken};
 use crypto_provider::{aead::Aead, aes, CryptoProvider};
 use np_hkdf::{DerivedSectionKeys, NpKeySeedHkdf};
 
@@ -25,6 +25,9 @@ use np_hkdf::{DerivedSectionKeys, NpKeySeedHkdf};
 pub struct V1DiscoveryCredential {
     /// The 32-byte key-seed used for generating other key material.
     pub key_seed: [u8; 32],
+
+    /// The 1-byte identity hint used for quick identity matching.
+    pub identity_hint: IdentityHint,
 
     /// The MIC-short-salt variant of the HMAC of the identity token.
     pub expected_mic_short_salt_identity_token_hmac: [u8; 32],
@@ -37,11 +40,13 @@ impl V1DiscoveryCredential {
     /// Construct a V1 discovery credential from the provided identity data.
     pub fn new(
         key_seed: [u8; 32],
+        identity_hint: IdentityHint,
         expected_mic_short_salt_identity_token_hmac: [u8; 32],
         expected_mic_extended_salt_identity_token_hmac: [u8; 32],
     ) -> Self {
         Self {
             key_seed,
+            identity_hint,
             expected_mic_short_salt_identity_token_hmac,
             expected_mic_extended_salt_identity_token_hmac,
         }
@@ -60,6 +65,7 @@ impl V1DiscoveryCredential {
             mic_extended_salt_verification_material: self
                 .mic_extended_salt_verification_material::<C>(),
             metadata_nonce: self.metadata_nonce::<C>(),
+            identity_hint: self.identity_hint,
         }
     }
 }
@@ -105,6 +111,10 @@ impl V1DiscoveryCryptoMaterial for V1DiscoveryCredential {
         let hkdf = np_hkdf::NpKeySeedHkdf::<C>::new(&self.key_seed);
         let mic_hmac_key = *hkdf.v1_mic_extended_salt_keys().mic_hmac_key().as_bytes();
         MicExtendedSaltSectionVerificationMaterial { mic_hmac_key }
+    }
+
+    fn identity_hint(&self) -> IdentityHint {
+        self.identity_hint
     }
 }
 
@@ -298,6 +308,9 @@ pub trait V1DiscoveryCryptoMaterial: DiscoveryMetadataCryptoMaterial<V1> {
     fn mic_extended_salt_verification_material<C: CryptoProvider>(
         &self,
     ) -> MicExtendedSaltSectionVerificationMaterial;
+
+    /// Returns the identity hint associated with this credential.
+    fn identity_hint(&self) -> IdentityHint;
 }
 
 /// [`V1DiscoveryCryptoMaterial`] that minimizes CPU time when providing key material at
@@ -310,6 +323,7 @@ pub struct PrecalculatedV1DiscoveryCryptoMaterial {
     pub(crate) mic_short_salt_verification_material: MicShortSaltSectionVerificationMaterial,
     pub(crate) mic_extended_salt_verification_material: MicExtendedSaltSectionVerificationMaterial,
     pub(crate) metadata_nonce: [u8; 12],
+    pub(crate) identity_hint: IdentityHint,
 }
 
 impl DiscoveryMetadataCryptoMaterial<V1> for PrecalculatedV1DiscoveryCryptoMaterial {
@@ -341,6 +355,10 @@ impl V1DiscoveryCryptoMaterial for PrecalculatedV1DiscoveryCryptoMaterial {
         &self,
     ) -> MicExtendedSaltSectionVerificationMaterial {
         self.mic_extended_salt_verification_material.clone()
+    }
+
+    fn identity_hint(&self) -> IdentityHint {
+        self.identity_hint
     }
 }
 
@@ -377,6 +395,10 @@ impl V1DiscoveryCryptoMaterial for &V1DiscoveryCredential {
     ) -> MicExtendedSaltSectionVerificationMaterial {
         (*self).mic_extended_salt_verification_material::<C>()
     }
+
+    fn identity_hint(&self) -> IdentityHint {
+        (*self).identity_hint()
+    }
 }
 
 impl DiscoveryMetadataCryptoMaterial<V1> for &PrecalculatedV1DiscoveryCryptoMaterial {
@@ -409,6 +431,10 @@ impl V1DiscoveryCryptoMaterial for &PrecalculatedV1DiscoveryCryptoMaterial {
     ) -> MicExtendedSaltSectionVerificationMaterial {
         (*self).mic_extended_salt_verification_material::<C>()
     }
+
+    fn identity_hint(&self) -> IdentityHint {
+        (*self).identity_hint()
+    }
 }
 
 /// Crypto material for creating V1 sections.
@@ -419,13 +445,20 @@ pub struct V1BroadcastCredential {
 
     /// The 16-byte identity-token which identifies the sender.
     pub identity_token: V1IdentityToken,
+
+    /// The 1-byte identity hint used for quick identity matching.
+    pub identity_hint: IdentityHint,
 }
 
 impl V1BroadcastCredential {
     /// Builds some simple V1 encrypted broadcast crypto-materials out of
     /// the provided key-seed and identity token.
-    pub fn new(key_seed: [u8; 32], identity_token: V1IdentityToken) -> Self {
-        Self { key_seed, identity_token }
+    pub fn new(
+        key_seed: [u8; 32],
+        identity_token: V1IdentityToken,
+        identity_hint: IdentityHint,
+    ) -> Self {
+        Self { key_seed, identity_token, identity_hint }
     }
 
     /// Key seed from which other keys are derived.
@@ -446,6 +479,7 @@ impl V1BroadcastCredential {
 
         V1DiscoveryCredential::new(
             key_seed,
+            self.identity_hint,
             hkdf.v1_mic_short_salt_keys()
                 .identity_token_hmac_key()
                 .calculate_hmac::<C>(self.identity_token.as_slice()),

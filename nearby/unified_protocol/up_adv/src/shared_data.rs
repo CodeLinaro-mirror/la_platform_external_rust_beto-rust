@@ -22,12 +22,12 @@ use tinyvec::ArrayVec;
 /// [Eddystone](https://github.com/google/eddystone/tree/master/eddystone-uid#tx-power)
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct TxPower {
-    /// Power in `[-100, 20]`
+    /// Power in `[-127, 20]`
     power: i8,
 }
 
 impl TxPower {
-    /// Power in `[-100, 20]`
+    /// Power in `[-127, 20]`
     pub fn as_i8(&self) -> i8 {
         self.power
     }
@@ -37,7 +37,7 @@ impl TryFrom<i8> for TxPower {
     type Error = TxPowerOutOfRange;
 
     fn try_from(value: i8) -> Result<Self, Self::Error> {
-        if !(-100..=20).contains(&value) {
+        if !(-127..=20).contains(&value) {
             Err(TxPowerOutOfRange)
         } else {
             Ok(TxPower { power: value })
@@ -45,7 +45,7 @@ impl TryFrom<i8> for TxPower {
     }
 }
 
-/// Tx power was out of the valid range `[-100, 20]`.
+/// Tx power was out of the valid range `[-127, 20]`.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("Tx power out of range")]
 pub struct TxPowerOutOfRange;
@@ -81,42 +81,28 @@ impl TryFrom<u8> for ContextSyncSeqNum {
 #[derive(Debug, PartialEq, Eq)]
 pub struct ContextSyncSeqNumOutOfRange;
 
-/// A description of what kind of device is broadcasting.
+/// The Operating system platform of a device.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, FromRepr, strum_macros::EnumIter, Default)]
-pub enum DeviceType {
-    /// The type of device doing the broadcasting is completely unknown.
+pub enum DevicePlatform {
+    /// The device platform is unknown.
     #[default]
     Unknown = 0,
-    /// The broadcasting device is a mobile phone.
-    Phone = 1,
-    /// The broadcasting device is a tablet.
-    Tablet = 2,
-    /// The broadcasting device is a (non-TV) display.
-    Display = 3,
-    /// The broadcasting device is a (non-CrOS) laptop.
-    Laptop = 4,
-    /// The broadcasting device is a TV.
-    TV = 5,
-    /// The broadcasting device is a watch.
-    Watch = 6,
-    /// The broadcasting device is a Chromebook.
-    ChromeOS = 7,
-    /// The broadcasting device is some kind of foldable.
-    Foldable = 8,
-    /// The broadcasting device is a car.
-    Automotive = 9,
-    /// The broadscasting device is a speaker.
-    Speaker = 10,
+    /// Android platform.
+    Android = 1,
+    /// iOS platform.
+    Ios = 2,
+    /// ChromeOS platform.
+    ChromeOS = 3,
+    /// Windows platform.
+    Windows = 4,
 }
 
-impl TryFrom<u8> for DeviceType {
+impl TryFrom<u8> for DevicePlatform {
     type Error = ();
 
-    // We implement try_from to maintain the standard Rust idiom for fallible conversions.
-    // This is the expected API for any crate consuming DeviceType directly.
     fn try_from(value: u8) -> Result<Self, Self::Error> {
-        DeviceType::from_repr(value).ok_or(())
+        DevicePlatform::from_repr(value).ok_or(())
     }
 }
 
@@ -128,15 +114,15 @@ pub const MAX_DEVICE_NAME_LEN: usize = 9;
 /// Device information including a device type and a device name.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct DeviceInfo {
-    device_type: DeviceType,
+    form_factor: FormFactor,
     name_truncated: bool,
     device_name: ArrayVec<[u8; MAX_DEVICE_NAME_LEN]>,
 }
 
 impl DeviceInfo {
     /// The device type.
-    pub fn device_type(&self) -> DeviceType {
-        self.device_type
+    pub fn device_type(&self) -> FormFactor {
+        self.form_factor
     }
 
     /// Whether or not the device name was truncated.
@@ -159,11 +145,11 @@ pub enum DeviceInfoMalformed {
     NameTooLong,
 }
 
-impl<'a> TryFrom<(DeviceType, bool, &'a [u8])> for DeviceInfo {
+impl<'a> TryFrom<(FormFactor, bool, &'a [u8])> for DeviceInfo {
     type Error = DeviceInfoMalformed;
 
     fn try_from(
-        (device_type, name_truncated, device_name): (DeviceType, bool, &'a [u8]),
+        (form_factor, name_truncated, device_name): (FormFactor, bool, &'a [u8]),
     ) -> Result<Self, Self::Error> {
         if device_name.len() < MIN_DEVICE_NAME_LEN {
             Err(DeviceInfoMalformed::NameTooShort)
@@ -172,7 +158,7 @@ impl<'a> TryFrom<(DeviceType, bool, &'a [u8])> for DeviceInfo {
         } else {
             let mut array_vec = ArrayVec::new();
             array_vec.try_extend_from_slice(device_name).ok_or(DeviceInfoMalformed::NameTooLong)?;
-            Ok(Self { device_type, name_truncated, device_name: array_vec })
+            Ok(Self { form_factor, name_truncated, device_name: array_vec })
         }
     }
 }
@@ -299,7 +285,57 @@ impl TryFrom<u8> for DiscoveryType {
     }
 }
 
-/// Tx power was out of the valid range `[-100, 20]`.
+/// The form factor of a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, FromRepr, strum_macros::EnumIter)]
+#[repr(u8)]
+pub enum FormFactor {
+    /// Unknown device type.
+    #[default]
+    Unknown = 0,
+    /// A phone.
+    Phone = 1,
+    /// A tablet.
+    Tablet = 2,
+    /// A laptop computer.
+    Laptop = 3,
+    /// A desktop computer.
+    Desktop = 4,
+    /// A television.
+    Tv = 5,
+    /// A wearable watch.
+    Watch = 6,
+    /// An automotive system.
+    Automotive = 7,
+    /// An extended reality (XR) device.
+    Xr = 8,
+}
+
+impl From<FormFactor> for u8 {
+    fn from(value: FormFactor) -> Self {
+        value as u8
+    }
+}
+
+impl TryFrom<u8> for FormFactor {
+    type Error = u8;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Unknown),
+            1 => Ok(Self::Phone),
+            2 => Ok(Self::Tablet),
+            3 => Ok(Self::Laptop),
+            4 => Ok(Self::Desktop),
+            5 => Ok(Self::Tv),
+            6 => Ok(Self::Watch),
+            7 => Ok(Self::Automotive),
+            8 => Ok(Self::Xr),
+            _ => Err(value),
+        }
+    }
+}
+
+/// Tx power was out of the valid range `[-127, 20]`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DiscoveryTypeUnknown;
 
@@ -310,13 +346,13 @@ mod tests {
 
     #[test]
     fn tx_power_out_of_range() {
-        assert_eq!(TxPowerOutOfRange, TxPower::try_from(-101).unwrap_err());
+        assert_eq!(TxPowerOutOfRange, TxPower::try_from(-128).unwrap_err());
         assert_eq!(TxPowerOutOfRange, TxPower::try_from(21).unwrap_err());
     }
 
     #[test]
     fn tx_power_ok() {
-        assert_eq!(-100, TxPower::try_from(-100).unwrap().power);
+        assert_eq!(-127, TxPower::try_from(-127).unwrap().power);
         assert_eq!(20, TxPower::try_from(20).unwrap().power);
     }
 
@@ -334,7 +370,7 @@ mod tests {
     fn device_info_name_too_short() {
         assert_eq!(
             DeviceInfoMalformed::NameTooShort,
-            DeviceInfo::try_from((DeviceType::Phone, false, "abcd".as_bytes())).unwrap_err()
+            DeviceInfo::try_from((FormFactor::Phone, false, "abcd".as_bytes())).unwrap_err()
         );
     }
 
@@ -342,15 +378,15 @@ mod tests {
     fn device_info_name_too_long() {
         assert_eq!(
             DeviceInfoMalformed::NameTooLong,
-            DeviceInfo::try_from((DeviceType::Phone, false, "0123456789".as_bytes())).unwrap_err()
+            DeviceInfo::try_from((FormFactor::Phone, false, "0123456789".as_bytes())).unwrap_err()
         );
     }
 
     #[test]
     fn device_info_ok() {
         let device_info =
-            DeviceInfo::try_from((DeviceType::Phone, true, "abcde".as_bytes())).unwrap();
-        assert_eq!(device_info.device_type(), DeviceType::Phone);
+            DeviceInfo::try_from((FormFactor::Phone, true, "abcde".as_bytes())).unwrap();
+        assert_eq!(device_info.device_type(), FormFactor::Phone);
         assert!(device_info.name_truncated());
         assert_eq!(device_info.device_name(), "abcde".as_bytes());
     }
@@ -368,5 +404,17 @@ mod tests {
     fn capability_bitset_reserved_bits_set() {
         let err = CapabilityBitset::try_from(0b0001_0001).unwrap_err();
         assert_eq!(err, CapabilityBitsetDeserializationError::ReservedBitsSet);
+    }
+
+    #[test]
+    fn test_form_factor_conversions() {
+        for i in 0..=8 {
+            let ff = FormFactor::try_from(i);
+            assert!(ff.is_ok());
+            if let Ok(ff) = ff {
+                assert_eq!(u8::from(ff), i);
+            }
+        }
+        assert!(FormFactor::try_from(9).is_err());
     }
 }

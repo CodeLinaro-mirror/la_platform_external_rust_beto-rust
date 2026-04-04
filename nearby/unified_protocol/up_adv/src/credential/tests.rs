@@ -30,7 +30,7 @@ use crate::credential::{
     v1::{V1BroadcastCredential, V1DiscoveryCredential, V1DiscoveryCryptoMaterial, V1},
     MatchableCredential, MatchedCredential,
 };
-use crate::extended::{V1IdentityToken, V1_IDENTITY_TOKEN_LEN};
+use crate::extended::{identity_hint::IdentityHint, V1IdentityToken, V1_IDENTITY_TOKEN_LEN};
 use alloc::vec;
 use alloc::vec::Vec;
 use crypto_provider_default::CryptoProviderImpl;
@@ -40,8 +40,12 @@ fn get_zeroed_v0_discovery_credential() -> V0DiscoveryCredential {
 }
 
 fn get_constant_packed_v1_discovery_credential(value: u8) -> V1DiscoveryCredential {
-    V1BroadcastCredential::new([value; 32], V1IdentityToken::from([value; V1_IDENTITY_TOKEN_LEN]))
-        .derive_discovery_credential::<CryptoProviderImpl>()
+    V1BroadcastCredential::new(
+        [value; 32],
+        V1IdentityToken::from([value; V1_IDENTITY_TOKEN_LEN]),
+        IdentityHint::from_byte(0x00),
+    )
+    .derive_discovery_credential::<CryptoProviderImpl>()
 }
 
 #[test]
@@ -172,6 +176,22 @@ mod coverage_gaming {
         let err = MetadataDecryptionError;
         let _ = format!("{err:?}");
     }
+}
+
+#[test]
+fn v1_credential_hint() {
+    use rand::{rngs::StdRng, Rng, SeedableRng};
+
+    let mut rng = StdRng::seed_from_u64(0xDEADBEEF);
+    let key_seed = rng.gen();
+    let identity_token = V1IdentityToken::from(rng.gen::<[u8; 16]>());
+    let identity_hint = IdentityHint::from_byte(0xAB);
+
+    let cred = V1BroadcastCredential::new(key_seed, identity_token, identity_hint);
+    let discovery_cred = cred.derive_discovery_credential::<CryptoProviderImpl>();
+
+    assert_eq!(cred.identity_hint, identity_hint);
+    assert_eq!(discovery_cred.identity_hint, identity_hint);
 }
 
 #[test]

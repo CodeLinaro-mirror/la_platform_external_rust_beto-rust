@@ -26,9 +26,10 @@ use crate::{
 };
 use common::data_elements::{CoreDataElement, ServiceId};
 use crypto_provider::CryptoProvider;
-use identity_common::definitions::{DeviceType, VisibilityScope};
-use identity_manager::types::BroadcastSessionId;
+use identity_common::definitions::{FormFactor, VisibilityScope};
+use identity_manager::types::{BroadcastSessionId, BROADCAST_SESSION_ID_SIZE};
 use std::net::IpAddr;
+use up_adv::extended::data_elements::{BroadcastSessionIdMalformed, DeviceInformationDataElement};
 use up_adv::{
     buffer::VecBuffer,
     credential::{book::PrecalculatedOwnedCredentialBookWithId, matched::MatchedCredentialWithId},
@@ -37,8 +38,8 @@ use up_adv::{
         data_elements::{
             BleConnectivityInfo, BroadcastSessionIdDataElement, CapabilitiesDataElement,
             CastIdDataElement, ConnectivityInfoDataElement, ContextSyncSeqNumDataElement,
-            DeserializedActionsDE, DiscoveryTypeDataElement, MediaDeduplicationIdDataElement,
-            RequirementsDataElement, WifiLanConnectivityInfo,
+            DiscoveryTypeDataElement, MediaDeduplicationIdDataElement, RequirementsDataElement,
+            SupportedServicesDataElement, WifiLanConnectivityInfo,
         },
         de_type::HasDEType,
         deserialize::{
@@ -64,7 +65,7 @@ enum DecodedDataElements {
     UP {
         device_name: String,
         is_name_truncated: bool,
-        device_type: DeviceType,
+        form_factor: FormFactor,
         broadcast_session_id: Option<BroadcastSessionId>,
         data_elements: Vec<CoreDataElement>,
     },
@@ -124,7 +125,7 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                 DecodedDataElements::UP {
                     device_name,
                     is_name_truncated,
-                    device_type,
+                    form_factor: device_type,
                     broadcast_session_id: de_session_id,
                     data_elements,
                 } => {
@@ -135,8 +136,8 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                         device_name,
                         is_name_truncated,
                         device_image_url: None,
-                        device_type,
-                        auth_token: None,
+                        form_factor: device_type,
+                        identity_handle: None,
                         visibility_scope: VisibilityScope::Public,
                     };
                     decoded_info_list.push(decoded_info);
@@ -218,19 +219,23 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
             DecryptedAdvContents,
         >,
     ) -> Result<DecodedResult, DecodingWithVisibilityError> {
-        use credential_proto::proto::metadata::DeviceIdentityMetaData;
+        use credential_proto::proto::DeviceIdentityMetaData;
         use identity_common::definitions::VisibilityLevel;
         use identity_manager::errors::CredentialsError;
-        use protobuf::Message as _;
+        use protobuf::Parse;
         if let DecodedDataElements::UP { data_elements, .. } =
             decode_v0_data_elements(with_matched_credential.contents().data_elements())?
         {
             let id = with_matched_credential.matched_credential().id();
-            let visibility_scope = self
+            let handle = self
                 .identity_manager
-                .get_visibility_scope_from_id(id)
+                .get_identity_handle_from_id(id)
                 .ok_or(CredentialsError::CredentialNotFound)?;
-            if visibility_scope.level() == VisibilityLevel::Contact {
+            let visibility_scope = VisibilityScope::new(
+                handle.visibility_level,
+                Some(handle.provider_name.0.as_str()),
+            );
+            if VisibilityLevel::Contact == visibility_scope.level() {
                 self.identity_manager.notify_contact_credential_used(id);
             }
             let decrypted_metadata =
@@ -245,18 +250,17 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                     }
                 })?;
 
-            let decoded_metadata = DeviceIdentityMetaData::parse_from_bytes(&decrypted_metadata)?;
-            let device_name = decoded_metadata.device_name;
-            let device_type: DeviceType =
-                decoded_metadata.device_type.enum_value_or_default().into();
-            let device_unique_id =
-                DeviceUniqueId::Stable(decoded_metadata.device_id.as_slice().try_into()?);
+            let decoded_metadata = DeviceIdentityMetaData::parse(&decrypted_metadata)?;
+            let device_name = decoded_metadata.device_name().to_string();
+            let device_type =
+                credential_proto::proto_to_device_type(decoded_metadata.device_type());
+            let device_unique_id = DeviceUniqueId::Stable(decoded_metadata.device_id().try_into()?);
             let decoded_info = DecodedDeviceInfo {
                 device_name,
                 is_name_truncated: false,
                 device_image_url: None,
-                device_type,
-                auth_token: None, // TODO: implement auth token.
+                form_factor: device_type,
+                identity_handle: Some(handle),
                 visibility_scope,
                 data_elements,
             };
@@ -279,7 +283,7 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                         DecodedDataElements::UP {
                             device_name,
                             is_name_truncated,
-                            device_type,
+                            form_factor: device_type,
                             broadcast_session_id,
                             data_elements,
                         } => {
@@ -290,8 +294,8 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                                 device_name,
                                 is_name_truncated,
                                 device_image_url: None,
-                                device_type,
-                                auth_token: None,
+                                form_factor: device_type,
+                                identity_handle: None,
                                 visibility_scope: VisibilityScope::Public,
                             };
                             decoded_info_list.push(decoded_info);
@@ -336,21 +340,25 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
             DecryptedSection,
         >,
     ) -> Result<(DeviceUniqueId, DecodedDeviceInfo), DecodingWithVisibilityError> {
-        use credential_proto::proto::metadata::DeviceIdentityMetaData;
+        use credential_proto::proto::DeviceIdentityMetaData;
         use identity_common::definitions::VisibilityLevel;
         use identity_manager::errors::CredentialsError;
-        use protobuf::Message as _;
+        use protobuf::Parse;
         use up_adv::extended::deserialize::Section as _;
 
         if let DecodedDataElements::UP { data_elements, broadcast_session_id, .. } =
             decode_v1_data_elements(decrypted_section.contents().iter_data_elements())?
         {
             let id = decrypted_section.matched_credential().id();
-            let visibility_scope = self
+            let handle = self
                 .identity_manager
-                .get_visibility_scope_from_id(id)
+                .get_identity_handle_from_id(id)
                 .ok_or(CredentialsError::CredentialNotFound)?;
-            if visibility_scope.level() == VisibilityLevel::Contact {
+            let visibility_scope = VisibilityScope::new(
+                handle.visibility_level,
+                Some(handle.provider_name.0.as_str()),
+            );
+            if VisibilityLevel::Contact == visibility_scope.level() {
                 self.identity_manager.notify_contact_credential_used(id);
             }
             let decrypted_metadata =
@@ -364,14 +372,14 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                         DecodingWithVisibilityError::MetadataDecryptionFailed
                     }
                 })?;
-            let decoded_metadata = DeviceIdentityMetaData::parse_from_bytes(&decrypted_metadata)?;
-            let device_name = decoded_metadata.device_name;
-            let device_type: DeviceType =
-                decoded_metadata.device_type.enum_value_or_default().into();
+            let decoded_metadata = DeviceIdentityMetaData::parse(&decrypted_metadata)?;
+            let device_name = decoded_metadata.device_name().to_string();
+            let device_type =
+                credential_proto::proto_to_device_type(decoded_metadata.device_type());
             // NOTE: Only SELF scope credentials contain a stable device ID, else we
             // expect to see a broadcast session ID.
-            let unique_id = if visibility_scope.level() == VisibilityLevel::SelfScope {
-                DeviceUniqueId::Stable(decoded_metadata.device_id.as_slice().try_into()?)
+            let unique_id = if VisibilityLevel::SelfScope == visibility_scope.level() {
+                DeviceUniqueId::Stable(decoded_metadata.device_id().try_into()?)
             } else if let Some(session_id) = broadcast_session_id {
                 DeviceUniqueId::Public(session_id)
             } else {
@@ -384,8 +392,8 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                     device_name,
                     is_name_truncated: false,
                     device_image_url: None,
-                    device_type,
-                    auth_token: None, // TODO: implement auth token.
+                    form_factor: device_type,
+                    identity_handle: Some(handle),
                     visibility_scope,
                     data_elements,
                 },
@@ -403,7 +411,7 @@ fn decode_v0_plaintext(
         DecodedDataElements::UP {
             device_name,
             is_name_truncated,
-            device_type,
+            form_factor: device_type,
             broadcast_session_id,
             data_elements,
         } => {
@@ -416,11 +424,12 @@ fn decode_v0_plaintext(
                 device_name,
                 is_name_truncated,
                 device_image_url: None,
-                device_type,
-                auth_token: None,
+                form_factor: device_type,
+                identity_handle: None,
                 visibility_scope: VisibilityScope::Public,
                 data_elements,
             };
+
             Result::Ok(DecodedResult::V0 { device_unique_id, decoded_info })
         }
         DecodedDataElements::Control { data_elements } => {
@@ -433,7 +442,7 @@ fn decode_v0_data_elements<F: PacketFlavor>(
     de_iterator: DeIterator<F>,
 ) -> Result<DecodedDataElements, DecodingWithVisibilityError> {
     let mut data_elements = Vec::new();
-    let mut device_type: DeviceType = DeviceType::Unknown;
+    let mut device_type: FormFactor = FormFactor::Unknown;
     let mut is_name_truncated: bool = false;
     let mut device_name: String = "".to_string();
     let mut broadcast_session_id: Option<BroadcastSessionId> = None;
@@ -446,9 +455,11 @@ fn decode_v0_data_elements<F: PacketFlavor>(
             DeserializedDataElement::Actions(actions_de) => {
                 let mut service_ids = vec![];
                 for action_type in actions_de.action.actions() {
-                    service_ids.push(ServiceId(action_type.0 as u32));
+                    service_ids.push(ServiceId::from(action_type.0 as u128));
                 }
-                data_elements.push(CoreDataElement::ServiceIds(service_ids));
+                if !service_ids.is_empty() {
+                    data_elements.push(CoreDataElement::ServiceIds(service_ids));
+                }
             }
             DeserializedDataElement::TxPower(tx_power_de) => {
                 data_elements.push(CoreDataElement::BleTxPower(tx_power_de.tx_power.as_i8()));
@@ -459,6 +470,7 @@ fn decode_v0_data_elements<F: PacketFlavor>(
             DeserializedDataElement::DeviceInfo(device_info_de) => {
                 device_type = device_info_de.device_info.device_type();
                 is_name_truncated = device_info_de.device_info.name_truncated();
+
                 device_name =
                     String::from_utf8(Vec::from(device_info_de.device_info.device_name()))
                         .map_err(|_| DecodingWithVisibilityError::DeviceNameDecodingFailure)?;
@@ -485,7 +497,7 @@ fn decode_v0_data_elements<F: PacketFlavor>(
         Ok(DecodedDataElements::UP {
             device_name,
             is_name_truncated,
-            device_type,
+            form_factor: device_type,
             broadcast_session_id,
             data_elements,
         })
@@ -495,12 +507,10 @@ fn decode_v0_data_elements<F: PacketFlavor>(
 fn decode_v1_data_elements(
     de_iterator: DataElementParsingIterator,
 ) -> Result<DecodedDataElements, DecodingWithVisibilityError> {
-    use up_adv::extended::data_elements::DeviceNameDataElement;
-    use up_adv::extended::data_elements::DeviceTypeDataElement;
     use up_adv::extended::data_elements::TxPowerDataElement;
 
     let mut data_elements = vec![];
-    let mut device_type: DeviceType = DeviceType::Unknown;
+    let mut device_type: FormFactor = FormFactor::Unknown;
     let mut device_name: String = "".to_string();
     let mut is_name_truncated: bool = false;
     let mut broadcast_session_id: Option<BroadcastSessionId> = None;
@@ -513,23 +523,21 @@ fn decode_v1_data_elements(
                 let tx_power = CoreDataElement::BleTxPower(tx_power_de.as_i8());
                 data_elements.push(tx_power);
             }
-            up_adv::extended::data_elements::ActionsDataElement::DE_TYPE => {
+            SupportedServicesDataElement::DE_TYPE => {
                 let mut service_ids = vec![];
-                let deserialized_actions =
-                    DeserializedActionsDE::try_deserialize(None, de.contents())?;
-                for action in deserialized_actions.collect_action_ids() {
-                    service_ids.push(ServiceId(action?.as_u16().into()));
+                let deserialized_service_ids =
+                    SupportedServicesDataElement::try_deserialize(None, de.contents())?;
+                for service_id in deserialized_service_ids.service_ids() {
+                    service_ids.push(service_id.into());
                 }
                 data_elements.push(CoreDataElement::ServiceIds(service_ids));
             }
-            DeviceNameDataElement::DE_TYPE => {
-                let device_name_de = DeviceNameDataElement::try_deserialize(None, de.contents())?;
-                device_name = device_name_de.name().to_string();
-                is_name_truncated = false; // Name is never truncated in extended format.
-            }
-            DeviceTypeDataElement::DE_TYPE => {
-                let device_type_de = DeviceTypeDataElement::try_deserialize(None, de.contents())?;
-                device_type = DeviceType::try_from(device_type_de).unwrap_or(DeviceType::Unknown);
+            DeviceInformationDataElement::DE_TYPE => {
+                let device_info_de =
+                    DeviceInformationDataElement::try_deserialize(None, de.contents())?;
+                device_name = device_info_de.name.unwrap_or("").to_string();
+                is_name_truncated = device_info_de.name_truncated;
+                device_type = device_info_de.form_factor;
             }
             ConnectivityInfoDataElement::DE_TYPE => {
                 let conn_info = ConnectivityInfoDataElement::try_deserialize(None, de.contents())?;
@@ -590,7 +598,13 @@ fn decode_v1_data_elements(
                 let session_id =
                     BroadcastSessionIdDataElement::try_deserialize(None, de.contents())?
                         .broadcast_session_id;
-                broadcast_session_id = Some(BroadcastSessionId::new(session_id));
+                broadcast_session_id = Some(BroadcastSessionId::new(
+                    session_id
+                        .get(..BROADCAST_SESSION_ID_SIZE)
+                        .ok_or(BroadcastSessionIdMalformed::WrongLength)?
+                        .try_into()
+                        .map_err(|_| BroadcastSessionIdMalformed::WrongLength)?,
+                ));
             }
             CapabilitiesDataElement::DE_TYPE => {
                 let caps_de = CapabilitiesDataElement::try_deserialize(None, de.contents())?;
@@ -618,7 +632,7 @@ fn decode_v1_data_elements(
         Ok(DecodedDataElements::UP {
             device_name,
             is_name_truncated,
-            device_type,
+            form_factor: device_type,
             broadcast_session_id,
             data_elements,
         })

@@ -50,6 +50,7 @@ use up_adv::{
     AdvDeserializationError, AdvDeserializationErrorDetailsHazmat,
 };
 
+use up_adv::extended::identity_hint::{IdentityHint, IdentityType};
 use up_adv::extended::salt::ShortV1Salt;
 
 #[test]
@@ -67,7 +68,7 @@ fn v1_deser_plaintext_vec_buffer() {
 }
 
 fn v1_deser_plaintext_generic<B: AdvBuffer>(ser_buffer: B, mut deser_buffer: B) {
-    let mut adv_builder = AdvBuilder::<B>::new(ser_buffer);
+    let mut adv_builder = AdvBuilder::<B>::new_unsalted(ser_buffer);
     let mut section_builder = adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
     section_builder.add_de(&TxPowerDataElement::from(TxPower::try_from(6).unwrap())).unwrap();
     section_builder.add_to_advertisement::<CryptoProviderImpl>();
@@ -148,7 +149,11 @@ fn v1_deser_ciphertext_generic<B: AdvBuffer>(ser_buffer: B, mut deser_buffer: B)
     let key_seed = rng.gen();
     let hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
 
-    let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token);
+    let broadcast_cred = V1BroadcastCredential::new(
+        key_seed,
+        identity_token,
+        IdentityHint::new(0, IdentityType::None),
+    );
 
     // Serialize and encrypt some identity metadata (sender-side)
     let sender_metadata = IdentityMetadata {
@@ -163,7 +168,7 @@ fn v1_deser_ciphertext_generic<B: AdvBuffer>(ser_buffer: B, mut deser_buffer: B)
     >(&hkdf, identity_token, &sender_metadata_bytes);
 
     // prepare advertisement
-    let mut adv_builder = AdvBuilder::<B>::new(ser_buffer);
+    let mut adv_builder = AdvBuilder::<B>::new_unsalted(ser_buffer);
 
     let salt: ShortV1Salt = rng.gen::<[u8; 2]>().into();
     let mut section_builder = adv_builder
@@ -179,6 +184,7 @@ fn v1_deser_ciphertext_generic<B: AdvBuffer>(ser_buffer: B, mut deser_buffer: B)
 
     let discovery_credential = V1DiscoveryCredential::new(
         key_seed,
+        IdentityHint::new(0, IdentityType::None),
         hkdf.v1_mic_short_salt_keys()
             .identity_token_hmac_key()
             .calculate_hmac::<CryptoProviderImpl>(identity_token.bytes()),
@@ -237,7 +243,7 @@ fn v1_deser_ciphertext_generic<B: AdvBuffer>(ser_buffer: B, mut deser_buffer: B)
 fn v1_deser_no_section() {
     // TODO: we shouldn't allow this invalid advertisement to be serialized
     let mut buffer = stack_buffer::<TEST_BUFFER_SIZE>();
-    let adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
     let adv = adv_builder.into_advertisement();
     let cred_book = CredentialBookBuilder::<EmptyMatchedCredential>::build_cached_slice_book::<
         0,
@@ -259,7 +265,7 @@ fn v1_deser_no_section() {
 #[test]
 fn v1_deser_plaintext_over_max_sections() {
     let mut buffer = stack_buffer::<TEST_BUFFER_SIZE>();
-    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
     for _ in 0..UP_V1_ADV_MAX_SECTION_COUNT {
         let mut section_builder = adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
         section_builder.add_de(&TxPowerDataElement::from(TxPower::try_from(7).unwrap())).unwrap();

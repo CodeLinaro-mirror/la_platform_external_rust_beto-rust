@@ -17,6 +17,7 @@
 extern crate std;
 
 use super::*;
+use crate::extended::identity_hint::IdentityHint;
 use crate::extended::{V1_ENCODING_ENCRYPTED, V1_ENCODING_UNENCRYPTED};
 use crate::{
     credential::v1::V1BroadcastCredential,
@@ -44,7 +45,8 @@ const TEST_BUFFER_SIZE: usize = 250;
 #[test]
 fn unencrypted_section_empty() {
     let buffer = crate::buffer::StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder =
+        AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
     let section_builder = adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
 
     assert_eq!(
@@ -86,9 +88,10 @@ fn mic_encrypted_identity_section_random_des() {
 
         let buffer = crate::buffer::StackBuffer::<TEST_BUFFER_SIZE>::new();
         let mut adv_builder =
-            AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+            AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
-        let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token);
+        let broadcast_cred =
+            V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0));
 
         let mut section_builder =
             adv_builder
@@ -130,6 +133,8 @@ fn mic_encrypted_identity_section_random_des() {
         let mut hmac_input = vec![];
         hmac_input.push(VERSION_HEADER_V1);
         hmac_input.push(V1_ENCODING_ENCRYPTED.0);
+        // Identity Hint (0x00)
+        hmac_input.push(0x00);
         hmac_input.extend_from_slice(section_salt.as_slice());
         hmac_input.extend_from_slice(nonce.as_slice());
         hmac_input.extend_from_slice(&ct_identity_token);
@@ -140,6 +145,8 @@ fn mic_encrypted_identity_section_random_des() {
 
         let mut expected = vec![];
         expected.push(V1_ENCODING_ENCRYPTED.0);
+        // Identity Hint (0x00)
+        expected.push(0x00);
         expected.extend_from_slice(&ct_identity_token);
         expected.push(section_length);
         expected.extend_from_slice(&de_contents);
@@ -154,13 +161,15 @@ fn section_builder_too_full_doesnt_advance_de_index() {
     let mut crypto_rng = <CryptoProviderImpl as CryptoProvider>::CryptoRng::new();
 
     let buffer = crate::buffer::StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder =
+        AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
     let key_seed = [22; 32];
     let key_seed_hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
     let identity_token = V1IdentityToken([33; 16]);
 
-    let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token);
+    let broadcast_cred =
+        V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0));
 
     let mut section_builder = adv_builder
         .section_builder(MicEncryptedSectionEncoder::<_>::new_random_salt::<CryptoProviderImpl>(
@@ -207,6 +216,10 @@ fn section_builder_too_full_doesnt_advance_de_index() {
     section_builder.add_to_advertisement::<CryptoProviderImpl>();
 
     let mut expected = vec![];
+    // section format
+    expected.push(V1_ENCODING_ENCRYPTED.0);
+    // identity hint
+    expected.push(0x00);
     // identity token
     expected.extend_from_slice(&identity_token.0);
     // section len
@@ -229,13 +242,13 @@ fn section_builder_too_full_doesnt_advance_de_index() {
         NonceAndCounter::from_nonce(salt.compute_nonce::<CryptoProviderImpl>()),
     );
 
-    cipher.apply_keystream(&mut expected[..V1_IDENTITY_TOKEN_LEN]);
-    cipher.apply_keystream(&mut expected[V1_IDENTITY_TOKEN_LEN + 1..]);
+    cipher.apply_keystream(&mut expected[2..2 + V1_IDENTITY_TOKEN_LEN]);
+    cipher.apply_keystream(&mut expected[2 + V1_IDENTITY_TOKEN_LEN + 1..]);
 
     let adv_bytes = adv_builder.into_advertisement();
     // ignoring the MIC, etc, since that's tested elsewhere
     let ciphertext_end = adv_bytes.as_slice().len() - SectionMic::CONTENTS_LEN;
-    assert_eq!(&expected, &adv_bytes.as_slice()[1 + 1..ciphertext_end])
+    assert_eq!(&expected, &adv_bytes.as_slice()[1..ciphertext_end])
 }
 
 #[test]
@@ -243,7 +256,8 @@ fn section_de_fits_exactly() {
     // leave room for initial filler section's header and the identities
     // for section_contents_capacity in 1..UP_ADV_MAX_SECTION_LEN - 3 {
     let buffer = crate::buffer::StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder =
+        AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
     // fill up space to produce desired capacity
     let mut section_builder = adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
@@ -268,13 +282,15 @@ fn section_builder_build_de_error_doesnt_advance_de_index() {
     let mut crypto_rng = <CryptoProviderImpl as CryptoProvider>::CryptoRng::new();
 
     let buffer = crate::buffer::StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder =
+        AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
     let key_seed = [22; 32];
     let key_seed_hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
     let identity_token = V1IdentityToken([33; 16]);
 
-    let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token);
+    let broadcast_cred =
+        V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0));
 
     let mut section_builder = adv_builder
         .section_builder(MicEncryptedSectionEncoder::<_>::new_random_salt::<CryptoProviderImpl>(
@@ -307,6 +323,10 @@ fn section_builder_build_de_error_doesnt_advance_de_index() {
     section_builder.add_to_advertisement::<CryptoProviderImpl>();
 
     let mut expected = vec![];
+    // section format
+    expected.push(V1_ENCODING_ENCRYPTED.0);
+    // identity hint
+    expected.push(0x00);
     // identity_token
     expected.extend_from_slice(identity_token.as_slice());
     //section len
@@ -329,13 +349,13 @@ fn section_builder_build_de_error_doesnt_advance_de_index() {
         NonceAndCounter::from_nonce(salt.compute_nonce::<CryptoProviderImpl>()),
     );
 
-    cipher.apply_keystream(&mut expected[..V1_IDENTITY_TOKEN_LEN]);
-    cipher.apply_keystream(&mut expected[V1_IDENTITY_TOKEN_LEN + 1..]);
+    cipher.apply_keystream(&mut expected[2..2 + V1_IDENTITY_TOKEN_LEN]);
+    cipher.apply_keystream(&mut expected[2 + V1_IDENTITY_TOKEN_LEN + 1..]);
 
     let adv_bytes = adv_builder.into_advertisement();
     // ignoring the MIC, etc, since that's tested elsewhere
     let ciphertext_end = adv_bytes.as_slice().len() - SectionMic::CONTENTS_LEN;
-    assert_eq!(&expected, &adv_bytes.as_slice()[1 + 1..ciphertext_end])
+    assert_eq!(&expected, &adv_bytes.as_slice()[1..ciphertext_end])
 }
 
 #[test]
@@ -343,13 +363,15 @@ fn add_multiple_de_correct_de_offsets_mic_encrypted_identity() {
     let mut crypto_rng = <CryptoProviderImpl as CryptoProvider>::CryptoRng::new();
 
     let buffer = crate::buffer::StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder =
+        AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
     let key_seed = [22; 32];
     let key_seed_hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
     let identity_token = V1IdentityToken([33; 16]);
 
-    let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token);
+    let broadcast_cred =
+        V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0));
 
     let mut section_builder = adv_builder
         .section_builder(MicEncryptedSectionEncoder::<_>::new_random_salt::<CryptoProviderImpl>(
@@ -381,6 +403,10 @@ fn add_multiple_de_correct_de_offsets_mic_encrypted_identity() {
     section_builder.add_to_advertisement::<CryptoProviderImpl>();
 
     let mut expected = vec![];
+    // section format
+    expected.push(V1_ENCODING_ENCRYPTED.0);
+    // identity hint
+    expected.push(0x00);
     // identity_token
     expected.extend_from_slice(identity_token.as_slice());
     // section len, 2 des of 18 bytes each + section mic length
@@ -405,19 +431,20 @@ fn add_multiple_de_correct_de_offsets_mic_encrypted_identity() {
         ),
     );
 
-    cipher.apply_keystream(&mut expected[..V1_IDENTITY_TOKEN_LEN]);
-    cipher.apply_keystream(&mut expected[V1_IDENTITY_TOKEN_LEN + 1..]);
+    cipher.apply_keystream(&mut expected[2..2 + V1_IDENTITY_TOKEN_LEN]);
+    cipher.apply_keystream(&mut expected[2 + V1_IDENTITY_TOKEN_LEN + 1..]);
 
     let adv_bytes = adv_builder.into_advertisement();
     // ignoring the MIC, etc, since that's tested elsewhere
     let ciphertext_end = adv_bytes.as_slice().len() - 16;
-    assert_eq!(&expected, &adv_bytes.as_slice()[1 + 1..ciphertext_end])
+    assert_eq!(&expected, &adv_bytes.as_slice()[1..ciphertext_end])
 }
 
 #[test]
 fn serialize_max_number_of_public_sections() {
     let buffer = crate::buffer::StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder =
+        AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
     for _ in 0..UP_V1_ADV_MAX_SECTION_COUNT {
         let mut section_builder = adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
         section_builder
@@ -441,10 +468,12 @@ where
     let section_salt: ExtendedV1Salt = [3; 16].into();
     let key_seed_hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
 
-    let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token);
+    let broadcast_cred =
+        V1BroadcastCredential::new(key_seed, identity_token, IdentityHint::from_byte(0));
 
     let buffer = crate::buffer::StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder =
+        AdvBuilder::<crate::buffer::StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
     let mut section_builder = adv_builder
         .section_builder(MicEncryptedSectionEncoder::<_>::new::<CryptoProviderImpl>(
             section_salt,
@@ -486,6 +515,8 @@ where
     let mut hmac_input = vec![];
     hmac_input.push(adv_header_byte);
     hmac_input.push(V1_ENCODING_ENCRYPTED.0);
+    // Identity Hint
+    hmac_input.push(0x00);
     hmac_input.extend_from_slice(section_salt.as_slice());
     hmac_input.extend_from_slice(nonce.as_slice());
     hmac_input.extend_from_slice(&ct_identity_token);
@@ -496,6 +527,7 @@ where
 
     let mut expected = vec![];
     expected.push(V1_ENCODING_ENCRYPTED.0);
+    expected.push(0x00); // Identity Hint
     expected.extend_from_slice(&ct_identity_token);
     expected.push(section_length);
     expected.extend_from_slice(&de_contents);

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use async_trait::async_trait;
-use credential_proto::proto::credential::DiscoveryCredential;
+use credential_proto::proto::DiscoveryCredential;
 use identity_common::definitions::VisibilityLevel;
 #[cfg(feature = "test-utils")]
 use mockall::automock;
@@ -28,6 +28,8 @@ pub enum IdentityProviderEvent {
         /// Synced remote discovery credentials.
         remote_credentials: Vec<DiscoveryCredential>,
     },
+    /// Rotate credentials request received.
+    RotateCredentials(VisibilityLevel),
 }
 
 /// Identity provider errors.

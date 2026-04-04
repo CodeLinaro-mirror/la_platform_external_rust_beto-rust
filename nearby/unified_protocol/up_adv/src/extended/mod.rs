@@ -21,6 +21,7 @@ pub mod data_elements;
 pub mod de_type;
 pub mod deserialize;
 pub mod hash;
+pub mod identity_hint;
 pub mod salt;
 pub mod serialize;
 

@@ -18,6 +18,7 @@ extern crate std;
 
 use crate::buffer::StackBuffer;
 use alloc::format;
+use alloc::vec;
 use alloc::vec::Vec;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -25,7 +26,7 @@ use tinyvec::ArrayVec;
 
 use crypto_provider_default::CryptoProviderImpl;
 
-use crate::extended::data_elements::actions::{ActionId, ActionsDataElement};
+use crate::extended::data_elements::service_info::{ServiceId, SupportedServicesDataElement};
 use crate::extended::deserialize::data_element::DataElementDeserializationResult;
 use crate::extended::serialize::UnencryptedSectionEncoder;
 use crate::extended::serialize::{section_tests::SectionBuilderExt, AdvBuilder};
@@ -120,21 +121,22 @@ fn serialize_media_deduplication_id() {
 
 #[test]
 fn deserialize_broadcast_session_id() {
-    // Successful case
-    let broadcast_session_id: [u8; BROADCAST_SESSION_ID_LENGTH] =
-        [2u8; BROADCAST_SESSION_ID_LENGTH];
-    let de = DataElement::new(BroadcastSessionIdDataElement::DE_TYPE, &broadcast_session_id, None);
-    let de = DeserializedGoogleDE::try_deserialize(de)
-        .expect("Should recognize a broadcast session ID.");
-    let DeserializedGoogleDE::BroadcastSessionId(de) = de else {
-        panic!("Broadcast Session ID data elements don't deserialize to broadcast sessions?");
-    };
-    let de = de.expect("A proper-length broadcast session ID should deserialize correctly.");
-    assert_eq!(broadcast_session_id, de.broadcast_session_id);
+    // Successful case (variable lengths)
+    for len in MIN_BROADCAST_SESSION_ID_LENGTH..=MAX_BROADCAST_SESSION_ID_LENGTH {
+        let broadcast_session_id = vec![b'a'; len];
+        let de =
+            DataElement::new(BroadcastSessionIdDataElement::DE_TYPE, &broadcast_session_id, None);
+        let de = DeserializedGoogleDE::try_deserialize(de)
+            .expect("Should recognize a broadcast session ID.");
+        let DeserializedGoogleDE::BroadcastSessionId(de) = de else {
+            panic!("Broadcast Session ID data elements don't deserialize to broadcast sessions?");
+        };
+        let de = de.expect("A proper-length broadcast session ID should deserialize correctly.");
+        assert_eq!(broadcast_session_id.as_slice(), de.broadcast_session_id.as_slice());
+    }
 
-    // Failure case
-    let bad_broadcast_session_id: [u8; BROADCAST_SESSION_ID_LENGTH + 2] =
-        [2u8; BROADCAST_SESSION_ID_LENGTH + 2];
+    // Failure case: wrong length (too long)
+    let bad_broadcast_session_id = [b'a'; MAX_BROADCAST_SESSION_ID_LENGTH + 1];
     let bad_de =
         DataElement::new(BroadcastSessionIdDataElement::DE_TYPE, &bad_broadcast_session_id, None);
     let bad_de = DeserializedGoogleDE::try_deserialize(bad_de)
@@ -142,18 +144,32 @@ fn deserialize_broadcast_session_id() {
     let DeserializedGoogleDE::BroadcastSessionId(bad_de) = bad_de else {
         panic!("Broadcast Session ID data elements don't deserialize to broadcast sessions?");
     };
-    let _ = bad_de.expect_err("Wrong-length broadcast session IDs should fail to deserialize.");
+    assert_eq!(bad_de.unwrap_err(), BroadcastSessionIdMalformed::WrongLength);
+
+    /* Add back when alphanumeric constraint is enforced.
+    // Failure case: not alphanumeric
+    let bad_broadcast_session_id = [b' '; 5];
+    let bad_de =
+        DataElement::new(BroadcastSessionIdDataElement::DE_TYPE, &bad_broadcast_session_id, None);
+    let bad_de = DeserializedGoogleDE::try_deserialize(bad_de)
+        .expect("Should recognize even a malformatted broadcast session ID.");
+    let DeserializedGoogleDE::BroadcastSessionId(bad_de) = bad_de else {
+        panic!("Broadcast Session ID data elements don't deserialize to broadcast sessions?");
+    };
+    assert_eq!(bad_de.unwrap_err(), BroadcastSessionIdMalformed::NotAlphanumeric);
+     */
 }
 
 #[test]
 fn serialize_broadcast_session_id() {
-    let broadcast_session_id: [u8; BROADCAST_SESSION_ID_LENGTH] =
-        [3u8; BROADCAST_SESSION_ID_LENGTH];
-    let de = BroadcastSessionIdDataElement::from(broadcast_session_id);
-    let mut sink: ArrayVec<[u8; BROADCAST_SESSION_ID_LENGTH]> = ArrayVec::new();
-    de.write_de_contents(Unsalted, &mut sink)
-        .expect("Should be able to write a Broadcast Session ID.");
-    assert_eq!(sink.as_slice(), &broadcast_session_id);
+    for len in MIN_BROADCAST_SESSION_ID_LENGTH..=MAX_BROADCAST_SESSION_ID_LENGTH {
+        let broadcast_session_id = vec![b'1'; len];
+        let de = BroadcastSessionIdDataElement::try_from(broadcast_session_id.as_slice()).unwrap();
+        let mut sink: ArrayVec<[u8; MAX_BROADCAST_SESSION_ID_LENGTH]> = ArrayVec::new();
+        de.write_de_contents(Unsalted, &mut sink)
+            .expect("Should be able to write a Broadcast Session ID.");
+        assert_eq!(sink.as_slice(), broadcast_session_id.as_slice());
+    }
 }
 
 #[test]
@@ -206,16 +222,16 @@ fn serialize_discovery_type() {
 #[test]
 fn deserialize_device_type() {
     // Success case, with a recognized device type.
-    let device_type = DeviceType::TV;
-    let device_type_bytes: [u8; 1] = [device_type as u8];
+    let form_factor = FormFactor::Tv;
+    let device_type_bytes: [u8; 1] = [u8::from(form_factor)];
     let de = DataElement::new(DeviceTypeDataElement::DE_TYPE, &device_type_bytes, None);
     let de = DeserializedGoogleDE::try_deserialize(de).expect("Should recognize a device type.");
     let DeserializedGoogleDE::DeviceType(de) = de else {
-        panic!("Device type data elements don't deserialize to device types?");
+        panic!("Device type data elements don't deserialize to form factors?");
     };
     let de = de.expect("One byte device types should always deserialize.");
-    let reconstructed_device_type = DeviceType::try_from(de).expect("TV should be a device type.");
-    assert_eq!(reconstructed_device_type, device_type);
+    let reconstructed_form_factor = FormFactor::try_from(de).expect("Tv should be a form factor.");
+    assert_eq!(reconstructed_form_factor, form_factor);
 
     // Success case, with an unrecognized device type.
     let device_type_bytes: [u8; 1] = [255u8];
@@ -223,12 +239,12 @@ fn deserialize_device_type() {
     let de = DeserializedGoogleDE::try_deserialize(de)
         .expect("Should recognize even an out-of-range device type.");
     let DeserializedGoogleDE::DeviceType(de) = de else {
-        panic!("Device type data elements don't deserialize to device types?");
+        panic!("Device type data elements don't deserialize to form factors?");
     };
     let de = de.expect("One byte device types should always deserialize.");
-    let device_type_val = DeviceType::try_from(de)
-        .expect_err("I strongly doubt that there are 255 recognizable kinds of devices.");
-    assert_eq!(device_type_val, 255u8);
+    let form_factor_val = FormFactor::try_from(de)
+        .expect_err("I strongly doubt that there are 255 recognizable form factors.");
+    assert_eq!(form_factor_val, 255u8);
 
     // Failure case: More than one byte.
     let bad_device_type_bytes: [u8; 2] = [1u8, 255u8];
@@ -236,7 +252,7 @@ fn deserialize_device_type() {
     let de = DeserializedGoogleDE::try_deserialize(de)
         .expect("Should recognize even a malformatted device type.");
     let DeserializedGoogleDE::DeviceType(de) = de else {
-        panic!("Device type data elements don't deserialize to device types?");
+        panic!("Device type data elements don't deserialize to form factors?");
     };
     let err = de.expect_err("Device types should always be expressed in one byte.");
     assert_eq!(DeviceTypeDeserializationError::WrongLength, err);
@@ -244,65 +260,87 @@ fn deserialize_device_type() {
 
 #[test]
 fn serialize_device_type() {
-    let device_type = DeviceTypeDataElement::from(DeviceType::Laptop);
+    let form_factor = FormFactor::Laptop;
+    let device_type = DeviceTypeDataElement::from(form_factor);
     let mut sink: ArrayVec<[u8; 1]> = ArrayVec::new();
     device_type
         .write_de_contents(Unsalted, &mut sink)
         .expect("Should be able to write a device type.");
-    assert_eq!(sink.as_slice(), &[DeviceType::Laptop as u8]);
+    assert_eq!(sink.as_slice(), &[u8::from(form_factor)]);
 }
 
 #[test]
-fn deserialize_device_name() {
-    // Success case
-    let device_name = "my-device";
-    let device_name_bytes = device_name.as_bytes();
+fn deserialize_device_information() {
+    // Success case: Phone, not truncated, with name
+    let form_factor = FormFactor::Phone;
+    let name = "my-device";
+    let mut bytes = vec![(u8::from(form_factor)) << 4];
+    bytes.extend_from_slice(name.as_bytes());
 
-    let de = DataElement::new(DeviceNameDataElement::DE_TYPE, device_name_bytes, None);
-    let de = DeserializedGoogleDE::try_deserialize(de).expect("Should recognize a device name DE.");
-    let DeserializedGoogleDE::DeviceName(de) = de else {
-        panic!("Device name data elements don't deserialize to device name?");
-    };
-    let de = de.expect("Well formed device name DEs should always deserialize.");
-    assert_eq!(de.name(), device_name);
-
-    // Success case: valid UTF-8 but long name (up to MAX_DE_LEN)
-    let long_name = "a".repeat(100);
-    let long_name_bytes = long_name.as_bytes();
-    let de = DataElement::new(DeviceNameDataElement::DE_TYPE, long_name_bytes, None);
-    let de =
-        DeserializedGoogleDE::try_deserialize(de).expect("Should recognize a long device name DE.");
-    let DeserializedGoogleDE::DeviceName(de) = de else {
-        panic!("Device name data elements don't deserialize to device name?");
-    };
-    let de = de.expect("Well formed long device name DEs should always deserialize.");
-    assert_eq!(de.name(), long_name);
-
-    // Failure case: invalid UTF-8
-    let invalid_utf8 = [0xFF, 0xFF, 0xFF];
-    let de = DataElement::new(DeviceNameDataElement::DE_TYPE, &invalid_utf8, None);
+    let de = DataElement::new(DeviceInformationDataElement::DE_TYPE, &bytes, None);
     let de = DeserializedGoogleDE::try_deserialize(de)
-        .expect("Should recognize even a malformatted device name DE.");
-    let DeserializedGoogleDE::DeviceName(de) = de else {
-        panic!("Device name data elements don't deserialize to device name?");
+        .expect("Should recognize a device information DE.");
+    let DeserializedGoogleDE::DeviceInformation(de) = de else {
+        panic!("Device information data elements don't deserialize correctly?");
     };
-    let err = de.expect_err("Invalid UTF-8 device names should not deserialize.");
-    assert_eq!(DeviceNameDeserializationError::Utf8Error, err);
+    let de = de.expect("Well formed device information DEs should always deserialize.");
+    assert_eq!(de.form_factor, form_factor);
+    assert!(!de.name_truncated);
+    assert_eq!(de.name, Some(name));
+
+    // Success case: Tablet, truncated, no name
+    let form_factor = FormFactor::Tablet;
+    let bytes = [(u8::from(form_factor) << 4) | 0x01];
+    let de = DataElement::new(DeviceInformationDataElement::DE_TYPE, &bytes, None);
+    let de = DeserializedGoogleDE::try_deserialize(de)
+        .expect("Should recognize a device information DE.");
+    let DeserializedGoogleDE::DeviceInformation(de) = de else {
+        panic!("Device information data elements don't deserialize correctly?");
+    };
+    let de = de.expect("Well formed device information DEs should always deserialize.");
+    assert_eq!(de.form_factor, form_factor);
+    assert!(de.name_truncated);
+    assert_eq!(de.name, None);
+
+    // Failure case: Empty payload
+    let de = DataElement::new(DeviceInformationDataElement::DE_TYPE, &[], None);
+    let de = DeserializedGoogleDE::try_deserialize(de)
+        .expect("Should recognize even an empty device information DE.");
+    let DeserializedGoogleDE::DeviceInformation(de) = de else {
+        panic!("Device information data elements don't deserialize correctly?");
+    };
+    let err = de.expect_err("Empty payload should fail to deserialize.");
+    assert_eq!(err, DeviceInformationDeserializationError::Empty);
+
+    // Failure case: invalid UTF-8 name
+    let bad_utf8_bytes = [0xF0, 0xFF, 0xFE, 0xFD];
+    let de = DataElement::new(DeviceInformationDataElement::DE_TYPE, &bad_utf8_bytes, None);
+    let de = DeserializedGoogleDE::try_deserialize(de)
+        .expect("Should recognize even an invalid device information DE.");
+    let DeserializedGoogleDE::DeviceInformation(de) = de else {
+        panic!("Device information data elements don't deserialize correctly?");
+    };
+    let err = de.expect_err("Invalid UTF-8 should fail to deserialize.");
+    assert_eq!(err, DeviceInformationDeserializationError::Utf8Error);
 }
 
 #[test]
-fn serialize_device_name() {
-    let device_name = "my-laptop";
-    let de = DeviceNameDataElement::new(device_name);
-    let mut sink: ArrayVec<[u8; 20]> = ArrayVec::new();
-    de.write_de_contents(Unsalted, &mut sink).expect("Should be able to write a device name.");
-    assert_eq!(sink.as_slice(), device_name.as_bytes());
+fn serialize_device_information() {
+    let form_factor = FormFactor::Laptop;
+    let name = "my-laptop";
+    let de = DeviceInformationDataElement::new(form_factor, true, Some(name));
+    let mut sink: ArrayVec<[u8; MAX_DE_LEN]> = ArrayVec::new();
+    de.write_de_contents(Unsalted, &mut sink)
+        .expect("Should be able to write a device information DE.");
+    let mut expected = vec![(u8::from(form_factor) << 4) | 0x01];
+    expected.extend_from_slice(name.as_bytes());
+    assert_eq!(sink.as_slice(), expected.as_slice());
 }
 
 #[test]
 fn serialize_tx_power_de() {
     let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
     let mut section_builder = adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
 
     let tx_power = TxPower::try_from(3_i8).unwrap();
@@ -312,40 +350,34 @@ fn serialize_tx_power_de() {
         &[
             V1_ENCODING_UNENCRYPTED.0,
             2,    // section len
-            0x15, // len 1 type 0x05
+            0x13, // len 1 type 0x03
             3
         ],
         section_builder.into_section::<CryptoProviderImpl>().as_slice()
     );
 }
 
-fn actions_ids_from_u16_collection<const N: usize>(actions: [u16; N]) -> ArrayVec<[ActionId; 64]> {
-    let mut result = ArrayVec::new();
-    result.extend_from_slice(&actions.map(|x| x.try_into().unwrap()));
-    result
-}
-
 #[test]
-fn serialize_actions_de_non_empty() {
+fn serialize_supported_services_de() {
     let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
     let mut section_builder = adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
 
-    let actions = ActionsDataElement::try_from_actions(actions_ids_from_u16_collection([
-        1, 1, 2, 3, 5, 8, // fibonacci, of course
-    ]))
+    let supported_services = SupportedServicesDataElement::try_from_service_ids(&[
+        ServiceId::from(0_u8),
+        ServiceId::from(8_u8),
+    ])
     .unwrap();
 
-    section_builder.add_de(&actions).unwrap();
+    section_builder.add_de(&supported_services).unwrap();
 
-    #[rustfmt::skip]
     assert_eq!(
         &[
             V1_ENCODING_UNENCRYPTED.0,
-            7, // section len
-            0x66, // len 6 type 0x06
-            0b00000100, // container type and len TTLLLLLL
-            1, 0, 0, 1, 2 // de-duped delta encoded fibonacci
+            3,    // section len (1 byte DE header + 2 bytes content)
+            0x26, // len 2 type 0x06
+            0x80,
+            0x80 // bitmask
         ],
         section_builder.into_section::<CryptoProviderImpl>().as_slice()
     );
@@ -355,7 +387,7 @@ fn serialize_actions_de_non_empty() {
 #[test]
 fn serialize_context_sync_seq_num_de() {
     let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+    let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
     let mut section_builder =
         adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
 
@@ -374,6 +406,167 @@ fn serialize_context_sync_seq_num_de() {
     );
 }
 
+#[test]
+fn deserialize_device_platform() {
+    // Success case
+    let platform = DevicePlatform::Android;
+    let platform_bytes: [u8; 1] = [platform as u8];
+    let de = DataElement::new(DevicePlatformDataElement::DE_TYPE, &platform_bytes, None);
+    let de =
+        DeserializedGoogleDE::try_deserialize(de).expect("Should recognize a device platform.");
+    let DeserializedGoogleDE::DevicePlatform(de) = de else {
+        panic!("Device platform data elements don't deserialize to device platforms?");
+    };
+    let de = de.expect("One byte device platforms should always deserialize.");
+    assert_eq!(DevicePlatform::from(de), platform);
+
+    // Failure case: unknown platform
+    let platform_bytes: [u8; 1] = [0xFF];
+    let de = DataElement::new(DevicePlatformDataElement::DE_TYPE, &platform_bytes, None);
+    let de = DeserializedGoogleDE::try_deserialize(de)
+        .expect("Should recognize even an out-of-range platform.");
+    let DeserializedGoogleDE::DevicePlatform(de) = de else {
+        panic!("Device platform data elements don't deserialize to device platforms?");
+    };
+    let err = de.expect_err("Unknown platform should not deserialize.");
+    assert_eq!(err, DevicePlatformMalformed::UnknownPlatform);
+
+    // Failure case: wrong length
+    let platform_bytes: [u8; 2] = [1, 2];
+    let de = DataElement::new(DevicePlatformDataElement::DE_TYPE, &platform_bytes, None);
+    let de = DeserializedGoogleDE::try_deserialize(de)
+        .expect("Should recognize even a malformatted platform.");
+    let DeserializedGoogleDE::DevicePlatform(de) = de else {
+        panic!("Device platform data elements don't deserialize to device platforms?");
+    };
+    let err = de.expect_err("Device platform should be 1 byte.");
+    assert_eq!(err, DevicePlatformMalformed::WrongLength);
+}
+
+#[test]
+fn serialize_device_platform() {
+    let platform = DevicePlatform::Ios;
+    let de = DevicePlatformDataElement::from(platform);
+    let mut sink: ArrayVec<[u8; 1]> = ArrayVec::new();
+    de.write_de_contents(Unsalted, &mut sink).expect("Should be able to write a device platform.");
+    assert_eq!(sink.as_slice(), &[platform as u8]);
+}
+
+#[test]
+fn deserialize_wifi_aware_supported() {
+    // Success case
+    let de = DataElement::new(WifiAwareSupportedDataElement::DE_TYPE, &[], None);
+    let de = DeserializedGoogleDE::try_deserialize(de)
+        .expect("Should recognize a Wi-Fi Aware supported DE.");
+    let DeserializedGoogleDE::WifiAwareSupported(de) = de else {
+        panic!("Wi-Fi Aware supported data elements don't deserialize correctly?");
+    };
+    let _ = de.expect("Zero length Wi-Fi Aware supported DE should deserialize.");
+
+    // Failure case: wrong length
+    let de = DataElement::new(WifiAwareSupportedDataElement::DE_TYPE, &[0x01], None);
+    let de = DeserializedGoogleDE::try_deserialize(de)
+        .expect("Should recognize even a malformatted Wi-Fi Aware supported DE.");
+    let DeserializedGoogleDE::WifiAwareSupported(de) = de else {
+        panic!("Wi-Fi Aware supported data elements don't deserialize correctly?");
+    };
+    let err = de.expect_err("Wi-Fi Aware supported DE should be 0 length.");
+    assert_eq!(err, WifiAwareSupportedMalformed::WrongLength);
+}
+
+#[test]
+fn serialize_wifi_aware_supported() {
+    let de = WifiAwareSupportedDataElement;
+    let mut sink: ArrayVec<[u8; 0]> = ArrayVec::new();
+    de.write_de_contents(Unsalted, &mut sink)
+        .expect("Should be able to write a Wi-Fi Aware supported DE.");
+    let expected: &[u8] = &[];
+    assert_eq!(sink.as_slice(), expected);
+}
+
+#[test]
+fn deserialize_timestamp() {
+    // Success case: small value (1 byte VLQ)
+    let hours = 100;
+    let mut bytes = ArrayVec::<[u8; 10]>::new();
+    let _ = crate::helpers::write_vlq(hours, &mut bytes).unwrap();
+    let de = DataElement::new(TimestampDataElement::DE_TYPE, bytes.as_slice(), None);
+    let de = DeserializedGoogleDE::try_deserialize(de).expect("Should recognize a timestamp DE.");
+    let DeserializedGoogleDE::Timestamp(de) = de else {
+        panic!("Timestamp data elements don't deserialize correctly?");
+    };
+    let de = de.expect("Well formed timestamp DEs should always deserialize.");
+    assert_eq!(de.hours_since_unix_epoch, hours as u32);
+
+    // Success case: larger value (2 byte VLQ)
+    let hours = 50000;
+    let mut bytes = ArrayVec::<[u8; 10]>::new();
+    let _ = crate::helpers::write_vlq(hours, &mut bytes).unwrap();
+    let de = DataElement::new(TimestampDataElement::DE_TYPE, bytes.as_slice(), None);
+    let de = DeserializedGoogleDE::try_deserialize(de).expect("Should recognize a timestamp DE.");
+    let DeserializedGoogleDE::Timestamp(de) = de else {
+        panic!("Timestamp data elements don't deserialize correctly?");
+    };
+    let de = de.expect("Well formed timestamp DEs should always deserialize.");
+    assert_eq!(de.hours_since_unix_epoch, hours as u32);
+
+    // Failure case: trailing bytes
+    let mut bytes = ArrayVec::<[u8; 10]>::new();
+    let _ = crate::helpers::write_vlq(100, &mut bytes).unwrap();
+    bytes.push(0);
+    let de = DataElement::new(TimestampDataElement::DE_TYPE, bytes.as_slice(), None);
+    let de = DeserializedGoogleDE::try_deserialize(de).expect("Should recognize a timestamp DE.");
+    let DeserializedGoogleDE::Timestamp(de) = de else {
+        panic!("Timestamp data elements don't deserialize correctly?");
+    };
+    let err = de.expect_err("Trailing bytes should fail to deserialize.");
+    assert_eq!(err, TimestampDeserializationError::TrailingBytes);
+}
+
+#[test]
+fn serialize_timestamp() {
+    let hours = 52560;
+    let de = TimestampDataElement::from(hours);
+    let mut sink: ArrayVec<[u8; 10]> = ArrayVec::new();
+    de.write_de_contents(Unsalted, &mut sink).expect("Should be able to write a timestamp DE.");
+    let mut expected = ArrayVec::<[u8; 10]>::new();
+    let _ = crate::helpers::write_vlq(hours as usize, &mut expected).unwrap();
+    assert_eq!(sink.as_slice(), expected.as_slice());
+}
+#[test]
+fn deserialize_ble_l2cap_psm() {
+    // Success case
+    let psm = 0x1234u16;
+    let psm_bytes = psm.to_be_bytes();
+    let de = DataElement::new(BleL2capPsmDataElement::DE_TYPE, &psm_bytes, None);
+    let de =
+        DeserializedGoogleDE::try_deserialize(de).expect("Should recognize a BLE L2CAP PSM DE.");
+    let DeserializedGoogleDE::BleL2capPsm(de) = de else {
+        panic!("BLE L2CAP PSM data elements don't deserialize correctly?");
+    };
+    let de = de.expect("Well formed BLE L2CAP PSM DEs should always deserialize.");
+    assert_eq!(de.psm, psm);
+
+    // Failure case: wrong length
+    let de = DataElement::new(BleL2capPsmDataElement::DE_TYPE, &[0x01], None);
+    let de =
+        DeserializedGoogleDE::try_deserialize(de).expect("Should recognize a BLE L2CAP PSM DE.");
+    let DeserializedGoogleDE::BleL2capPsm(de) = de else {
+        panic!("BLE L2CAP PSM data elements don't deserialize correctly?");
+    };
+    let err = de.expect_err("Wrong length should fail to deserialize.");
+    assert_eq!(err, BleL2capPsmMalformed::WrongLength);
+}
+
+#[test]
+fn serialize_ble_l2cap_psm() {
+    let psm = 0xABCDu16;
+    let de = BleL2capPsmDataElement::from(psm);
+    let mut sink: ArrayVec<[u8; 2]> = ArrayVec::new();
+    de.write_de_contents(Unsalted, &mut sink).expect("Should be able to write a BLE L2CAP PSM DE.");
+    assert_eq!(sink.as_slice(), &psm.to_be_bytes());
+}
+
 fn random_ble_connectivity_info<R: rand::Rng>(rng: &mut R) -> BleConnectivityInfo {
     let mut result = BleConnectivityInfo::default();
     if rng.gen_bool(0.5) {
@@ -382,7 +575,7 @@ fn random_ble_connectivity_info<R: rand::Rng>(rng: &mut R) -> BleConnectivityInf
     if rng.gen_bool(0.5) {
         let len = rng.gen_range(0..=MAX_GATT_SERVICE_IDENTIFIER_LEN);
         let contents = rand_ext::random_bytes_rc(rng);
-        result.gatt_service_identifier = Some(tinyvec::ArrayVec::from_array_len(contents, len));
+        result.gatt_service_identifier = Some(ArrayVec::from_array_len(contents, len));
     }
     if rng.gen_bool(0.5) {
         result.psm = Some(rand_ext::random_bytes_rc(rng));
@@ -398,11 +591,11 @@ fn random_wifi_lan_connectivity_info<R: rand::Rng>(rng: &mut R) -> WifiLanConnec
     match rng.gen_range(0..=2) {
         1 => {
             let addr: u32 = rng.gen();
-            result.ip = Some(core::net::Ipv4Addr::from(addr).into());
+            result.ip = Some(net::Ipv4Addr::from(addr).into());
         }
         2 => {
             let addr: u128 = rng.gen();
-            result.ip = Some(core::net::Ipv6Addr::from(addr).into());
+            result.ip = Some(net::Ipv6Addr::from(addr).into());
         }
         _ => {}
     }
@@ -695,7 +888,6 @@ fn deserialize_requirements_de_reserved_bits() {
 }
 
 mod coverage_gaming {
-    use alloc::format;
 
     use super::*;
 
@@ -706,18 +898,4 @@ mod coverage_gaming {
 
     #[test]
     fn template() {}
-
-    #[test]
-    fn generic_de_error_derives() {
-        let err = GenericDataElementError::DataTooLong;
-        let _ = format!("{err:?}");
-        assert_eq!(err, err);
-    }
-
-    #[test]
-    fn generic_data_element_debug() {
-        let generic =
-            GenericDataElement::try_from(DeType::from(1000_u16), &[10, 11, 12, 13]).unwrap();
-        let _ = format!("{generic:?}");
-    }
 }

@@ -31,7 +31,7 @@ use crate::{
     types::AdvertisementServiceData,
 };
 use common::data_elements::{CoreDataElement, DeviceCapability};
-use crypto_provider::{tinyvec, CryptoProvider, CryptoRng, FromCryptoRng};
+use crypto_provider::{CryptoProvider, CryptoRng};
 use identity_common::definitions::VisibilityScope;
 use std::{collections::HashMap, net::IpAddr};
 use up_adv::{
@@ -39,8 +39,8 @@ use up_adv::{
     default_vec_buffer,
     extended::{
         data_elements::{
-            BleConnectivityInfo, DeviceNameDataElement, DeviceTypeDataElement,
-            WifiLanConnectivityInfo,
+            service_info::ServiceId as UpServiceId, BleConnectivityInfo,
+            DeviceInformationDataElement, WifiLanConnectivityInfo,
         },
         serialize::{AdvBuilder as ExtendedAdvBuilder, SectionEncoder, UnencryptedSectionEncoder},
     },
@@ -49,6 +49,7 @@ use up_adv::{
         serialize::{AdvBuilder as LegacyAdvBuilder, UnencryptedEncoder},
     },
     shared_data::{DedupHint, TxPower, MAX_DEVICE_NAME_LEN},
+    ArrayVec,
 };
 
 #[cfg(feature = "encrypted_identity")]
@@ -84,8 +85,10 @@ where
                     let mut action_bits = ActionBits::<up_adv::legacy::Ciphertext>::default();
                     for id in service_ids {
                         use up_adv::legacy::data_elements::actions::ActionType;
-
-                        action_bits.set_action(ActionType(id.0 as u8));
+                        // TODO: how should we handle legacy service ids with more than 1 byte?
+                        // leaving a todo because legacy format is still undefined in the spec.
+                        let up_service_id: UpServiceId = (*id).into();
+                        action_bits.set_action(ActionType(up_service_id.0 as u8));
                     }
                     builder.add_data_element(
                         up_adv::legacy::data_elements::actions::ActionsDataElement::from(
@@ -109,18 +112,24 @@ where
         &self,
         data_elements: &HashMap<VisibilityScope, Vec<CoreDataElement>>,
     ) -> Result<AdvertisementServiceData, EncodingWithVisibilityError> {
-        let buffer = default_vec_buffer();
-        let mut adv_builder = ExtendedAdvBuilder::new(buffer);
         if let Some(elements) = data_elements.get(&VisibilityScope::Public) {
             if data_elements.len() > 1 {
                 return Err(EncodingWithVisibilityError::InvalidV1EncodingRequest {
                     source: InvalidPublicNonPublicMerge,
                 });
             }
+            let buffer = default_vec_buffer();
+            let mut adv_builder = ExtendedAdvBuilder::new_unsalted(buffer);
             self.encode_v1_plaintext(&mut adv_builder, elements)?;
             let serialized_adv = adv_builder.into_advertisement();
             return Ok(AdvertisementServiceData { data: serialized_adv.as_slice().to_vec() });
         }
+
+        // Generate Root Salt for encrypted sections
+        let buffer = default_vec_buffer();
+        let mut crypto_rng = <C>::CryptoRng::new();
+        let mut adv_builder = ExtendedAdvBuilder::new_with_random_salt(buffer, &mut crypto_rng);
+
         for (scope, elements) in data_elements {
             self.encode_v1_encrypted(&mut adv_builder, scope, elements)?;
         }
@@ -134,20 +143,16 @@ where
         visibility_scope: &VisibilityScope,
         data_elements: &[CoreDataElement],
     ) -> Result<(), EncodingWithVisibilityError> {
-        use up_adv::extended::{salt::ShortV1Salt, serialize::MicEncryptedSectionEncoder};
         let credential = self.identity_manager.get_v1_broadcast_credential(visibility_scope)?;
 
-        // Use ShortV1Salt for now as AdvBuilder doesn't support Root Salt yet.
-        let mut crypto_rng = <C>::CryptoRng::new();
-        let salt = ShortV1Salt::new_random(&mut crypto_rng);
+        let mut section_builder = adv_builder.mic_encrypted_section_builder::<C>(&credential)?;
 
-        let mut section_builder = adv_builder
-            .section_builder(MicEncryptedSectionEncoder::new_with_salt::<C>(salt, &credential))?;
         add_data_elements_to_section_builder::<_>(data_elements, &mut section_builder)?;
         if visibility_scope.level() != identity_common::definitions::VisibilityLevel::SelfScope {
             // Add broadcast session ID for non-SELF scope encrypted advertisements.
-            let broadcast_session_id =
-                *self.identity_manager.local_broadcast_session_id().as_bytes();
+            let mut broadcast_session_id = ArrayVec::new();
+            broadcast_session_id
+                .extend_from_slice(self.identity_manager.local_broadcast_session_id().as_bytes());
             let broadcast_session_id_de =
                 up_adv::extended::data_elements::BroadcastSessionIdDataElement::from(
                     broadcast_session_id,
@@ -169,7 +174,7 @@ where
         data_elements: &HashMap<VisibilityScope, Vec<CoreDataElement>>,
     ) -> Result<AdvertisementServiceData, EncodingWithVisibilityError> {
         let buffer = default_vec_buffer();
-        let mut adv_builder = ExtendedAdvBuilder::new(buffer);
+        let mut adv_builder = ExtendedAdvBuilder::new_unsalted(buffer);
         if let Some(elements) = data_elements.get(&VisibilityScope::Public) {
             if data_elements.len() > 1 {
                 return Err(EncodingWithVisibilityError::InvalidV1EncodingRequest {
@@ -211,8 +216,10 @@ where
                     let mut action_bits = ActionBits::<up_adv::legacy::Plaintext>::default();
                     for id in service_ids {
                         use up_adv::legacy::data_elements::actions::ActionType;
-
-                        action_bits.set_action(ActionType(id.0 as u8));
+                        // TODO: how should we handle legacy service ids with more than 1 byte?
+                        // leaving a todo because legacy format is still undefined in the spec.
+                        let up_service_id: UpServiceId = (*id).into();
+                        action_bits.set_action(ActionType(up_service_id.0 as u8));
                     }
                     builder.add_data_element(
                         up_adv::legacy::data_elements::actions::ActionsDataElement::from(
@@ -228,15 +235,16 @@ where
         }
 
         // Add device info DE.
-        let device_type = self.identity_manager.local_device_type();
+        let form_factor = self.identity_manager.local_device_type();
         let device_name = self.identity_manager.local_device_name();
         let (truncated_device_name, is_name_truncated) =
             truncate_device_name(device_name.as_bytes());
         let device_info = up_adv::shared_data::DeviceInfo::try_from((
-            device_type,
+            form_factor,
             is_name_truncated,
             truncated_device_name.as_slice(),
         ))?;
+
         builder.add_data_element(
             up_adv::legacy::data_elements::device_info::DeviceInfoDataElement::from(device_info),
         )?;
@@ -276,17 +284,17 @@ where
         >,
     ) -> Result<(), EncodingWithVisibilityError> {
         let device_name = self.identity_manager.local_device_name();
-        // Add device name.
-        let device_name_de = DeviceNameDataElement::new(&device_name);
-        section_builder.add_de(&device_name_de)?;
+        let form_factor = self.identity_manager.local_device_type();
 
-        // Add device type.
-        let device_type = self.identity_manager.local_device_type();
-        let device_type_de = DeviceTypeDataElement::from(device_type);
-        section_builder.add_de(&device_type_de)?;
+        // Add Device Information DE (0x07)
+        let device_info_de =
+            DeviceInformationDataElement::new(form_factor, false, Some(&device_name));
+        section_builder.add_de(&device_info_de)?;
 
         // Add broadcast session ID.
-        let broadcast_session_id = *self.identity_manager.local_broadcast_session_id().as_bytes();
+        let mut broadcast_session_id = ArrayVec::new();
+        broadcast_session_id
+            .extend_from_slice(self.identity_manager.local_broadcast_session_id().as_bytes());
         let broadcast_session_id_de =
             up_adv::extended::data_elements::BroadcastSessionIdDataElement::from(
                 broadcast_session_id,
@@ -304,6 +312,7 @@ fn add_data_elements_to_section_builder<S: SectionEncoder>(
         VecBuffer,
     >,
 ) -> Result<(), EncodingWithVisibilityError> {
+    use up_adv::extended::data_elements::SupportedServicesDataElement;
     use up_adv::extended::data_elements::TxPowerDataElement;
 
     let mut ble_info: Option<BleConnectivityInfo> = None;
@@ -315,17 +324,11 @@ fn add_data_elements_to_section_builder<S: SectionEncoder>(
                 section_builder.add_de(&tx_power_de)?;
             }
             CoreDataElement::ServiceIds(service_ids) => {
-                let mut actions = tinyvec::ArrayVec::<
-                    [up_adv::extended::data_elements::actions::ActionId; 64],
-                >::new();
-                for id in service_ids {
-                    if let Ok(action_id) = (id.0 as u16).try_into() {
-                        actions.push(action_id);
-                    }
-                }
-                let actions_de =
-                    up_adv::extended::data_elements::ActionsDataElement::try_from_actions(actions)?;
-                section_builder.add_de(&actions_de)?;
+                let up_service_ids: Vec<UpServiceId> =
+                    service_ids.iter().map(|id| (*id).into()).collect();
+                let service_ids_de =
+                    SupportedServicesDataElement::try_from_service_ids(up_service_ids.as_slice())?;
+                section_builder.add_de(&service_ids_de)?;
             }
             CoreDataElement::BleConnectionInformation {
                 mac_address,
@@ -338,7 +341,7 @@ fn add_data_elements_to_section_builder<S: SectionEncoder>(
                     gatt_service_identifier: if gatt_characteristic.is_empty() {
                         None
                     } else {
-                        let mut arr = tinyvec::ArrayVec::new();
+                        let mut arr = ArrayVec::new();
                         arr.extend_from_slice(gatt_characteristic.as_slice());
                         Some(arr)
                     },
@@ -494,8 +497,10 @@ fn encode_control_short_format(
                 let mut action_bits = ActionBits::<up_adv::legacy::Plaintext>::default();
                 for id in service_ids {
                     use up_adv::legacy::data_elements::actions::ActionType;
-
-                    action_bits.set_action(ActionType(id.0 as u8));
+                    // TODO: how should we handle legacy service ids with more than 1 byte?
+                    // leaving a todo because legacy format is still undefined in the spec.
+                    let up_id: UpServiceId = (*id).into();
+                    action_bits.set_action(ActionType(up_id.0 as u8));
                 }
                 builder.add_data_element(
                     up_adv::legacy::data_elements::actions::ActionsDataElement::from(action_bits),
@@ -532,7 +537,7 @@ fn encode_control_long_format<C: CryptoProvider>(
     data_elements: &[CoreDataElement],
 ) -> Result<AdvertisementServiceData, EncodingWithVisibilityError> {
     let buffer = default_vec_buffer();
-    let mut adv_builder = ExtendedAdvBuilder::new(buffer);
+    let mut adv_builder = ExtendedAdvBuilder::new_unsalted(buffer);
     let mut section_builder = adv_builder.section_builder(UnencryptedSectionEncoder)?;
     add_data_elements_to_section_builder::<_>(data_elements, &mut section_builder)?;
     section_builder.add_to_advertisement::<C>();

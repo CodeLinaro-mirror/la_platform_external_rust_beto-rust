@@ -15,8 +15,8 @@
 use crate::credential::v1::V1BroadcastCredential;
 use crate::extended::salt::{DeSalt, MultiSalt, ShortV1Salt, V1Salt};
 use crate::extended::{
-    deserialize::SectionMic, salt::Unsalted, serialize::section::header::SectionHeader,
-    V1IdentityToken, V1_IDENTITY_TOKEN_LEN,
+    deserialize::SectionMic, identity_hint::IdentityHint, salt::Unsalted,
+    serialize::section::header::SectionHeader, V1IdentityToken, V1_IDENTITY_TOKEN_LEN,
 };
 use crate::header::VERSION_HEADER_V1;
 use crypto_provider::{
@@ -94,6 +94,7 @@ impl SectionEncoder for UnencryptedSectionEncoder {
 pub struct MicEncryptedSectionEncoder<S> {
     pub(crate) salt: S,
     identity_token: V1IdentityToken,
+    identity_hint: IdentityHint,
     aes_key: aes::Aes128Key,
     mic_hmac_key: np_hkdf::NpHmacSha256Key,
     adv_header_byte: u8,
@@ -106,12 +107,20 @@ impl<S: MicSectionEncoderSalt> MicEncryptedSectionEncoder<S> {
         broadcast_credential: &V1BroadcastCredential,
     ) -> Self {
         let identity_token = broadcast_credential.identity_token();
+        let identity_hint = broadcast_credential.identity_hint;
         let key_seed = broadcast_credential.key_seed();
         let key_seed_hkdf = np_hkdf::NpKeySeedHkdf::<C>::new(&key_seed);
         let aes_key = salt.derive_aes_key(&key_seed_hkdf);
         let mic_hmac_key = salt.derive_mic_hmac_key(&key_seed_hkdf);
 
-        Self { salt, identity_token, aes_key, mic_hmac_key, adv_header_byte: VERSION_HEADER_V1 }
+        Self {
+            salt,
+            identity_token,
+            identity_hint,
+            aes_key,
+            mic_hmac_key,
+            adv_header_byte: VERSION_HEADER_V1,
+        }
     }
 
     /// Build a [MicEncryptedSectionEncoder] from the provided identity info.
@@ -126,7 +135,7 @@ impl<S: MicSectionEncoderSalt> MicEncryptedSectionEncoder<S> {
 
     /// Sets the advertisement header byte to be used in MIC calculation.
     /// Defaults to `VERSION_HEADER_V1` (0x20).
-    pub fn set_adv_header_byte(&mut self, byte: u8) {
+    pub(crate) fn set_adv_header_byte(&mut self, byte: u8) {
         self.adv_header_byte = byte;
     }
 }
@@ -163,7 +172,7 @@ impl<S: MicSectionEncoderSalt> SectionEncoder for MicEncryptedSectionEncoder<S> 
     type DerivedSalt = S::DerivedSalt;
 
     fn header(&self) -> SectionHeader {
-        self.salt.header(&self.identity_token)
+        self.salt.header(&self.identity_token, self.identity_hint)
     }
 
     fn postprocess<C: CryptoProvider>(
@@ -175,37 +184,40 @@ impl<S: MicSectionEncoderSalt> SectionEncoder for MicEncryptedSectionEncoder<S> 
         let nonce: AesCtrNonce = self.salt.compute_nonce::<C>();
         let mut cipher = C::AesCtr128::new(&self.aes_key, NonceAndCounter::from_nonce(nonce));
 
-        // Format byte is always the first byte
         let format_byte = section_header_without_length[0];
 
-        let start_of_identity_token = section_header_without_length.len() - V1_IDENTITY_TOKEN_LEN;
-        let (_format_and_salt_bytes, identity_token) =
-            section_header_without_length.split_at_mut(start_of_identity_token);
-        debug_assert!(identity_token.len() == V1_IDENTITY_TOKEN_LEN);
+        let identity_token_start = section_header_without_length.len() - V1_IDENTITY_TOKEN_LEN;
+        let (_header_prefix, identity_token_bytes) =
+            section_header_without_length.split_at_mut(identity_token_start);
+
+        debug_assert!(identity_token_bytes.len() == V1_IDENTITY_TOKEN_LEN);
+
+        // Encrypt the identity token in place
+        cipher.apply_keystream(identity_token_bytes);
 
         let start_of_mic = remaining_contents.len() - Self::SUFFIX_LEN;
+        // rest of the ciphertext
         let (data_element_contents, mic) = remaining_contents.split_at_mut(start_of_mic);
+
         debug_assert!(mic.len() == Self::SUFFIX_LEN);
 
-        // First encrypt the identity token
-        cipher.apply_keystream(identity_token);
-
-        // Now encrypt the rest of the ciphertext bytes that come after the section length byte
+        // Encrypt the data elements in place
         cipher.apply_keystream(data_element_contents);
 
-        // calculate MAC per the spec
+        // Calculate MAC
         let mut section_hmac = self.mic_hmac_key.build_hmac::<C>();
-        // adv header
         section_hmac.update(&[self.adv_header_byte]);
         // section format
         section_hmac.update(&[format_byte]);
+        // identity hint
+        section_hmac.update(&[self.identity_hint.as_u8()]);
         // salt
         section_hmac.update(self.salt.into().as_slice());
         // nonce
         section_hmac.update(&nonce);
         // encrypted identity token
-        section_hmac.update(identity_token);
-        // section len
+        section_hmac.update(identity_token_bytes);
+        // section length
         section_hmac.update(&[section_len]);
         // rest of the ciphertext
         section_hmac.update(data_element_contents);
@@ -225,7 +237,11 @@ pub trait MicSectionEncoderSalt: V1Salt {
     type DerivedSalt: Into<Option<DeSalt>>;
 
     /// Build the appropriate header for the type of salt used
-    fn header(&self, identity_token: &V1IdentityToken) -> SectionHeader;
+    fn header(
+        &self,
+        identity_token: &V1IdentityToken,
+        identity_hint: IdentityHint,
+    ) -> SectionHeader;
 
     /// Derive a DE salt for the specified DE type.
     fn derive_de_salt(&self, de_type: DeType) -> Self::DerivedSalt;
@@ -243,9 +259,12 @@ pub trait MicSectionEncoderSalt: V1Salt {
 
 impl MicSectionEncoderSalt for ExtendedV1Salt {
     type DerivedSalt = DeSalt;
-
-    fn header(&self, identity_token: &V1IdentityToken) -> SectionHeader {
-        SectionHeader::encrypted_mic_encrypted(identity_token)
+    fn header(
+        &self,
+        identity_token: &V1IdentityToken,
+        identity_hint: IdentityHint,
+    ) -> SectionHeader {
+        SectionHeader::encrypted_mic_encrypted(identity_token, identity_hint)
     }
 
     fn derive_de_salt(&self, de_type: DeType) -> Self::DerivedSalt {
@@ -271,8 +290,12 @@ impl MicSectionEncoderSalt for ExtendedV1Salt {
 impl MicSectionEncoderSalt for ShortV1Salt {
     type DerivedSalt = Unsalted;
 
-    fn header(&self, identity_token: &V1IdentityToken) -> SectionHeader {
-        SectionHeader::encrypted_mic_short_salt(*self, identity_token)
+    fn header(
+        &self,
+        identity_token: &V1IdentityToken,
+        identity_hint: IdentityHint,
+    ) -> SectionHeader {
+        SectionHeader::encrypted_mic_short_salt(*self, identity_token, identity_hint)
     }
 
     fn derive_de_salt(&self, _de_type: DeType) -> Self::DerivedSalt {
@@ -297,10 +320,18 @@ impl MicSectionEncoderSalt for ShortV1Salt {
 impl MicSectionEncoderSalt for MultiSalt {
     type DerivedSalt = Option<DeSalt>;
 
-    fn header(&self, identity_token: &V1IdentityToken) -> SectionHeader {
+    fn header(
+        &self,
+        identity_token: &V1IdentityToken,
+        identity_hint: IdentityHint,
+    ) -> SectionHeader {
         match self {
-            MultiSalt::Short(s) => SectionHeader::encrypted_mic_short_salt(*s, identity_token),
-            MultiSalt::Derived(_) => SectionHeader::encrypted_mic_encrypted(identity_token),
+            MultiSalt::Short(s) => {
+                SectionHeader::encrypted_mic_short_salt(*s, identity_token, identity_hint)
+            }
+            MultiSalt::Derived(_) => {
+                SectionHeader::encrypted_mic_encrypted(identity_token, identity_hint)
+            }
         }
     }
 

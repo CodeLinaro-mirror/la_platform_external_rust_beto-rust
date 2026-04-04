@@ -70,7 +70,7 @@ async fn register_test_identity_provider(
 
     // Simulate remote syncing by grabbing local credentials
     let remote_creds = fake_provider.get_local_credentials();
-    let remote_creds_vec = remote_creds.values().flat_map(|v| v.clone()).collect();
+    let remote_creds_vec = remote_creds.values().flat_map(|v| v.clone()).collect::<Vec<_>>();
     fake_provider.inject_remote_credentials(remote_creds_vec).await;
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
     fake_provider
@@ -94,7 +94,7 @@ async fn test_v0_private_encode_decode_roundtrip(#[future] test_env: TestEnv) {
     let visibility = VisibilityLevel::SelfScope;
     let data_elements = vec![
         CoreDataElement::BleTxPower(10),
-        CoreDataElement::ServiceIds(Vec::from([ServiceId(4), ServiceId(8)])),
+        CoreDataElement::ServiceIds(Vec::from([ServiceId::from(4), ServiceId::from(8)])),
     ];
     let request = EncodingRequest::V0 { visibility, data_elements: data_elements.clone() };
 
@@ -134,7 +134,7 @@ async fn test_v1_private_encode_decode_roundtrip(#[future] test_env: TestEnv) {
     let visibility = VisibilityScope::SelfScope { provider: Some(ProviderName::default().0) };
     let data_elements = vec![
         CoreDataElement::BleTxPower(10),
-        CoreDataElement::ServiceIds(Vec::from([ServiceId(9)])),
+        CoreDataElement::ServiceIds(Vec::from([ServiceId::from(9)])),
         CoreDataElement::BleConnectionInformation {
             mac_address: vec![0, 1, 2, 3, 4, 5],
             gatt_characteristic: vec![6, 7, 8, 9, 10],
@@ -204,7 +204,7 @@ async fn test_v1_multi_provider_encode_decode_roundtrip(#[future] test_env: Test
 
     let data_elements = vec![
         CoreDataElement::BleTxPower(10),
-        CoreDataElement::ServiceIds(Vec::from([ServiceId(9)])),
+        CoreDataElement::ServiceIds(Vec::from([ServiceId::from(9)])),
         CoreDataElement::BleConnectionInformation {
             mac_address: vec![0, 1, 2, 3, 4, 5],
             gatt_characteristic: vec![6, 7, 8, 9, 10],
@@ -223,10 +223,8 @@ async fn test_v1_multi_provider_encode_decode_roundtrip(#[future] test_env: Test
     let codec = test_env_lock.codec;
     // 3. Encode
     let result = codec.encode_with_visibility(&request);
-    println!("{result:?}");
     assert!(result.is_ok());
     let service_data = result.expect("encoding should succeed");
-    println!("result size: {}", service_data.data.len());
 
     // 3. Decode
     let decode_result =

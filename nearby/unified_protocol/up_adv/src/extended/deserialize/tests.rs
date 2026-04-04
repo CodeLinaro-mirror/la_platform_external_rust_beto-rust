@@ -56,7 +56,7 @@ fn v1_arena_out_of_space_error_encrypted_adv<
     buffer: A,
 ) {
     let mut rng = StdRng::from_entropy();
-    let mut builder = AdvBuilder::<A>::new(buffer);
+    let mut builder = AdvBuilder::<A>::new_unsalted(buffer);
     let identities = crate::tests::deser_v1_tests::TestIdentities::generate::<1, _>(&mut rng);
     let _ = add_to_adv(&mut rng, &identities.0[0], &mut builder);
     let adv = builder.into_advertisement().as_slice().to_vec();
@@ -124,7 +124,7 @@ mod coverage_gaming {
     #[test]
     fn adv_contents_derives() {
         let c: V1AdvertisementContents<'_, EmptyMatchedCredential> =
-            V1AdvertisementContents::new(ArrayVecOption::default(), 0);
+            V1AdvertisementContents::new(ArrayVecOption::default(), 0, false);
         let _ = format!("{c:?}");
         assert_eq!(c, c);
     }

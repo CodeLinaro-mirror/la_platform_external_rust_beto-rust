@@ -21,11 +21,10 @@
 //
 
 use super::{CredentialsDatabase, CREDENTIALS_FILE_PATH};
-use credential_proto::proto::credential_book::{
-    ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook,
-};
+use credential_proto::proto::{ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook};
 use identity_common::definitions::ProviderName;
-use protobuf::Message as _;
+use protobuf::Parse;
+use protobuf::Serialize;
 use storage::{DatabaseStorage, StorageError};
 
 const SELF_CREDENTIALS_PREFIX: &str = "local_credentials/";
@@ -44,7 +43,7 @@ impl<S: DatabaseStorage> CredentialsDatabase for CredentialsDatabaseImpl<S> {
     ) -> Result<(), StorageError> {
         let root_key = format!("{}{}", SELF_CREDENTIALS_PREFIX, provider_name.0);
         let credentials_bytes =
-            local_credentials.write_to_bytes().map_err(|_| StorageError::SerializationFailure)?;
+            local_credentials.serialize().map_err(|_| StorageError::SerializationFailure)?;
         let _ = self.database.insert(root_key.as_str(), credentials_bytes);
         Ok(())
     }
@@ -56,7 +55,7 @@ impl<S: DatabaseStorage> CredentialsDatabase for CredentialsDatabaseImpl<S> {
     ) -> Result<(), StorageError> {
         let root_key = format!("{}{}", PEER_CREDENTIALS_PREFIX, provider_name.0);
         let credentials_bytes =
-            remote_credentials.write_to_bytes().map_err(|_| StorageError::SerializationFailure)?;
+            remote_credentials.serialize().map_err(|_| StorageError::SerializationFailure)?;
         let _ = self.database.insert(root_key.as_str(), credentials_bytes);
         Ok(())
     }
@@ -68,7 +67,7 @@ impl<S: DatabaseStorage> CredentialsDatabase for CredentialsDatabaseImpl<S> {
     ) -> Result<(), StorageError> {
         let root_key = format!("{}{}", CONSUMED_SALTS_PREFIX, provider_name.0);
         let consumed_salts_bytes =
-            consumed_salts.write_to_bytes().map_err(|_| StorageError::SerializationFailure)?;
+            consumed_salts.serialize().map_err(|_| StorageError::SerializationFailure)?;
         let _ = self.database.insert(root_key.as_str(), consumed_salts_bytes);
         Ok(())
     }
@@ -79,7 +78,7 @@ impl<S: DatabaseStorage> CredentialsDatabase for CredentialsDatabaseImpl<S> {
     ) -> Result<LocalCredentialBook, StorageError> {
         let root_key = format!("{}{}", SELF_CREDENTIALS_PREFIX, provider_name.0);
         if let Some(retrieved_bytes) = self.database.get(root_key.as_str())? {
-            let local_credential_book = LocalCredentialBook::parse_from_bytes(&retrieved_bytes[..])
+            let local_credential_book = LocalCredentialBook::parse(&retrieved_bytes[..])
                 .map_err(|_| StorageError::SerializationFailure)?;
             // println!("Successfully retrieved local credential book!");
             Ok(local_credential_book)
@@ -94,9 +93,8 @@ impl<S: DatabaseStorage> CredentialsDatabase for CredentialsDatabaseImpl<S> {
     ) -> Result<RemoteCredentialBook, StorageError> {
         let root_key = format!("{}{}", PEER_CREDENTIALS_PREFIX, provider_name.0);
         if let Some(retrieved_bytes) = self.database.get(root_key.as_str())? {
-            let remote_credential_book =
-                RemoteCredentialBook::parse_from_bytes(&retrieved_bytes[..])
-                    .map_err(|_| StorageError::SerializationFailure)?;
+            let remote_credential_book = RemoteCredentialBook::parse(&retrieved_bytes[..])
+                .map_err(|_| StorageError::SerializationFailure)?;
             // println!("Successfully retrieved local credential book!");
             Ok(remote_credential_book)
         } else {
@@ -110,7 +108,7 @@ impl<S: DatabaseStorage> CredentialsDatabase for CredentialsDatabaseImpl<S> {
     ) -> Result<ConsumedSaltsBook, StorageError> {
         let root_key = format!("{}{}", CONSUMED_SALTS_PREFIX, provider_name.0);
         if let Some(retrieved_bytes) = self.database.get(root_key.as_str())? {
-            let consumed_salts_book = ConsumedSaltsBook::parse_from_bytes(&retrieved_bytes[..])
+            let consumed_salts_book = ConsumedSaltsBook::parse(&retrieved_bytes[..])
                 .map_err(|_| StorageError::SerializationFailure)?;
             Ok(consumed_salts_book)
         } else {

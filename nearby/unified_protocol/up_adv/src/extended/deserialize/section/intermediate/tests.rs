@@ -28,6 +28,7 @@ use crate::{
             encrypted_section::{EncryptedSectionContents, MicEncryptedSection},
             SectionMic,
         },
+        identity_hint::{IdentityHint, IDENTITY_HINT_LEN},
         salt::{derive_section_salt, MultiSalt, ShortV1Salt, SHORT_SALT_LEN},
         serialize::AdvBuilder,
         UP_V1_ADV_MAX_SECTION_COUNT, V1_ENCODING_ENCRYPTED, V1_ENCODING_ENCRYPTED_SHORT,
@@ -42,8 +43,9 @@ use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng as _};
 
 const TEST_BUFFER_SIZE: usize = 250;
 
-/// Section header length after the length byte for short salt + token
-const SHORT_SALT_SECTION_HEADER_LEN: usize = 1 + SHORT_SALT_LEN + V1_IDENTITY_TOKEN_LEN + 1;
+/// Section header length after the length byte for short salt + token + hint
+const SHORT_SALT_SECTION_HEADER_LEN: usize =
+    1 + IDENTITY_HINT_LEN + SHORT_SALT_LEN + V1_IDENTITY_TOKEN_LEN + 1;
 
 mod happy_path {
     use super::*;
@@ -59,8 +61,8 @@ mod happy_path {
         adv_body.push(V1_ENCODING_UNENCRYPTED.0);
         // section len
         adv_body.push(6 + 3);
-        // de 1 byte header, type 5, len 5
-        adv_body.extend_from_slice(&[0x55, 0x01, 0x02, 0x03, 0x04, 0x05]);
+        // de 1 byte header, type 3, len 5
+        adv_body.extend_from_slice(&[0x53, 0x01, 0x02, 0x03, 0x04, 0x05]);
         // de 2 byte header, type 22, len 1
         adv_body.extend_from_slice(&[0x81, 0x16, 0x01]);
 
@@ -76,7 +78,7 @@ mod happy_path {
         );
         let expected_des = [
             // 1 byte header, len 5
-            DataElement::unsalted(5_u8.into(), &[0x01, 0x02, 0x03, 0x04, 0x05]),
+            DataElement::unsalted(3_u8.into(), &[0x01, 0x02, 0x03, 0x04, 0x05]),
             // 2 byte header, len 1
             DataElement::unsalted(22_u8.into(), &[0x01]),
         ];
@@ -90,7 +92,7 @@ mod happy_path {
     #[test]
     fn do_deserialize_max_number_of_public_sections() {
         let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-        let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+        let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
         for _ in 0..UP_V1_ADV_MAX_SECTION_COUNT {
             let mut section_builder =
                 adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
@@ -147,6 +149,7 @@ mod happy_path {
                     adv_header,
                     section1[0],
                     short_salt.into(),
+                    IdentityHint::from_byte(0),
                     token_bytes.into(),
                     (10 + SectionMic::CONTENTS_LEN).try_into().unwrap(),
                     &[0xFF; 10],
@@ -182,6 +185,7 @@ mod happy_path {
                     adv_header,
                     section1[0],
                     MultiSalt::Derived(derived_salt),
+                    IdentityHint::from_byte(0),
                     token_bytes.into(),
                     (10 + SectionMic::CONTENTS_LEN).try_into().unwrap(),
                     &[0xFF; 10],
@@ -221,6 +225,7 @@ mod happy_path {
                     adv_header,
                     section1[0],
                     MultiSalt::Derived(derived_salt),
+                    IdentityHint::from_byte(0),
                     token_bytes.into(),
                     (10 + SectionMic::CONTENTS_LEN).try_into().unwrap(),
                     &[0xFF; 10],
@@ -232,6 +237,7 @@ mod happy_path {
                     adv_header,
                     section2[0],
                     short_salt.into(),
+                    IdentityHint::from_byte(0),
                     token_bytes.into(),
                     (10 + SectionMic::CONTENTS_LEN).try_into().unwrap(),
                     &[0xFF; 10],
@@ -366,7 +372,7 @@ mod error_condition {
     #[test]
     fn do_deserialize_empty_section() {
         let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-        let adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+        let adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
         let adv = adv_builder.into_advertisement();
         let (remaining, header) = UpVersionHeader::parse(adv.as_slice()).unwrap();
         let v1_header = if let UpVersionHeader::V1(h) = header {
@@ -476,6 +482,7 @@ mod error_condition {
 
 mod coverage_gaming {
     use super::*;
+    use crate::extended::deserialize::section::header::CiphertextExtendedIdentityToken;
     use alloc::format;
 
     #[test]
@@ -502,6 +509,7 @@ mod coverage_gaming {
                 V1AdvHeader::new(1, None, None),
                 1u8,
                 ShortV1Salt::from([0x00; 2]).into(),
+                IdentityHint::from_byte(0),
                 CiphertextExtendedIdentityToken([0x00; 16]),
                 0,
                 &[],
@@ -540,6 +548,8 @@ impl<'adv> IntermediateSectionExt<'adv> for IntermediateSection<'adv> {
 fn add_mic_short_salt_section_to_adv(adv: &mut Vec<u8>) -> usize {
     // section
     adv.push(V1_ENCODING_ENCRYPTED_SHORT.0);
+    // Identity Hint
+    adv.push(0x00);
     let salt = ShortV1Salt::from([0x11; SHORT_SALT_LEN]);
     adv.extend_from_slice(salt.bytes().as_slice());
     let token_bytes_1 = [0x55; V1_IDENTITY_TOKEN_LEN];
@@ -550,13 +560,20 @@ fn add_mic_short_salt_section_to_adv(adv: &mut Vec<u8>) -> usize {
     adv.extend_from_slice(&[0xFF; 10]);
     // mic - 16x 0x33
     adv.extend_from_slice(&[0x33; SectionMic::CONTENTS_LEN]);
-    1 + SHORT_SALT_LEN + V1_IDENTITY_TOKEN_LEN + 1 + 10 + SectionMic::CONTENTS_LEN
+    1 + IDENTITY_HINT_LEN
+        + SHORT_SALT_LEN
+        + V1_IDENTITY_TOKEN_LEN
+        + 1
+        + 10
+        + SectionMic::CONTENTS_LEN
 }
 
 // returns the number of bytes appended to adv
 fn add_mic_encrypted_section_to_adv(adv: &mut Vec<u8>) -> usize {
     // section
     adv.push(V1_ENCODING_ENCRYPTED.0);
+    // Identity Hint (0x00)
+    adv.push(0x00);
     // Derived salt (0x01) has NO inline salt.
     let token_bytes_1 = [0x55; V1_IDENTITY_TOKEN_LEN];
     adv.extend_from_slice(&token_bytes_1);
@@ -566,7 +583,7 @@ fn add_mic_encrypted_section_to_adv(adv: &mut Vec<u8>) -> usize {
     adv.extend_from_slice(&[0xFF; 10]);
     // mic - 16x 0x33
     adv.extend_from_slice(&[0x33; SectionMic::CONTENTS_LEN]);
-    1 + V1_IDENTITY_TOKEN_LEN + 1 + 10 + SectionMic::CONTENTS_LEN
+    1 + IDENTITY_HINT_LEN + V1_IDENTITY_TOKEN_LEN + 1 + 10 + SectionMic::CONTENTS_LEN
 }
 
 // for convenient .into() in expected test data

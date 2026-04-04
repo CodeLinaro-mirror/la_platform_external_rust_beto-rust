@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use credential_proto::proto::credential_book::ConsumedSaltsBook;
+use credential_proto::proto::ConsumedSaltsBook;
 use identity_common::definitions::ProviderName;
 // Copyright 2025 Google LLC
 //
@@ -23,7 +23,7 @@ use identity_common::definitions::ProviderName;
 //
 //
 use crate::identity_storage::credentials_database::CredentialsDatabase;
-use credential_proto::proto::credential_book::{LocalCredentialBook, RemoteCredentialBook};
+use credential_proto::proto::{LocalCredentialBook, RemoteCredentialBook};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use storage::StorageError;

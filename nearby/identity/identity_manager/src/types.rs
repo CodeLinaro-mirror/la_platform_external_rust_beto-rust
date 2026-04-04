@@ -21,6 +21,7 @@
 //
 
 use crate::{errors::IdentityManagerError, identity_storage::DEVICE_ID_LENGTH};
+use identity_common::definitions::{ProviderName, VisibilityLevel};
 
 /// The stable device ID is a property used to identify a device across different broadcast sessions.
 /// It is distributed *only* to SELF scope peer devices (i.e. same-account devices), and is packaged
@@ -47,9 +48,11 @@ impl TryFrom<&[u8]> for StableDeviceId {
 }
 
 /// Size of broadcast session ID for public beto core advertisements.
-pub const BROADCAST_SESSION_ID_SIZE: usize =
-    up_adv::extended::data_elements::BROADCAST_SESSION_ID_LENGTH;
-const DEDUPE_SALT_SIZE: usize = 2;
+pub const BROADCAST_SESSION_ID_SIZE: usize = 5;
+/// Size of the broadcast session salt
+pub const BROADCAST_SESSION_SALT_SIZE: usize = 2;
+/// Size of the broadcast session hash
+pub const BROADCAST_SESSION_HASH_SIZE: usize = 3;
 
 /// Byte array used for device deduplication / broadcast session identification.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
@@ -63,14 +66,18 @@ impl BroadcastSessionId {
 
     /// Salt part of the session ID.
     #[allow(unused)]
-    pub(crate) fn salt(&self) -> &[u8] {
-        &self.0[0..DEDUPE_SALT_SIZE]
+    pub fn salt(&self) -> [u8; BROADCAST_SESSION_SALT_SIZE] {
+        let mut salt = [0u8; BROADCAST_SESSION_SALT_SIZE];
+        salt.copy_from_slice(&self.0[0..BROADCAST_SESSION_SALT_SIZE]);
+        salt
     }
 
     /// Hash part of the session ID.
     #[allow(unused)]
-    pub(crate) fn hash(&self) -> &[u8] {
-        &self.0[DEDUPE_SALT_SIZE..BROADCAST_SESSION_ID_SIZE]
+    pub fn hash(&self) -> [u8; BROADCAST_SESSION_HASH_SIZE] {
+        let mut hash = [0u8; BROADCAST_SESSION_HASH_SIZE];
+        hash.copy_from_slice(&self.0[BROADCAST_SESSION_SALT_SIZE..BROADCAST_SESSION_ID_SIZE]);
+        hash
     }
 
     /// Broadcast session ID bytes.
@@ -79,15 +86,26 @@ impl BroadcastSessionId {
     }
 }
 
-/// A token representing the device's identity within a certain visibility scope.
+/// A handle representing the device's identity within a certain visibility scope.
 ///
 /// Used to sign and verify signatures during a connection authentication handshake.
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub struct AuthToken(u64);
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct IdentityHandle {
+    /// Credential id
+    pub credential_id: i32,
+    /// Name of the provider
+    pub provider_name: ProviderName,
+    /// Visibility level
+    pub visibility_level: VisibilityLevel,
+}
 
-impl AuthToken {
-    /// Creates an identity token.
-    pub fn new(id: u64) -> Self {
-        Self(id)
+impl IdentityHandle {
+    /// Creates an identity handle.
+    pub fn new(
+        credential_id: i32,
+        provider_name: ProviderName,
+        visibility_level: VisibilityLevel,
+    ) -> Self {
+        Self { credential_id, provider_name, visibility_level }
     }
 }

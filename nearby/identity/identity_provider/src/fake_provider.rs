@@ -14,7 +14,7 @@
 
 use crate::api::{IdentityProvider, IdentityProviderError, IdentityProviderEvent};
 use async_trait::async_trait;
-use credential_proto::proto::credential::DiscoveryCredential;
+use credential_proto::proto::DiscoveryCredential;
 use identity_common::definitions::VisibilityLevel;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

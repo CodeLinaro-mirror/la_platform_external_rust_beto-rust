@@ -21,33 +21,65 @@
 //
 
 use super::connection::{ConnectionState, QuicheHttp3Connection};
+#[cfg(feature = "blaze")]
 use super::test_certs::TEST_SERVER_NAME;
 use super::{
-    BUFFER_SIZE, MAX_CONCURRENT_STREAM_SIZE, QUICHE_IDLE_TIMEOUT_MS,
-    QUICHE_MAX_INCOMING_BUFFER_SIZE, QUICHE_UDP_PAYLOAD_SIZE,
+    MAX_CONCURRENT_STREAM_SIZE, QUICHE_IDLE_TIMEOUT_MS, QUICHE_MAX_INCOMING_BUFFER_SIZE,
+    QUICHE_UDP_PAYLOAD_SIZE, STREAM_CHUNK_SIZE, UDP_RECV_BUFFER_SIZE,
 };
 use crate::{
     Http3Client, Http3ConnectionEvent, Http3Error, HttpRequest, PacketReceiver, PacketSender,
-    MAX_CONTROL_MESSAGE_SIZE,
 };
+
+#[cfg(feature = "api_v2")]
+use crate::{Http3ClientEvent, HttpResponse};
+
 use async_trait::async_trait;
 use log::{debug, error, trace, warn};
 use rand::Rng;
+use std::collections::VecDeque;
 use std::future;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
 
 const CID_LEN: usize = 16;
 const CHANNEL_SIZE: usize = 100;
 
+#[cfg(feature = "api_v1")]
+struct PendingRequest {
+    request: HttpRequest,
+    completion_tx: oneshot::Sender<u64>,
+}
+
+#[cfg(feature = "api_v2")]
+struct PendingRequest {
+    request: HttpRequest,
+    stream_tx: oneshot::Sender<Result<u64, Http3Error>>,
+    response_tx: oneshot::Sender<Result<HttpResponse, Http3Error>>,
+}
+
 fn new_scid() -> [u8; CID_LEN] {
     rand::thread_rng().gen()
 }
 
-fn create_quiche_config() -> Result<quiche::Config, Http3Error> {
-    let mut quiche_config = quiche::Config::new(quiche::PROTOCOL_VERSION)?;
+fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, Http3Error> {
+    #[cfg(not(feature = "blaze"))]
+    let mut quiche_config = {
+        let mut builder = boring::ssl::SslContextBuilder::new(boring::ssl::SslMethod::tls())
+            .map_err(|e| Http3Error::InternalError(e.to_string()))?;
+        super::auth::configure_ssl_builder_for_auth(&mut builder, auth_mode, false)?;
+        quiche::Config::with_boring_ssl_ctx_builder(quiche::PROTOCOL_VERSION, builder)?
+    };
+
+    #[cfg(feature = "blaze")]
+    let mut quiche_config = {
+        // TODO: support quiche + 1p boringssl integration
+        let config = quiche::Config::new(quiche::PROTOCOL_VERSION)?;
+        config
+    };
 
     quiche_config.verify_peer(false);
 
@@ -66,19 +98,59 @@ fn create_quiche_config() -> Result<quiche::Config, Http3Error> {
     Ok(quiche_config)
 }
 
+#[cfg(feature = "api_v2")]
+struct DeferredWorker {
+    packet_sender: Box<dyn PacketSender>,
+    packet_receiver: Box<dyn PacketReceiver>,
+    local_addr: SocketAddr,
+    peer_addr: SocketAddr,
+    h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
+    internal_cmd_rx: mpsc::Receiver<Command>,
+    control_stream_ready_tx: watch::Sender<bool>,
+    auth_mode: crate::AuthMode,
+    h3_event_receiver: mpsc::Receiver<Http3ConnectionEvent>,
+    client_event_tx: mpsc::Sender<Http3ClientEvent>,
+}
+
 pub(crate) struct QuicheHttp3Client {
+    #[cfg(feature = "api_v1")]
     task_handle: JoinHandle<()>,
+    #[cfg(feature = "api_v1")]
     h3_event_receiver: Arc<Mutex<mpsc::Receiver<Http3ConnectionEvent>>>,
+
+    #[cfg(feature = "api_v2")]
+    task_handle: std::sync::Mutex<Option<JoinHandle<()>>>,
+    #[cfg(feature = "api_v2")]
+    deferred_worker: std::sync::Mutex<Option<Box<DeferredWorker>>>,
+    #[cfg(feature = "api_v2")]
+    client_event_rx: Arc<Mutex<mpsc::Receiver<Http3ClientEvent>>>,
+
     internal_cmd_tx: mpsc::Sender<Command>,
+    control_stream_ready_rx: watch::Receiver<bool>,
 }
 
 struct ClientWorker {
+    #[cfg(feature = "api_v2")]
+    connect_result_tx: Option<tokio::sync::oneshot::Sender<Result<Vec<u8>, Http3Error>>>,
     packet_sender: Box<dyn PacketSender>,
     packet_receiver: Box<dyn PacketReceiver>,
     peer_addr: SocketAddr,
     peer: QuicheHttp3Connection,
     internal_cmd_rx: mpsc::Receiver<Command>,
+    internal_cmd_tx: mpsc::Sender<Command>,
     buffer: Vec<u8>,
+    control_stream_ready_tx: watch::Sender<bool>,
+    #[cfg(feature = "api_v1")]
+    pending_requests: VecDeque<PendingRequest>,
+    #[cfg(feature = "api_v2")]
+    pending_requests_v2: VecDeque<PendingRequest>,
+    #[cfg(feature = "api_v2")]
+    active_requests_v2:
+        std::collections::HashMap<u64, oneshot::Sender<Result<HttpResponse, Http3Error>>>,
+    #[cfg(feature = "api_v2")]
+    client_event_tx: mpsc::Sender<Http3ClientEvent>,
+    #[cfg(feature = "api_v2")]
+    h3_event_receiver: mpsc::Receiver<Http3ConnectionEvent>,
 }
 
 impl QuicheHttp3Client {
@@ -87,36 +159,82 @@ impl QuicheHttp3Client {
         packet_receiver: Box<dyn PacketReceiver>,
         local_addr: SocketAddr,
         peer_addr: SocketAddr,
+        auth_mode: crate::AuthMode,
     ) -> Result<Self, Http3Error> {
-        let (h3_event_sender, h3_event_receiver) = mpsc::channel(CHANNEL_SIZE);
         let (internal_cmd_tx, internal_cmd_rx) = mpsc::channel(CHANNEL_SIZE);
+        let (control_stream_ready_tx, control_stream_ready_rx) = watch::channel(false);
 
-        let mut worker = ClientWorker::new(
-            packet_sender,
-            packet_receiver,
-            local_addr,
-            peer_addr,
-            h3_event_sender,
-            internal_cmd_rx,
-            internal_cmd_tx.clone(),
-        )?;
+        #[cfg(feature = "api_v1")]
+        {
+            let (h3_event_sender, h3_event_receiver) = mpsc::channel(CHANNEL_SIZE);
+            let mut worker = ClientWorker::new(
+                packet_sender,
+                packet_receiver,
+                local_addr,
+                peer_addr,
+                h3_event_sender,
+                internal_cmd_rx,
+                internal_cmd_tx.clone(),
+                control_stream_ready_tx,
+                auth_mode,
+            )?;
+            let task_handle = tokio::spawn(async move {
+                worker.run().await;
+            });
+            Ok(Self {
+                task_handle,
+                h3_event_receiver: Arc::new(Mutex::new(h3_event_receiver)),
+                internal_cmd_tx,
+                control_stream_ready_rx,
+            })
+        }
 
-        let task_handle = tokio::spawn(async move {
-            worker.run().await;
-        });
+        #[cfg(feature = "api_v2")]
+        {
+            let (h3_event_sender, h3_event_receiver) = mpsc::channel(CHANNEL_SIZE);
+            let (client_event_tx, client_event_rx) = mpsc::channel(CHANNEL_SIZE);
 
-        Ok(Self {
-            task_handle,
-            h3_event_receiver: Arc::new(Mutex::new(h3_event_receiver)),
-            internal_cmd_tx,
-        })
+            let deferred = DeferredWorker {
+                packet_sender,
+                packet_receiver,
+                local_addr,
+                peer_addr,
+                internal_cmd_rx,
+                control_stream_ready_tx,
+                auth_mode,
+                h3_event_receiver,
+                client_event_tx,
+                h3_event_sender,
+            };
+
+            Ok(Self {
+                task_handle: std::sync::Mutex::new(None),
+                deferred_worker: std::sync::Mutex::new(Some(Box::new(deferred))),
+                client_event_rx: Arc::new(Mutex::new(client_event_rx)),
+                internal_cmd_tx,
+                control_stream_ready_rx,
+            })
+        }
     }
 }
 
 /// Internal commands used by the HTTP/3 client worker.
 enum Command {
     /// Send an HTTP request.
-    SendHttpRequest { request: HttpRequest, tx: oneshot::Sender<u64> },
+    #[cfg(feature = "api_v1")]
+    SendHttpRequest { request: HttpRequest, completion_tx: oneshot::Sender<u64> },
+    /// Send an HTTP request (V2).
+    #[cfg(feature = "api_v2")]
+    SendHttpRequestV2 {
+        request: HttpRequest,
+        stream_tx: oneshot::Sender<Result<u64, Http3Error>>,
+        response_tx: oneshot::Sender<Result<HttpResponse, Http3Error>>,
+    },
+    /// Cancel a stream when the response future is dropped.
+    #[cfg(feature = "api_v2")]
+    CancelStream { stream_id: u64 },
+    /// Send stream data.
+    SendStreamData { stream_id: u64, data: Vec<u8>, fin: bool, ack: Option<oneshot::Sender<()>> },
     /// Close the connection.
     Close { reason: Option<Vec<u8>> },
     /// Send a control message.
@@ -149,7 +267,77 @@ fn spawn_control_stream_creator(
     });
 }
 
+fn spawn_body_reader_task(
+    mut reader: crate::BodyReader,
+    stream_id: u64,
+    cmd_tx: mpsc::Sender<Command>,
+) {
+    #[allow(clippy::let_underscore_future)]
+    let _ = tokio::spawn(async move {
+        let mut buf = vec![0u8; STREAM_CHUNK_SIZE];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) => {
+                    // EOF
+                    let _ = cmd_tx
+                        .send(Command::SendStreamData {
+                            stream_id,
+                            data: Vec::new(),
+                            fin: true,
+                            ack: None,
+                        })
+                        .await;
+                    break;
+                }
+                Ok(n) => {
+                    if let Some(slice) = buf.get(..n) {
+                        let data = slice.to_vec();
+                        let (ack_tx, ack_rx) = oneshot::channel();
+                        if cmd_tx
+                            .send(Command::SendStreamData {
+                                stream_id,
+                                data,
+                                fin: false,
+                                ack: Some(ack_tx),
+                            })
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+
+                        if ack_rx.await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Err(e) => {
+                    // TODO: Propagate this error to the caller so they know the upload failed.
+                    // This could be done via a new Http3ConnectionEvent (e.g., OnStreamError) OR by
+                    // changing the return type of request()/send_response() to include a tokio oneshot
+                    // receiver that yields the final result of the background upload task.
+                    error!("Failed to read from body stream: {e}");
+
+                    // Send fin:true to gracefully close the stream and avoid hang
+                    // TODO: Send a stream reset to the peer instead of sending fin:true,
+                    // otherwise the peer will accept a truncated/corrupted file as successful.
+                    let _ = cmd_tx
+                        .send(Command::SendStreamData {
+                            stream_id,
+                            data: Vec::new(),
+                            fin: true,
+                            ack: None,
+                        })
+                        .await;
+                    break;
+                }
+            }
+        }
+    });
+}
+
 impl ClientWorker {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         packet_sender: Box<dyn PacketSender>,
         packet_receiver: Box<dyn PacketReceiver>,
@@ -158,12 +346,19 @@ impl ClientWorker {
         h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
         internal_cmd_rx: mpsc::Receiver<Command>,
         internal_cmd_tx: mpsc::Sender<Command>,
+        control_stream_ready_tx: watch::Sender<bool>,
+        auth_mode: crate::AuthMode,
+        #[cfg(feature = "api_v2")] h3_event_receiver: mpsc::Receiver<Http3ConnectionEvent>,
+        #[cfg(feature = "api_v2")] client_event_tx: mpsc::Sender<Http3ClientEvent>,
     ) -> Result<Self, Http3Error> {
-        let mut config = create_quiche_config()?;
+        let mut config = create_quiche_config(&auth_mode)?;
         let scid = new_scid();
         debug!("ClientWorker: {local_addr:?}, {peer_addr:?}");
 
         let conn = quiche::connect(
+            #[cfg(not(feature = "blaze"))]
+            Some("DummyAuthCert"),
+            #[cfg(feature = "blaze")]
             Some(TEST_SERVER_NAME),
             &quiche::ConnectionId::from_ref(&scid),
             local_addr,
@@ -177,9 +372,10 @@ impl ClientWorker {
             local_addr,
             peer_addr,
             scid.to_vec(),
-            h3_event_sender.clone(),
+            h3_event_sender,
             false,
             state_tx,
+            auth_mode.clone(),
         );
 
         spawn_control_stream_creator(state_rx, internal_cmd_tx.clone());
@@ -190,7 +386,21 @@ impl ClientWorker {
             peer_addr,
             peer,
             internal_cmd_rx,
-            buffer: vec![0; BUFFER_SIZE],
+            internal_cmd_tx,
+            buffer: vec![0; UDP_RECV_BUFFER_SIZE],
+            control_stream_ready_tx,
+            #[cfg(feature = "api_v1")]
+            pending_requests: VecDeque::new(),
+            #[cfg(feature = "api_v2")]
+            pending_requests_v2: VecDeque::new(),
+            #[cfg(feature = "api_v2")]
+            active_requests_v2: std::collections::HashMap::new(),
+            #[cfg(feature = "api_v2")]
+            connect_result_tx: None,
+            #[cfg(feature = "api_v2")]
+            h3_event_receiver,
+            #[cfg(feature = "api_v2")]
+            client_event_tx,
         })
     }
 
@@ -219,7 +429,68 @@ impl ClientWorker {
                 Some(command) = self.internal_cmd_rx.recv() => {
                     self.handle_internal_command(command).await;
                 }
+                Some(_event) = async {
+                    #[cfg(feature = "api_v2")]
+                    return self.h3_event_receiver.recv().await;
+                    #[cfg(not(feature = "api_v2"))]
+                    return std::future::pending::<Option<Http3ConnectionEvent>>().await;
+                } => {
+                    #[cfg(feature = "api_v2")]
+                    self.handle_connection_event(_event).await;
+                }
             }
+        }
+    }
+
+    #[cfg(feature = "api_v2")]
+    async fn handle_connection_event(&mut self, event: Http3ConnectionEvent) {
+        match event {
+            Http3ConnectionEvent::OnResponseReceived {
+                stream_id,
+                status,
+                headers,
+                body_reader,
+                ..
+            } => {
+                if let Some(tx) = self.active_requests_v2.remove(&stream_id) {
+                    let response = HttpResponse {
+                        status,
+                        headers,
+                        body: body_reader.map(crate::api::Content::File),
+                    };
+                    let _ = tx.send(Ok(response));
+                } else {
+                    warn!("Received response for unknown stream {stream_id}");
+                }
+            }
+            // For other events (OnConnected, OnDisconnected, OnControlMessageReceived), we forward to V2 event sender.
+            Http3ConnectionEvent::OnConnected { tls_keying_material, .. } => {
+                if let Some(tx) = self.connect_result_tx.take() {
+                    let _ = tx.send(Ok(tls_keying_material));
+                }
+            }
+            Http3ConnectionEvent::OnDisconnected { reason, .. } => {
+                // If `connect_result_tx` is present, the connection is still in the handshake phase,
+                // so route the disconnect reason back to the `connect()` caller as an error.
+                // Otherwise, the connection was already established, so emit an `OnDisconnected`
+                // event to the user's event loop.
+                if let Some(tx) = self.connect_result_tx.take() {
+                    let _ =
+                        tx.send(Err(Http3Error::ConnectError(format!("Disconnected: {reason:?}"))));
+                } else {
+                    let _ = self
+                        .client_event_tx
+                        .send(Http3ClientEvent::OnDisconnected { reason })
+                        .await;
+                }
+            }
+            Http3ConnectionEvent::OnControlMessageReceived { message, .. } => {
+                let _ = self
+                    .client_event_tx
+                    .send(Http3ClientEvent::OnControlMessageReceived(message))
+                    .await;
+            }
+            _ => {}
         }
     }
 
@@ -253,29 +524,132 @@ impl ClientWorker {
             }
         }
 
-        if let Err(e) = self.peer.resume_writes() {
+        // Prioritize pending requests by attempting to establish their streams first.
+        // Afterwards, always process pending writes for existing streams to ensure
+        // full utilization of the connection's remaining flow-control window.
+        self.retry_pending_requests().await;
+
+        if let Err(e) = self.peer.process_pending_writes() {
             warn!("Failed to resume writes: {e:?}");
         }
 
         self.flush_peer_egress().await;
     }
 
-    async fn handle_internal_command(&mut self, command: Command) {
-        match command {
-            Command::SendHttpRequest { request, tx } => {
-                debug!("Got HttpRequest: {request:?}");
-                let result = self.peer.send_http_request(request).await;
+    /// Attempts to send an HTTP request.
+    /// Returns `Err((PendingRequest, Http3Error))` if the request is throttled and needs to be queued.
+    async fn try_send_request(
+        &mut self,
+        pending: PendingRequest,
+    ) -> Result<(), (PendingRequest, Http3Error)> {
+        let result = self.peer.send_request_headers(&pending.request);
+
+        match result {
+            Ok(stream_id) => {
                 self.flush_peer_egress().await;
-                match result {
-                    Ok(stream_id) => {
-                        if tx.send(stream_id).is_err() {
-                            warn!("Failed to send stream ID back to caller");
+
+                #[cfg(feature = "api_v1")]
+                if pending.completion_tx.send(stream_id).is_err() {
+                    warn!("Failed to send completion for stream {stream_id} to caller");
+                }
+                #[cfg(feature = "api_v2")]
+                {
+                    if pending.stream_tx.send(Ok(stream_id)).is_err() {
+                        self.peer.cancel_stream(stream_id);
+                        return Ok(());
+                    }
+                    let _ = self.active_requests_v2.insert(stream_id, pending.response_tx);
+                }
+
+                if let Some(body) = pending.request.body {
+                    match body {
+                        crate::Content::Bytes(data) => {
+                            if let Err(e) = self.peer.send_body(stream_id, data, true, None) {
+                                error!("Failed to send body data: {e:?}");
+                            }
+                            self.flush_peer_egress().await;
+                        }
+                        crate::Content::File(reader) => {
+                            spawn_body_reader_task(reader, stream_id, self.internal_cmd_tx.clone());
                         }
                     }
-                    Err(e) => {
-                        error!("Failed to send HTTP request: {e:?}");
-                    }
                 }
+                Ok(())
+            }
+            Err(e @ (Http3Error::StreamBlocked | Http3Error::StreamLimit)) => Err((pending, e)),
+            Err(e) => {
+                error!("Failed to send HTTP request: {e:?}");
+                #[cfg(feature = "api_v2")]
+                {
+                    let err_msg = format!("Request failed before stream creation: {e:?}");
+                    let _ = pending.stream_tx.send(Err(e));
+                    let _ = pending.response_tx.send(Err(Http3Error::InternalError(err_msg)));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Attempts to send the pending HTTP requests in the queue.
+    async fn retry_pending_requests(&mut self) {
+        #[cfg(feature = "api_v1")]
+        while let Some(pending) = self.pending_requests.pop_front() {
+            match self.try_send_request(pending).await {
+                Ok(()) => {}
+                Err((pending, e)) => {
+                    warn!("Request is still throttled: {e:?}. Requeuing request.");
+                    self.pending_requests.push_front(pending);
+                    break;
+                }
+            }
+        }
+
+        #[cfg(feature = "api_v2")]
+        while let Some(pending) = self.pending_requests_v2.pop_front() {
+            match self.try_send_request(pending).await {
+                Ok(()) => {}
+                Err((pending, e)) => {
+                    warn!("Request is still throttled: {e:?}. Requeuing request.");
+                    self.pending_requests_v2.push_front(pending);
+                    break;
+                }
+            }
+        }
+    }
+
+    async fn handle_internal_command(&mut self, command: Command) {
+        match command {
+            #[cfg(feature = "api_v1")]
+            Command::SendHttpRequest { request, completion_tx } => {
+                debug!("Got HttpRequest: {request:?}");
+                let request = PendingRequest { request, completion_tx };
+                if let Err((request, e)) = self.try_send_request(request).await {
+                    warn!("Request throttled: {e:?}. Queueing request.");
+                    self.pending_requests.push_back(request);
+                }
+            }
+            #[cfg(feature = "api_v2")]
+            Command::SendHttpRequestV2 { request, stream_tx, response_tx } => {
+                debug!("Got HttpRequest (V2): {request:?}");
+                let request = PendingRequest { request, stream_tx, response_tx };
+                if let Err((request, e)) = self.try_send_request(request).await {
+                    warn!("Request throttled: {e:?}. Queueing request.");
+                    self.pending_requests_v2.push_back(request);
+                }
+            }
+            #[cfg(feature = "api_v2")]
+            Command::CancelStream { stream_id } => {
+                debug!("Canceling stream {stream_id}");
+                // First remove from active_requests_v2
+                let _ = self.active_requests_v2.remove(&stream_id);
+                self.peer.cancel_stream(stream_id);
+                self.flush_peer_egress().await;
+            }
+            Command::SendStreamData { stream_id, data, fin, ack } => {
+                if let Err(e) = self.peer.send_body(stream_id, data, fin, ack) {
+                    error!("Failed to send body data: {e:?}");
+                }
+                self.flush_peer_egress().await;
             }
             Command::Close { reason } => {
                 let reason_bytes = reason.as_deref().unwrap_or(b"");
@@ -296,10 +670,11 @@ impl ClientWorker {
                         headers: crate::Headers::new(),
                         body: None,
                     };
-                    match self.peer.send_http_request(request).await {
+                    match self.peer.send_request_headers(&request) {
                         Ok(stream_id) => {
                             debug!("Control stream created: {stream_id}");
                             self.peer.set_control_stream_id(stream_id);
+                            let _ = self.control_stream_ready_tx.send(true);
                         }
                         Err(e) => {
                             error!("Failed to create control stream: {e:?}");
@@ -319,42 +694,100 @@ impl ClientWorker {
 }
 
 impl Drop for QuicheHttp3Client {
+    #[allow(clippy::unwrap_used)]
     fn drop(&mut self) {
+        #[cfg(feature = "api_v1")]
         self.task_handle.abort();
+        #[cfg(feature = "api_v2")]
+        if let Some(handle) = self.task_handle.lock().unwrap().take() {
+            handle.abort();
+        }
     }
 }
 
 #[async_trait]
 impl Http3Client for QuicheHttp3Client {
+    #[cfg(feature = "api_v2")]
+    async fn connect(&self) -> Result<Vec<u8>, Http3Error> {
+        let deferred_opt = self.deferred_worker.lock().unwrap().take();
+        let Some(deferred) = deferred_opt else {
+            return Err(Http3Error::ConnectError(
+                "Client already connected or connecting".to_string(),
+            ));
+        };
+
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+
+        let mut worker = ClientWorker::new(
+            deferred.packet_sender,
+            deferred.packet_receiver,
+            deferred.local_addr,
+            deferred.peer_addr,
+            deferred.h3_event_sender,
+            deferred.internal_cmd_rx,
+            self.internal_cmd_tx.clone(),
+            deferred.control_stream_ready_tx,
+            deferred.auth_mode,
+            #[cfg(feature = "api_v2")]
+            deferred.h3_event_receiver,
+            #[cfg(feature = "api_v2")]
+            deferred.client_event_tx,
+        )?;
+        worker.connect_result_tx = Some(result_tx);
+
+        let handle = tokio::spawn(async move {
+            worker.run().await;
+        });
+        *self.task_handle.lock().unwrap() = Some(handle);
+
+        match result_rx.await {
+            Ok(Ok(keying_material)) => Ok(keying_material),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(Http3Error::ConnectError(
+                "Worker panicked or closed during handshake".to_string(),
+            )),
+        }
+    }
+    #[cfg(feature = "api_v1")]
     async fn event(&self) -> Option<Http3ConnectionEvent> {
         let mut receiver = self.h3_event_receiver.lock().await;
         receiver.recv().await
     }
+    #[cfg(feature = "api_v1")]
     async fn request(&self, request: HttpRequest) -> Result<u64, Http3Error> {
         if request.method == crate::Method::Connect {
             return Err(Http3Error::InvalidRequest(
                 "Method CONNECT is for internal use only".to_string(),
             ));
         }
-        let (tx, rx) = oneshot::channel();
-        self.internal_cmd_tx.send(Command::SendHttpRequest { request, tx }).await.map_err(|e| {
-            error!("Failed to send HttpRequest: {e:?}");
-            Http3Error::InternalError(format!("Failed to send HttpRequest: {e}"))
-        })?;
-        rx.await.map_err(|e| {
-            error!("Failed to receive stream ID: {e:?}");
-
-            Http3Error::InternalError(format!("Failed to receive stream ID: {e}"))
+        let (completion_tx, completion_rx) = oneshot::channel();
+        self.internal_cmd_tx
+            .send(Command::SendHttpRequest { request, completion_tx })
+            .await
+            .map_err(|e| {
+                error!("Failed to send HttpRequest: {e:?}");
+                Http3Error::InternalError(format!("Failed to send HttpRequest: {e}"))
+            })?;
+        completion_rx.await.map_err(|e| {
+            error!("Failed to receive completion: {e:?}");
+            Http3Error::InternalError(format!("Failed to receive completion: {e}"))
         })
     }
 
     async fn send_control_message(&self, message: &[u8]) -> Result<(), Http3Error> {
-        if message.len() > MAX_CONTROL_MESSAGE_SIZE {
+        if message.len() > crate::implementation::MAX_CONTROL_MESSAGE_SIZE {
             return Err(Http3Error::InvalidRequest(format!(
                 "Control message size {} exceeds maximum allowed size {}",
                 message.len(),
-                MAX_CONTROL_MESSAGE_SIZE
+                crate::implementation::MAX_CONTROL_MESSAGE_SIZE
             )));
+        }
+
+        let mut ready_rx = self.control_stream_ready_rx.clone();
+        if ready_rx.wait_for(|&ready| ready).await.is_err() {
+            return Err(Http3Error::InternalError(
+                "Failed to send SendControlMessage, connection closed before control stream was ready".to_string(),
+            ));
         }
 
         self.internal_cmd_tx
@@ -372,7 +805,82 @@ impl Http3Client for QuicheHttp3Client {
             .await
             .map_err(|e| {
                 error!("Failed to send Close command: {e:?}");
-                Http3Error::QuicheError(quiche::Error::Done)
+                Http3Error::ProtocolSpecificError(quiche::Error::Done.to_string())
             })
+    }
+
+    #[cfg(feature = "api_v2")]
+    async fn send_request(&self, request: HttpRequest) -> Result<HttpResponse, Http3Error> {
+        if request.method == crate::api::Method::Connect {
+            return Err(Http3Error::InvalidRequest(
+                "Method CONNECT is for internal use only".to_string(),
+            ));
+        }
+
+        let (stream_tx, stream_rx) = oneshot::channel();
+        let (response_tx, response_rx) = oneshot::channel();
+
+        self.internal_cmd_tx
+            .send(Command::SendHttpRequestV2 { request, stream_tx, response_tx })
+            .await
+            .map_err(|e| {
+                error!("Failed to send HttpRequest (V2): {e:?}");
+                Http3Error::InternalError(format!("Failed to send HttpRequest: {e}"))
+            })?;
+
+        let stream_id = stream_rx.await.map_err(|e| {
+            error!("Failed to receive stream ID: {e:?}");
+            Http3Error::InternalError(format!("Failed to receive stream ID: {e}"))
+        })??;
+
+        struct ResponseReceiver {
+            stream_id: u64,
+            internal_cmd_tx: mpsc::Sender<Command>,
+            rx: oneshot::Receiver<Result<HttpResponse, Http3Error>>,
+            completed: bool,
+        }
+
+        impl std::future::Future for ResponseReceiver {
+            type Output = Result<HttpResponse, Http3Error>;
+            fn poll(
+                mut self: std::pin::Pin<&mut Self>,
+                cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Self::Output> {
+                let res = std::pin::Pin::new(&mut self.rx).poll(cx);
+                if res.is_ready() {
+                    self.completed = true;
+                }
+                res.map(|res| {
+                    res.unwrap_or_else(|_| {
+                        Err(Http3Error::InternalError("Response channel closed".to_string()))
+                    })
+                })
+            }
+        }
+
+        impl Drop for ResponseReceiver {
+            fn drop(&mut self) {
+                if !self.completed {
+                    let _ = self
+                        .internal_cmd_tx
+                        .try_send(Command::CancelStream { stream_id: self.stream_id });
+                }
+            }
+        }
+
+        let receiver = ResponseReceiver {
+            stream_id,
+            internal_cmd_tx: self.internal_cmd_tx.clone(),
+            rx: response_rx,
+            completed: false,
+        };
+
+        receiver.await
+    }
+
+    #[cfg(feature = "api_v2")]
+    async fn next_event(&self) -> Option<Http3ClientEvent> {
+        let mut receiver = self.client_event_rx.lock().await;
+        receiver.recv().await
     }
 }

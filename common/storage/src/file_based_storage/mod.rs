@@ -15,6 +15,12 @@
 use thiserror::Error;
 
 // File based storage API implementation.
+#[cfg(target_os = "android")]
+pub(crate) mod file_based_storage_android;
+#[cfg(target_os = "android")]
+pub(crate) use file_based_storage_android as file_based_storage_impl;
+
+#[cfg(not(target_os = "android"))]
 pub(crate) mod file_based_storage_impl;
 
 /// Errors exposed by the FileBasedStorage API.

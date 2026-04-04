@@ -30,7 +30,7 @@
 //! // no section identities or DEs need salt in this example
 //! const MAX_BUFFER_SIZE: usize = 250;
 //! let buffer = stack_buffer::<MAX_BUFFER_SIZE>();
-//! let mut adv_builder = AdvBuilder::<StackBuffer<MAX_BUFFER_SIZE>>::new(buffer);
+//! let mut adv_builder = AdvBuilder::<StackBuffer<MAX_BUFFER_SIZE>>::new_unsalted(buffer);
 //! let mut section_builder = adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
 //!
 //! section_builder.add_de(&TxPowerDataElement::from(TxPower::try_from(3).unwrap())).unwrap();
@@ -47,7 +47,7 @@
 //!         0x20, // version header
 //!         V1_ENCODING_UNENCRYPTED.byte_value(), //section format
 //!         0x09, // section length
-//!         0x15, 3, // tx power
+//!         0x13, 3, // tx power
 //!         0x84, 0x87, 0x68, 10, 11, 12, 13, // other DE
 //!     ],
 //!     adv_builder.into_advertisement().as_slice()
@@ -60,7 +60,7 @@
 //! use up_adv::{
 //!     buffer::{AdvBuffer, StackBuffer},
 //!     credential::{ v1::{V1, V1BroadcastCredential}},
-//!     extended::{data_elements::*, serialize::*, de_type::{DeType, HasDEType}, V1IdentityToken},
+//!     extended::{data_elements::*, serialize::*, de_type::{DeType, HasDEType}, V1IdentityToken, identity_hint::IdentityHint},
 //!     extended::salt::DeSalt,
 //!     stack_buffer,
 //! };
@@ -72,7 +72,7 @@
 //!
 //! const MAX_BUFFER_SIZE: usize = 250;
 //! let buffer = stack_buffer::<MAX_BUFFER_SIZE>();
-//! let mut adv_builder = AdvBuilder::<StackBuffer<MAX_BUFFER_SIZE>>::new(buffer);
+//! let mut adv_builder = AdvBuilder::<StackBuffer<MAX_BUFFER_SIZE>>::new_unsalted(buffer);
 //!
 //! // these would come from the credential
 //!
@@ -85,6 +85,7 @@
 //! let broadcast_cm = V1BroadcastCredential::new(
 //!     key_seed,
 //!     identity_token,
+//!     IdentityHint::from_byte(0),
 //! );
 //!
 //! let mut section_builder = adv_builder.section_builder(MicEncryptedSectionEncoder::<_>::new_random_salt::<CryptoProviderImpl>(
@@ -141,9 +142,12 @@ use core::marker::PhantomData;
 use core::panic;
 
 use array_view::ArrayView;
+use crypto_provider::{CryptoProvider, CryptoRng};
 use sink::{Sink, SinkWriter};
 
 use crate::buffer::AdvBuffer;
+use crate::credential::v1::V1BroadcastCredential;
+use crate::extended::salt::ExtendedV1Salt;
 use crate::extended::{
     de_requires_extended_bit,
     de_type::{DeType, HasDEType},
@@ -155,7 +159,8 @@ use crate::extended::{
 
 pub(crate) mod section;
 
-use crate::header::VERSION_HEADER_V1;
+use crate::extended::hash::FixedIdentityHash;
+use crate::header::{BroadcastVersion, V1_HEADER_HASH_LEN, V1_HEADER_SALT_LEN, VERSION_HEADER_V1};
 pub use section::{
     encoder::{MicEncryptedSectionEncoder, SectionEncoder, UnencryptedSectionEncoder},
     AddDataElementError, SectionBuilder,
@@ -190,11 +195,92 @@ impl<B: AdvBuffer> AsMut<AdvBuilder<B>> for AdvBuilder<B> {
 
 impl<B: AdvBuffer> AdvBuilder<B> {
     /// Build an [AdvBuilder].
-    pub fn new(mut buffer: B) -> Self {
+    fn new(mut buffer: B) -> Self {
         assert!(buffer.ensure_capacity(MIN_BUFFER_CAPACITY).is_ok());
         buffer.as_mut()[0] = VERSION_HEADER_V1;
         buffer.set_len(1);
         Self { buffer, sections_info: tinyvec::ArrayVec::new() }
+    }
+
+    /// Build an [AdvBuilder] without a Root Salt.
+    pub fn new_unsalted(buffer: B) -> Self {
+        Self::new(buffer)
+    }
+
+    /// Build an [AdvBuilder] with a randomly generated Root Salt.
+    pub fn new_with_random_salt<R: CryptoRng>(mut buffer: B, rng: &mut R) -> Self {
+        let salt: [u8; V1_HEADER_SALT_LEN] = rng.gen();
+
+        // Ensure capacity for version header + salt
+        let new_len = 1 + V1_HEADER_SALT_LEN;
+        assert!(buffer.ensure_capacity(new_len).is_ok());
+
+        // Set version header and flag
+        buffer.as_mut()[0] = VERSION_HEADER_V1 | BroadcastVersion::V1_FLAG_ROOT_SALT;
+
+        // Write salt immediately after the version header
+        buffer.as_mut()[1..new_len].copy_from_slice(&salt);
+        buffer.set_len(new_len);
+
+        Self { buffer, sections_info: tinyvec::ArrayVec::new() }
+    }
+
+    /// Build an [AdvBuilder] for a wakeup advertisement with a Fixed Identity Hash.
+    pub fn new_wakeup_with_fih(mut buffer: B, fih: FixedIdentityHash) -> Self {
+        // Ensure capacity for version header + hash
+        let new_len = 1 + V1_HEADER_HASH_LEN;
+        assert!(buffer.ensure_capacity(new_len).is_ok());
+
+        // Set version header and flags
+        buffer.as_mut()[0] = VERSION_HEADER_V1
+            | BroadcastVersion::V1_FLAG_FIXED_IDENTITY_HASH
+            | BroadcastVersion::V1_FLAG_WAKEUP;
+
+        // Write hash immediately after the version header
+        buffer.as_mut()[1..new_len].copy_from_slice(&fih);
+        buffer.set_len(new_len);
+
+        Self { buffer, sections_info: tinyvec::ArrayVec::new() }
+    }
+
+    /// Internal helper to get the root salt.
+    fn root_salt(&self) -> Option<[u8; V1_HEADER_SALT_LEN]> {
+        let current_header_byte = self.buffer.as_ref()[0];
+        let has_hash = (current_header_byte & BroadcastVersion::V1_FLAG_FIXED_IDENTITY_HASH) != 0;
+        let has_salt = (current_header_byte & BroadcastVersion::V1_FLAG_ROOT_SALT) != 0;
+
+        if !has_salt {
+            return None;
+        }
+
+        let salt_offset = 1 + if has_hash { V1_HEADER_HASH_LEN } else { 0 };
+        let mut salt = [0u8; V1_HEADER_SALT_LEN];
+        salt.copy_from_slice(&self.buffer.as_ref()[salt_offset..salt_offset + V1_HEADER_SALT_LEN]);
+        Some(salt)
+    }
+
+    /// Create a section builder for a MIC encrypted section using key material derived from the
+    /// provided credential and the advertisement's Root Salt.
+    ///
+    /// This method handles the derivation of the section salt and ensures that the advertisement
+    /// has a Root Salt configured.
+    pub fn mic_encrypted_section_builder<C: CryptoProvider>(
+        &mut self,
+        credential: &V1BroadcastCredential,
+    ) -> Result<
+        SectionBuilder<&mut AdvBuilder<B>, MicEncryptedSectionEncoder<ExtendedV1Salt>, B>,
+        AddSectionError,
+    > {
+        let root_salt = self.root_salt().ok_or(AddSectionError::MissingRootSalt)?;
+        let section_index = self.section_count();
+        let section_salt =
+            crate::extended::salt::derive_section_salt::<C>(&root_salt, section_index)
+                .ok_or(AddSectionError::SaltDerivationFailed)?;
+
+        let mut encoder = MicEncryptedSectionEncoder::new::<C>(section_salt, credential);
+        encoder.set_adv_header_byte(self.buffer.as_ref()[0]);
+
+        self.section_builder(encoder)
     }
 
     /// Create a section builder whose contents may be added to this advertisement.
@@ -301,8 +387,16 @@ impl<B: AdvBuffer> AdvBuilder<B> {
             panic!("Advertisement buffer overflow");
         }
 
+        let header_byte = self.buffer.as_ref()[0];
+        let has_hash = (header_byte & BroadcastVersion::V1_FLAG_FIXED_IDENTITY_HASH) != 0;
+        let has_salt = (header_byte & BroadcastVersion::V1_FLAG_ROOT_SALT) != 0;
+        // 1 byte version header + optional fixed hash (3) + optional root salt (16)
+        let header_len = 1
+            + (if has_hash { V1_HEADER_HASH_LEN } else { 0 })
+            + (if has_salt { V1_HEADER_SALT_LEN } else { 0 });
+
         let mut insertion_index = 0;
-        let mut insertion_offset = 1; // Start after VERSION_HEADER_V1
+        let mut insertion_offset = header_len;
 
         for (et, len) in self.sections_info.iter() {
             if encoding_type >= *et {
@@ -339,6 +433,10 @@ pub enum AddSectionError {
     InsufficientAdvSpace,
     /// The advertisement can only hold a maximum of UP_V1_ADV_MAX_SECTION_COUNT number of sections
     MaxSectionCountExceeded,
+    /// A Root Salt is required for this operation but is missing from the advertisement
+    MissingRootSalt,
+    /// Failed to derive a section salt
+    SaltDerivationFailed,
 }
 
 impl Display for AddSectionError {
@@ -352,6 +450,12 @@ impl Display for AddSectionError {
             }
             AddSectionError::MaxSectionCountExceeded => {
                 write!(f, "The advertisement can only hold a maximum of {UP_V1_ADV_MAX_SECTION_COUNT} number of sections")
+            }
+            AddSectionError::MissingRootSalt => {
+                write!(f, "A Root Salt is required but missing")
+            }
+            AddSectionError::SaltDerivationFailed => {
+                write!(f, "Failed to derive section salt")
             }
         }
     }

@@ -31,6 +31,7 @@ use up_adv::credential::{
     MatchableCredential,
 };
 use up_adv::extended::deserialize::{Section, V1DeserializedSection};
+use up_adv::extended::identity_hint::IdentityHint;
 use up_adv::extended::serialize::{AdvBuilder, MicEncryptedSectionEncoder};
 use up_adv::extended::{data_elements::TxPowerDataElement, V1IdentityToken};
 use up_adv::shared_data::TxPower;
@@ -55,8 +56,9 @@ fn generate_data(_args: &Args) {
     let identity_token = V1IdentityToken::from(rng.gen::<[u8; 16]>());
     let key_seed = rng.gen();
     let hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
+    let identity_hint = IdentityHint::from_byte(0x00);
 
-    let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token);
+    let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token, identity_hint);
 
     // Serialize and encrypt some identity metadata (sender-side)
     let sender_metadata = IdentityMetadata {
@@ -72,7 +74,7 @@ fn generate_data(_args: &Args) {
 
     // prepare advertisement
     let buffer = stack_buffer::<TEST_BUFFER_SIZE>();
-    let mut adv_builder = AdvBuilder::new(buffer);
+    let mut adv_builder = AdvBuilder::new_unsalted(buffer);
 
     let mut section_builder = adv_builder
         .section_builder(MicEncryptedSectionEncoder::new_random_salt::<CryptoProviderImpl>(
@@ -86,6 +88,7 @@ fn generate_data(_args: &Args) {
 
     let discovery_credential = V1DiscoveryCredential::new(
         key_seed,
+        identity_hint,
         hkdf.v1_mic_short_salt_keys()
             .identity_token_hmac_key()
             .calculate_hmac::<CryptoProviderImpl>(identity_token.bytes()),

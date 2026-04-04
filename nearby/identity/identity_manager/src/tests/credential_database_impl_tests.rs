@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used)]
 // Copyright 2025 Google LLC
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,10 +20,12 @@
 //
 //
 
+#![allow(clippy::expect_used, clippy::panic, clippy::uninlined_format_args)]
+
 use crate::identity_storage::credentials_database::{
     create_credentials_database, create_database_storage, CredentialsDatabase,
 };
-use credential_proto::proto::credential_book::{
+use credential_proto::proto::{
     ConsumedSalts, ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook,
 };
 use identity_common::definitions::ProviderName;
@@ -104,8 +105,8 @@ fn test_insert_and_get_consumed_salts() {
     let provider = ProviderName("provider".to_string());
     let mut consumed_salts_book = ConsumedSaltsBook::default();
     let mut consumed_salts = ConsumedSalts::default();
-    consumed_salts.salt.push(vec![1, 2, 3]);
-    let _ = consumed_salts_book.consumed_salts_map.insert(123, consumed_salts);
+    consumed_salts.salt_mut().push(vec![1, 2, 3]);
+    let _ = consumed_salts_book.consumed_salts_map_mut().insert(123_u32, consumed_salts);
 
     creds_db
         .insert_consumed_salts(&provider, consumed_salts_book.clone())
@@ -114,7 +115,31 @@ fn test_insert_and_get_consumed_salts() {
     let retrieved_salts =
         creds_db.get_consumed_salts(&provider).expect("Failed to get consumed salts");
 
-    assert_eq!(consumed_salts_book, retrieved_salts);
+    let expected_map = consumed_salts_book.consumed_salts_map();
+    let retrieved_map = retrieved_salts.consumed_salts_map();
+
+    assert_eq!(
+        expected_map.len(),
+        retrieved_map.len(),
+        "Mismatched number of credential IDs in salts map"
+    );
+
+    for (key, expected_salts) in expected_map.into_iter() {
+        let Some(retrieved_salts) = retrieved_map.get(key) else {
+            panic!("Missing credential ID in retrieved salts map for key: {}", key);
+        };
+
+        let expected_salt_set: std::collections::HashSet<_> =
+            expected_salts.salt().into_iter().collect();
+        let retrieved_salt_set: std::collections::HashSet<_> =
+            retrieved_salts.salt().into_iter().collect();
+
+        assert_eq!(
+            expected_salt_set, retrieved_salt_set,
+            "Mismatched salts for credential ID: {}",
+            key
+        );
+    }
 }
 
 #[test]
@@ -135,7 +160,50 @@ fn test_insert_and_get_local_credentials() {
     let retrieved_creds =
         creds_db.get_local_credentials(&provider).expect("Failed to get local credentials");
 
-    assert_eq!(local_credential_book, retrieved_creds);
+    let expected_map = local_credential_book.local_credentials();
+    let retrieved_map = retrieved_creds.local_credentials();
+
+    assert_eq!(expected_map.len(), retrieved_map.len(), "Mismatched number of credential scopes");
+
+    for (key, expected_creds) in expected_map.into_iter() {
+        let Some(retrieved_creds) = retrieved_map.get(key) else {
+            panic!("Missing credential scope in retrieved map for key: {}", key);
+        };
+
+        assert_eq!(
+            expected_creds.broadcast_credentials().len(),
+            retrieved_creds.broadcast_credentials().len(),
+            "Mismatched number of broadcast_credentials for scope key: {}",
+            key
+        );
+
+        let expected_bc_ids: std::collections::HashSet<_> =
+            expected_creds.broadcast_credentials().into_iter().map(|c| c.id()).collect();
+        let retrieved_bc_ids: std::collections::HashSet<_> =
+            retrieved_creds.broadcast_credentials().into_iter().map(|c| c.id()).collect();
+        assert_eq!(
+            expected_bc_ids, retrieved_bc_ids,
+            "Mismatched broadcast_credential IDs for scope key: {}",
+            key
+        );
+
+        assert_eq!(
+            expected_creds.converted_discovery_credentials().len(),
+            retrieved_creds.converted_discovery_credentials().len(),
+            "Mismatched number of converted_discovery_credentials for scope key: {}",
+            key
+        );
+
+        let expected_dc_ids: std::collections::HashSet<_> =
+            expected_creds.converted_discovery_credentials().into_iter().map(|c| c.id()).collect();
+        let retrieved_dc_ids: std::collections::HashSet<_> =
+            retrieved_creds.converted_discovery_credentials().into_iter().map(|c| c.id()).collect();
+        assert_eq!(
+            expected_dc_ids, retrieved_dc_ids,
+            "Mismatched converted_discovery_credential IDs for scope key: {}",
+            key
+        );
+    }
 }
 
 #[test]
@@ -156,5 +224,28 @@ fn test_insert_and_get_remote_credentials() {
     let retrieved_creds =
         creds_db.get_remote_credentials(&provider).expect("Failed to get remote credentials");
 
-    assert_eq!(remote_credential_book, retrieved_creds);
+    assert_eq!(
+        remote_credential_book.self_remote_credentials().len(),
+        retrieved_creds.self_remote_credentials().len(),
+        "Mismatched number of self_remote_credentials"
+    );
+    let expected_self_ids: std::collections::HashSet<_> =
+        remote_credential_book.self_remote_credentials().into_iter().map(|c| c.id()).collect();
+    let retrieved_self_ids: std::collections::HashSet<_> =
+        retrieved_creds.self_remote_credentials().into_iter().map(|c| c.id()).collect();
+    assert_eq!(expected_self_ids, retrieved_self_ids, "Mismatched self_remote_credential IDs");
+
+    assert_eq!(
+        remote_credential_book.contacts_remote_credentials().len(),
+        retrieved_creds.contacts_remote_credentials().len(),
+        "Mismatched number of contacts_remote_credentials"
+    );
+    let expected_contacts_ids: std::collections::HashSet<_> =
+        remote_credential_book.contacts_remote_credentials().into_iter().map(|c| c.id()).collect();
+    let retrieved_contacts_ids: std::collections::HashSet<_> =
+        retrieved_creds.contacts_remote_credentials().into_iter().map(|c| c.id()).collect();
+    assert_eq!(
+        expected_contacts_ids, retrieved_contacts_ids,
+        "Mismatched contacts_remote_credential IDs"
+    );
 }

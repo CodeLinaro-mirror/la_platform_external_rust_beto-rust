@@ -14,11 +14,9 @@
 
 use std::{fs, sync::Arc};
 
-use credential_proto::proto::broadcast_credential::BroadcastCredential;
-use credential_proto::proto::credential::DiscoveryCredential;
-use credential_proto::proto::credential_book::{
-    ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook,
-};
+use credential_proto::proto::BroadcastCredential;
+use credential_proto::proto::DiscoveryCredential;
+use credential_proto::proto::{ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook};
 use identity_common::definitions::ProviderName;
 use storage::{DatabaseStorage, PlatformDatabaseImpl, StorageError};
 
@@ -83,8 +81,7 @@ pub(crate) trait CredentialsDatabase: Send + Sync {
 }
 
 pub(crate) fn create_database_storage() -> Result<impl DatabaseStorage, StorageError> {
-    let local_app_data_dir = storage::get_local_app_data_dir()?;
-    let full_path = local_app_data_dir.join(CREDENTIALS_FILE_PATH);
+    let full_path = storage::get_local_app_data_dir()?.join(CREDENTIALS_FILE_PATH);
     // SAFETY: parent folder always exists.
     #[allow(clippy::expect_used)]
     fs::create_dir_all(full_path.parent().expect("No parent directory"))

@@ -12,11 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::{credentials::EncryptedMetadata, errors::CredentialsError, types::AuthToken};
-use credential_proto::proto::{
-    broadcast_credential::BroadcastCredential, credential::DiscoveryCredential,
-    credential_book::LocalCredentialBook,
-};
+use crate::{credentials::EncryptedMetadata, errors::CredentialsError, types::IdentityHandle};
+use credential_proto::proto::BroadcastCredential;
+use credential_proto::proto::DiscoveryCredential;
+use credential_proto::proto::LocalCredentialBook;
 use identity_common::definitions::{DeviceInfo, ProviderName, VisibilityLevel, VisibilityScope};
 use ldt_np_adv::{V0IdentityToken, V0Salt};
 use std::{collections::HashMap, sync::Arc};
@@ -59,15 +58,6 @@ pub(crate) trait CredentialManager: Send + Sync {
     /// Notify that a contact credential with the given ID successfully decrypted an advertisement.
     fn notify_contact_credential_used(&self, id: i64);
 
-    /// Fetch a broadcast credential id to call `IdentityProvider#sign` with.
-    fn get_signing_credential_id(&self, token: &AuthToken) -> Result<i64, CredentialsError>;
-
-    /// Fetch a discovery credential with ed25519 public key material for signature verification.
-    fn get_verifying_discovery_credential(
-        &self,
-        token: &AuthToken,
-    ) -> Result<DiscoveryCredential, CredentialsError>;
-
     /// Update the remote downloaded remote credentials for the associated identity provider.
     /// This is called during a remote credentials sync event from a registered identity provider.
     fn update_remote_credentials(
@@ -109,8 +99,8 @@ pub(crate) trait CredentialManager: Send + Sync {
     /// Subscribe to remote discovery credential changes.
     fn subscribe_remote_discovery_credential_changes(&self) -> watch::Receiver<()>;
 
-    /// Derive visibility scope of a decrypted advertisement from the decrypted discovery credential ID.
-    fn get_visibility_scope_from_id(&self, id: i64) -> Option<VisibilityScope>;
+    /// Derive an identity handle from the decrypted discovery credential ID.
+    fn get_identity_handle_from_id(&self, id: i64) -> Option<IdentityHandle>;
 }
 
 /// Local discovery credentials.

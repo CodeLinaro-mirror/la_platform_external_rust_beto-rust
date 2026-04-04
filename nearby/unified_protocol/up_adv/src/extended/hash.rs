@@ -14,6 +14,7 @@
 
 //! Hashing functions for extended advertisements.
 
+use crate::helpers::write_vlq_msb_u128;
 use crypto_provider::{hkdf::Hkdf, CryptoProvider};
 use sink::Sink;
 use tinyvec::ArrayVec;
@@ -23,7 +24,6 @@ pub type FixedIdentityHash = [u8; 3];
 
 const MAX_SERVICE_ID_LEN: usize = 256;
 const IKM_CAPACITY: usize = 32 + MAX_SERVICE_ID_LEN;
-const VLQ_U64_MAX_LEN: usize = 10;
 
 /// Derive a fixed identity hash from a discovery credential key seed and a service ID.
 pub fn derive_fixed_identity_hash<C: CryptoProvider>(
@@ -39,7 +39,8 @@ pub fn derive_fixed_identity_hash<C: CryptoProvider>(
     ikm.try_extend_from_slice(key_seed)?;
     ikm.try_extend_from_slice(service_id)?;
 
-    let salt = encode_vlq(time_slot);
+    let mut salt = ArrayVec::<[u8; 10]>::new();
+    let _ = write_vlq_msb_u128(time_slot as u128, &mut salt)?;
 
     let hkdf = C::HkdfSha256::new(Some(&salt), &ikm);
     let mut out = [0u8; 3];
@@ -47,52 +48,10 @@ pub fn derive_fixed_identity_hash<C: CryptoProvider>(
     Some(out)
 }
 
-fn encode_vlq(mut value: u64) -> ArrayVec<[u8; VLQ_U64_MAX_LEN]> {
-    let mut result = ArrayVec::<[u8; VLQ_U64_MAX_LEN]>::new();
-    if value == 0 {
-        result.push(0);
-        return result;
-    }
-
-    let mut temp = ArrayVec::<[u8; VLQ_U64_MAX_LEN]>::new();
-    while value > 0 {
-        temp.push((value & 0x7F) as u8);
-        value >>= 7;
-    }
-
-    // Reverse to get Big Endian order
-    for &byte in temp.iter().rev() {
-        result.push(byte);
-    }
-
-    // Set continuation bits
-    let len = result.len();
-    if len > 0 {
-        for byte in result.iter_mut().take(len - 1) {
-            *byte |= 0x80;
-        }
-    }
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crypto_provider_default::CryptoProviderImpl;
-    use tinyvec::array_vec;
-
-    #[test]
-    fn test_encode_vlq() {
-        assert_eq!(encode_vlq(0x00), array_vec!([u8; 10] => 0x00));
-        assert_eq!(encode_vlq(0x7F), array_vec!([u8; 10] => 0x7F));
-        assert_eq!(encode_vlq(0x80), array_vec!([u8; 10] => 0x81, 0x00));
-        assert_eq!(encode_vlq(0x2000), array_vec!([u8; 10] => 0xC0, 0x00));
-        assert_eq!(encode_vlq(0xFFFF), array_vec!([u8; 10] => 0x83, 0xFF, 0x7F));
-        assert_eq!(
-            encode_vlq(u64::MAX),
-            array_vec!([u8; 10] => 0x81, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F)
-        );
-    }
 
     #[test]
     fn test_derive_fixed_identity_hash() {

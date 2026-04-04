@@ -69,7 +69,6 @@ mod helpers;
 pub mod legacy;
 /// Data shared between advertisement sections.
 pub mod shared_data;
-
 /// Canonical form of UP's service UUID.
 ///
 /// Note that UUIDs are encoded in BT frames in little-endian order, so these bytes may need to be

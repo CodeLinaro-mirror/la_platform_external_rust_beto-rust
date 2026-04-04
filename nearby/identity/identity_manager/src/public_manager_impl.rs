@@ -17,13 +17,16 @@ use crate::{
     errors::IdentityManagerError,
     identity_storage::{
         create_preferences_manager, create_preferences_storage, IdentityManagerPreferences,
-        PreferencesManager,
+        PreferencesManager, DEVICE_ID_LENGTH,
     },
-    types::{BroadcastSessionId, StableDeviceId, BROADCAST_SESSION_ID_SIZE},
+    types::{
+        BroadcastSessionId, StableDeviceId, BROADCAST_SESSION_HASH_SIZE, BROADCAST_SESSION_ID_SIZE,
+        BROADCAST_SESSION_SALT_SIZE,
+    },
 };
 use async_trait::async_trait;
-use crypto_provider::{CryptoProvider, CryptoRng};
-use identity_common::definitions::{DeviceInfo, DeviceType, VisibilityScope};
+use crypto_provider::{hkdf::Hkdf, CryptoProvider, CryptoRng};
+use identity_common::definitions::{DeviceInfo, FormFactor, VisibilityScope};
 use std::{
     marker::PhantomData,
     sync::{Arc, RwLock},
@@ -49,8 +52,16 @@ impl<C: CryptoProvider + Send + Sync> IdentityManagerImpl<C> {
         S: PreferenceKeyValueStorage + 'static,
     {
         let (preferences, preferences_reader) = create_preferences_manager(preferences_storage);
+
+        let mut rng = C::CryptoRng::new();
+        let mut ephemeral_device_id_bytes = [0u8; DEVICE_ID_LENGTH];
+        rng.fill(&mut ephemeral_device_id_bytes);
+
+        // The public manager never maintains an authentic stable device ID.
+        // We generate a secure, single-use surrogate array (`ephemeral_device_id_bytes`)
+        // to seed the HKDF when building the broadcast session id token.
         let local_broadcast_session_id =
-            Arc::new(RwLock::new(Self::generate_broadcast_session_id()));
+            Arc::new(RwLock::new(Self::generate_broadcast_session_id(&ephemeral_device_id_bytes)));
 
         Ok(Self {
             preferences,
@@ -60,16 +71,34 @@ impl<C: CryptoProvider + Send + Sync> IdentityManagerImpl<C> {
         })
     }
 
-    fn generate_broadcast_session_id() -> BroadcastSessionId {
+    fn generate_broadcast_session_id(
+        device_id_bytes: &[u8; DEVICE_ID_LENGTH],
+    ) -> BroadcastSessionId {
         let mut rng = C::CryptoRng::new();
+        let mut salt = [0u8; BROADCAST_SESSION_SALT_SIZE];
+        rng.fill(&mut salt);
+
+        let hkdf = C::HkdfSha256::new(Some(&salt), device_id_bytes);
+        let mut id_hash = [0u8; BROADCAST_SESSION_HASH_SIZE];
+        #[allow(clippy::expect_used)]
+        hkdf.expand(&[], &mut id_hash).expect("HKDF expand must succeed");
+
         let mut bytes = [0u8; BROADCAST_SESSION_ID_SIZE];
-        rng.fill(&mut bytes);
+        bytes[0..BROADCAST_SESSION_SALT_SIZE].copy_from_slice(&salt);
+        bytes[BROADCAST_SESSION_SALT_SIZE..BROADCAST_SESSION_ID_SIZE].copy_from_slice(&id_hash);
         BroadcastSessionId::new(bytes)
     }
 
     #[allow(clippy::expect_used)]
     pub(crate) fn rotate_local_broadcast_session_id(&self) {
-        let new_broadcast_session_id = Self::generate_broadcast_session_id();
+        let mut rng = C::CryptoRng::new();
+        let mut ephemeral_device_id_bytes = [0u8; DEVICE_ID_LENGTH];
+        rng.fill(&mut ephemeral_device_id_bytes);
+
+        // Here again, we avoid a hard dependency on an authentic stable device id constraint
+        // and construct the HKDF seed out of this single-use payload.
+        let new_broadcast_session_id =
+            Self::generate_broadcast_session_id(&ephemeral_device_id_bytes);
         // SAFETY: A poisoned lock is a panic condition and indicates a bug.
         *self
             .local_broadcast_session_id
@@ -108,9 +137,9 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManager for IdentityMana
         self.preferences().borrow().device_name.clone()
     }
 
-    fn local_device_type(&self) -> DeviceType {
+    fn local_device_type(&self) -> FormFactor {
         #[allow(clippy::expect_used)]
-        up_adv::shared_data::DeviceType::try_from(self.preferences().borrow().device_type)
+        FormFactor::try_from(self.preferences().borrow().device_type)
             .expect("Device type should be valid.")
     }
 

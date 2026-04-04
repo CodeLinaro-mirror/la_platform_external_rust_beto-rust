@@ -15,13 +15,13 @@
 //! Section headers for serialization.
 
 use crate::extended::{
-    salt::ShortV1Salt, V1IdentityToken, V1_ENCODING_ENCRYPTED, V1_ENCODING_ENCRYPTED_SHORT,
-    V1_ENCODING_UNENCRYPTED,
+    identity_hint::IdentityHint, salt::ShortV1Salt, V1IdentityToken, V1_ENCODING_ENCRYPTED,
+    V1_ENCODING_ENCRYPTED_SHORT, V1_ENCODING_UNENCRYPTED,
 };
 use tinyvec::ArrayVec;
 
-/// Length of a section header without its trailing length byte: `format || salt || token`
-pub(crate) const SECTION_HEADER_MAX_LEN: usize = 1 + 16 + 16;
+/// Length of a section header without its trailing length byte: `format || hint || salt || token`
+pub(crate) const SECTION_HEADER_MAX_LEN: usize = 1 + 1 + 16 + 16;
 
 /// Assembles the header bytes for a section before the section length, before postprocessing by
 /// a [SectionEncoder](crate::extended::serialize::section::SectionEncoder).
@@ -41,17 +41,26 @@ impl SectionHeader {
         Self { header_bytes }
     }
 
-    pub(crate) fn encrypted_mic_encrypted(token: &V1IdentityToken) -> Self {
+    pub(crate) fn encrypted_mic_encrypted(
+        token: &V1IdentityToken,
+        identity_hint: IdentityHint,
+    ) -> Self {
         let mut header_bytes = ArrayVec::new();
         header_bytes.push(V1_ENCODING_ENCRYPTED.0);
+        header_bytes.push(identity_hint.as_u8());
         header_bytes.extend_from_slice(token.as_slice());
 
         Self { header_bytes }
     }
 
-    pub(crate) fn encrypted_mic_short_salt(salt: ShortV1Salt, token: &V1IdentityToken) -> Self {
+    pub(crate) fn encrypted_mic_short_salt(
+        salt: ShortV1Salt,
+        token: &V1IdentityToken,
+        identity_hint: IdentityHint,
+    ) -> Self {
         let mut header_bytes = ArrayVec::new();
         header_bytes.push(V1_ENCODING_ENCRYPTED_SHORT.0);
+        header_bytes.push(identity_hint.as_u8());
         header_bytes.extend_from_slice(salt.bytes());
         header_bytes.extend_from_slice(token.as_slice());
 
@@ -67,8 +76,8 @@ impl SectionHeader {
 mod tests {
     use super::*;
     use crate::extended::{
-        salt::ShortV1Salt, V1IdentityToken, V1_ENCODING_ENCRYPTED, V1_ENCODING_ENCRYPTED_SHORT,
-        V1_ENCODING_UNENCRYPTED,
+        identity_hint::IdentityHint, salt::ShortV1Salt, V1IdentityToken, V1_ENCODING_ENCRYPTED,
+        V1_ENCODING_ENCRYPTED_SHORT, V1_ENCODING_UNENCRYPTED,
     };
     use alloc::vec;
 
@@ -82,9 +91,11 @@ mod tests {
     fn test_encrypted_mic_encrypted() {
         let token_bytes = [0x11; 16];
         let token = V1IdentityToken::from(token_bytes);
-        let header = SectionHeader::encrypted_mic_encrypted(&token);
+        let hint = IdentityHint::from_byte(0xAB);
+        let header = SectionHeader::encrypted_mic_encrypted(&token, hint);
 
         let mut expected = vec![V1_ENCODING_ENCRYPTED.0];
+        expected.push(0xAB);
         expected.extend_from_slice(&token_bytes);
 
         assert_eq!(header.as_slice(), expected.as_slice());
@@ -96,11 +107,12 @@ mod tests {
         let salt = ShortV1Salt::from(salt_bytes);
         let token_bytes = [0x44; 16];
         let token = V1IdentityToken::from(token_bytes);
+        let hint = IdentityHint::from_byte(0xCC);
 
-        let header = SectionHeader::encrypted_mic_short_salt(salt, &token);
+        let header = SectionHeader::encrypted_mic_short_salt(salt, &token, hint);
 
-        // Note: The implementation currently uses V1_ENCODING_ENCRYPTED for short salt
         let mut expected = vec![V1_ENCODING_ENCRYPTED_SHORT.0];
+        expected.push(0xCC);
         expected.extend_from_slice(&salt_bytes);
         expected.extend_from_slice(&token_bytes);
 

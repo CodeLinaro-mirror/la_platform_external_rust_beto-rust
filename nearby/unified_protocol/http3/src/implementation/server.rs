@@ -21,23 +21,28 @@
 //
 
 use super::connection::{ConnectionState, QuicheHttp3Connection};
+#[cfg(feature = "blaze")]
 use super::test_certs::{TEST_SERVER_CERT, TEST_SERVER_KEY};
 use super::{
-    BUFFER_SIZE, MAX_CONCURRENT_STREAM_SIZE, QUICHE_IDLE_TIMEOUT_MS,
-    QUICHE_MAX_INCOMING_BUFFER_SIZE, QUICHE_UDP_PAYLOAD_SIZE,
+    MAX_CONCURRENT_STREAM_SIZE, QUICHE_IDLE_TIMEOUT_MS, QUICHE_MAX_INCOMING_BUFFER_SIZE,
+    QUICHE_UDP_PAYLOAD_SIZE, STREAM_CHUNK_SIZE, UDP_RECV_BUFFER_SIZE,
 };
 use crate::{
     ConnectionID, Http3ConnectionEvent, Http3Error, Http3Server, HttpResponse, PacketReceiver,
-    PacketSender, PeerInfo, MAX_CONTROL_MESSAGE_SIZE,
+    PacketSender, PeerInfo,
 };
+#[cfg(feature = "api_v2")]
+use crate::{Http3ServerEvent, HttpResponder, PeerConnection, PeerConnectionEvent};
 use async_trait::async_trait;
 use log::{debug, error, info, trace, warn};
-use std::collections::{hash_map, HashMap};
+use std::collections::{hash_map, HashMap, VecDeque};
 use std::future;
+#[cfg(feature = "blaze")]
 use std::io::Write;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::io::AsyncReadExt;
+use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
 
 // Per RFC 9000 section 7.2, an Initial packet's dcid from a new client must be
@@ -49,6 +54,13 @@ use tokio::task::JoinHandle;
 const CONN_ID_LEN: usize = 8;
 const CHANNEL_SIZE: usize = 100;
 
+#[derive(Debug)]
+struct PendingResponse {
+    peer_info: PeerInfo,
+    stream_id: u64,
+    response: HttpResponse,
+}
+
 fn get_conn_id(hdr: &quiche::Header) -> Result<ConnectionID, Http3Error> {
     if let Some(v) = hdr.dcid.as_ref().get(0..CONN_ID_LEN) {
         return Ok(v.to_vec());
@@ -56,25 +68,37 @@ fn get_conn_id(hdr: &quiche::Header) -> Result<ConnectionID, Http3Error> {
     Err(Http3Error::InvalidConnectionID)
 }
 
-fn create_quiche_config() -> Result<quiche::Config, Http3Error> {
-    let mut quiche_config = quiche::Config::new(quiche::PROTOCOL_VERSION)?;
+fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, Http3Error> {
+    #[cfg(not(feature = "blaze"))]
+    let mut quiche_config = {
+        let mut builder = boring::ssl::SslContextBuilder::new(boring::ssl::SslMethod::tls())
+            .map_err(|e| Http3Error::InternalError(e.to_string()))?;
+        super::auth::configure_ssl_builder_for_auth(&mut builder, auth_mode, true)?;
+        quiche::Config::with_boring_ssl_ctx_builder(quiche::PROTOCOL_VERSION, builder)?
+    };
 
-    // Use tempfile to write the certificate and the private key to files for Quiche to read.
-    let mut cert_file = tempfile::Builder::new().suffix(".crt").tempfile()?;
-    cert_file.write_all(TEST_SERVER_CERT.as_bytes())?;
-    let cert_path = cert_file
-        .path()
-        .to_str()
-        .ok_or(Http3Error::InternalError("Failed to get certificate file path".to_string()))?;
-    quiche_config.load_cert_chain_from_pem_file(cert_path)?;
+    #[cfg(feature = "blaze")]
+    let mut quiche_config =
+        {
+            // TODO: support quiche + 1p boringssl integration
+            let mut quiche_config = quiche::Config::new(quiche::PROTOCOL_VERSION)?;
 
-    let mut key_file = tempfile::Builder::new().suffix(".key").tempfile()?;
-    key_file.write_all(TEST_SERVER_KEY.as_bytes())?;
-    let key_path = key_file
-        .path()
-        .to_str()
-        .ok_or(Http3Error::InternalError("Failed to get private key file path".to_string()))?;
-    quiche_config.load_priv_key_from_pem_file(key_path)?;
+            // Use tempfile to write the certificate and the private key to files for Quiche to read.
+            let mut cert_file = tempfile::Builder::new().suffix(".crt").tempfile()?;
+            cert_file.write_all(TEST_SERVER_CERT.as_bytes())?;
+            let cert_path = cert_file.path().to_str().ok_or(Http3Error::InternalError(
+                "Failed to get certificate file path".to_string(),
+            ))?;
+            quiche_config.load_cert_chain_from_pem_file(cert_path)?;
+
+            let mut key_file = tempfile::Builder::new().suffix(".key").tempfile()?;
+            key_file.write_all(TEST_SERVER_KEY.as_bytes())?;
+            let key_path = key_file.path().to_str().ok_or(Http3Error::InternalError(
+                "Failed to get private key file path".to_string(),
+            ))?;
+            quiche_config.load_priv_key_from_pem_file(key_path)?;
+            quiche_config
+        };
 
     quiche_config.set_application_protos(quiche::h3::APPLICATION_PROTOCOL)?;
     quiche_config.set_max_idle_timeout(QUICHE_IDLE_TIMEOUT_MS);
@@ -95,11 +119,15 @@ fn create_quiche_config() -> Result<quiche::Config, Http3Error> {
 struct ConnectionManager {
     clients: HashMap<ConnectionID, QuicheHttp3Connection>,
     config: quiche::Config,
+    auth_mode: crate::AuthMode,
 }
 
 impl ConnectionManager {
-    fn new(config: quiche::Config) -> Result<ConnectionManager, Http3Error> {
-        Ok(ConnectionManager { clients: HashMap::new(), config })
+    fn new(
+        config: quiche::Config,
+        auth_mode: crate::AuthMode,
+    ) -> Result<ConnectionManager, Http3Error> {
+        Ok(ConnectionManager { clients: HashMap::new(), config, auth_mode })
     }
 
     fn get_or_create(
@@ -137,6 +165,7 @@ impl ConnectionManager {
                     h3_event_sender.clone(),
                     true,
                     state_tx,
+                    self.auth_mode.clone(),
                 );
                 info!("New client: {client:?}");
                 vacant.insert(client)
@@ -160,8 +189,87 @@ impl ConnectionManager {
 
 pub(crate) struct QuicheHttp3Server {
     task_handle: JoinHandle<()>,
+    #[cfg(feature = "api_v1")]
     h3_event_receiver: Arc<Mutex<mpsc::Receiver<Http3ConnectionEvent>>>,
     internal_cmd_tx: mpsc::Sender<Command>,
+    #[cfg(feature = "api_v2")]
+    server_event_rx: Arc<Mutex<mpsc::Receiver<Http3ServerEvent>>>,
+}
+
+#[cfg(feature = "api_v2")]
+struct QuichePeerConnection {
+    peer_info: PeerInfo,
+    rx: tokio::sync::Mutex<mpsc::Receiver<PeerConnectionEvent>>,
+    internal_cmd_tx: mpsc::Sender<Command>,
+}
+
+#[cfg(feature = "api_v2")]
+#[async_trait]
+impl PeerConnection for QuichePeerConnection {
+    fn peer_info(&self) -> &PeerInfo {
+        &self.peer_info
+    }
+
+    async fn next_event(&self) -> Option<PeerConnectionEvent> {
+        let mut rx = self.rx.lock().await;
+        rx.recv().await
+    }
+
+    async fn send_control_message(&self, message: &[u8]) -> Result<(), Http3Error> {
+        if message.len() > crate::implementation::MAX_CONTROL_MESSAGE_SIZE {
+            return Err(Http3Error::InvalidRequest(format!(
+                "Control message size {} exceeds maximum allowed size {}",
+                message.len(),
+                crate::implementation::MAX_CONTROL_MESSAGE_SIZE
+            )));
+        }
+
+        self.internal_cmd_tx
+            .send(Command::SendControlMessage {
+                peer_info: self.peer_info.clone(),
+                message: message.to_vec(),
+            })
+            .await
+            .map_err(|e| {
+                Http3Error::InternalError(format!("Failed to send SendControlMessage command: {e}"))
+            })
+    }
+}
+
+#[cfg(feature = "api_v2")]
+struct QuicheHttpResponder {
+    peer_info: PeerInfo,
+    stream_id: u64,
+    internal_cmd_tx: mpsc::Sender<Command>,
+    completed: bool,
+}
+
+#[cfg(feature = "api_v2")]
+#[async_trait]
+impl HttpResponder for QuicheHttpResponder {
+    async fn respond(mut self: Box<Self>, response: HttpResponse) -> Result<(), Http3Error> {
+        self.completed = true;
+        self.internal_cmd_tx
+            .send(Command::SendHttpResponse {
+                peer_info: self.peer_info.clone(),
+                stream_id: self.stream_id,
+                response,
+            })
+            .await
+            .map_err(|e| Http3Error::InternalError(format!("Failed to send response command: {e}")))
+    }
+}
+
+#[cfg(feature = "api_v2")]
+impl Drop for QuicheHttpResponder {
+    fn drop(&mut self) {
+        if !self.completed {
+            let _ = self.internal_cmd_tx.try_send(Command::CancelStream {
+                peer_info: self.peer_info.clone(),
+                stream_id: self.stream_id,
+            });
+        }
+    }
 }
 
 struct ServerWorker {
@@ -170,8 +278,16 @@ struct ServerWorker {
     local_addr: SocketAddr,
     clients: ConnectionManager,
     internal_cmd_rx: mpsc::Receiver<Command>,
+    internal_cmd_tx: mpsc::Sender<Command>,
     buffer: Vec<u8>,
     h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
+    pending_responses: HashMap<ConnectionID, VecDeque<PendingResponse>>,
+    #[cfg(feature = "api_v2")]
+    server_event_tx: mpsc::Sender<Http3ServerEvent>,
+    #[cfg(feature = "api_v2")]
+    h3_event_receiver: mpsc::Receiver<Http3ConnectionEvent>,
+    #[cfg(feature = "api_v2")]
+    peer_channels: HashMap<ConnectionID, mpsc::Sender<PeerConnectionEvent>>,
 }
 
 impl QuicheHttp3Server {
@@ -179,9 +295,13 @@ impl QuicheHttp3Server {
         packet_sender: Box<dyn PacketSender>,
         packet_receiver: Box<dyn PacketReceiver>,
         local_addr: SocketAddr,
+        auth_mode: crate::AuthMode,
     ) -> Result<Self, Http3Error> {
         let (h3_event_sender, h3_event_receiver) = mpsc::channel(CHANNEL_SIZE);
         let (internal_cmd_tx, internal_cmd_rx) = mpsc::channel(CHANNEL_SIZE);
+
+        #[cfg(feature = "api_v2")]
+        let (server_event_tx, server_event_rx) = mpsc::channel(CHANNEL_SIZE);
 
         let mut worker = ServerWorker::new(
             packet_sender,
@@ -189,6 +309,12 @@ impl QuicheHttp3Server {
             local_addr,
             h3_event_sender,
             internal_cmd_rx,
+            internal_cmd_tx.clone(),
+            auth_mode,
+            #[cfg(feature = "api_v2")]
+            h3_event_receiver,
+            #[cfg(feature = "api_v2")]
+            server_event_tx,
         )?;
 
         let task_handle = tokio::spawn(async move {
@@ -197,8 +323,11 @@ impl QuicheHttp3Server {
 
         Ok(Self {
             task_handle,
+            #[cfg(feature = "api_v1")]
             h3_event_receiver: Arc::new(Mutex::new(h3_event_receiver)),
             internal_cmd_tx,
+            #[cfg(feature = "api_v2")]
+            server_event_rx: Arc::new(Mutex::new(server_event_rx)),
         })
     }
 }
@@ -207,10 +336,94 @@ impl QuicheHttp3Server {
 enum Command {
     /// Send an HTTP response.
     SendHttpResponse { peer_info: PeerInfo, stream_id: u64, response: HttpResponse },
+    /// Cancel a stream when the responder is dropped.
+    #[cfg(feature = "api_v2")]
+    CancelStream { peer_info: PeerInfo, stream_id: u64 },
+    /// Send stream data.
+    SendStreamData {
+        connection_id: ConnectionID,
+        stream_id: u64,
+        data: Vec<u8>,
+        fin: bool,
+        ack: Option<oneshot::Sender<()>>,
+    },
     /// Send a control message.
     SendControlMessage { peer_info: PeerInfo, message: Vec<u8> },
     /// Close all connections.
     CloseAll { reason: Option<Vec<u8>> },
+}
+
+fn spawn_body_reader_task(
+    mut reader: crate::BodyReader,
+    connection_id: ConnectionID,
+    stream_id: u64,
+    cmd_tx: mpsc::Sender<Command>,
+) {
+    #[allow(clippy::let_underscore_future)]
+    let _ = tokio::spawn(async move {
+        let mut buf = vec![0u8; STREAM_CHUNK_SIZE];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) => {
+                    // EOF
+                    let _ = cmd_tx
+                        .send(Command::SendStreamData {
+                            connection_id,
+                            stream_id,
+                            data: Vec::new(),
+                            fin: true,
+                            ack: None,
+                        })
+                        .await;
+                    break;
+                }
+                Ok(n) => {
+                    if let Some(slice) = buf.get(..n) {
+                        let data = slice.to_vec();
+                        let (ack_tx, ack_rx) = oneshot::channel();
+                        if cmd_tx
+                            .send(Command::SendStreamData {
+                                connection_id: connection_id.clone(),
+                                stream_id,
+                                data,
+                                fin: false,
+                                ack: Some(ack_tx),
+                            })
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+
+                        if ack_rx.await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Err(e) => {
+                    // TODO: Propagate this error to the caller so they know the upload failed.
+                    // This could be done via a new Http3ConnectionEvent (e.g., OnStreamError) OR by
+                    // changing the return type of request()/send_response() to include a tokio oneshot
+                    // receiver that yields the final result of the background upload task.
+                    error!("Failed to read from body stream: {e}");
+
+                    // Send fin:true to gracefully close the stream and avoid hang
+                    // TODO: Send a stream reset to the peer instead of sending fin:true,
+                    // otherwise the peer will accept a truncated/corrupted file as successful.
+                    let _ = cmd_tx
+                        .send(Command::SendStreamData {
+                            connection_id,
+                            stream_id,
+                            data: Vec::new(),
+                            fin: true,
+                            ack: None,
+                        })
+                        .await;
+                    break;
+                }
+            }
+        }
+    });
 }
 
 impl ServerWorker {
@@ -220,8 +433,12 @@ impl ServerWorker {
         local_addr: SocketAddr,
         h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
         internal_cmd_rx: mpsc::Receiver<Command>,
+        internal_cmd_tx: mpsc::Sender<Command>,
+        auth_mode: crate::AuthMode,
+        #[cfg(feature = "api_v2")] h3_event_receiver: mpsc::Receiver<Http3ConnectionEvent>,
+        #[cfg(feature = "api_v2")] server_event_tx: mpsc::Sender<Http3ServerEvent>,
     ) -> Result<Self, Http3Error> {
-        let clients = ConnectionManager::new(create_quiche_config()?)?;
+        let clients = ConnectionManager::new(create_quiche_config(&auth_mode)?, auth_mode)?;
 
         Ok(Self {
             packet_sender,
@@ -229,8 +446,16 @@ impl ServerWorker {
             local_addr,
             clients,
             internal_cmd_rx,
-            buffer: vec![0; BUFFER_SIZE],
+            internal_cmd_tx,
+            buffer: vec![0; UDP_RECV_BUFFER_SIZE],
             h3_event_sender,
+            pending_responses: HashMap::new(),
+            #[cfg(feature = "api_v2")]
+            server_event_tx,
+            #[cfg(feature = "api_v2")]
+            h3_event_receiver,
+            #[cfg(feature = "api_v2")]
+            peer_channels: HashMap::new(),
         })
     }
 
@@ -263,7 +488,76 @@ impl ServerWorker {
                 Some(command) = self.internal_cmd_rx.recv() => {
                     self.handle_internal_command(command).await;
                 }
+                Some(_event) = async {
+                    #[cfg(feature = "api_v2")]
+                    return self.h3_event_receiver.recv().await;
+                    #[cfg(not(feature = "api_v2"))]
+                    return std::future::pending::<Option<Http3ConnectionEvent>>().await;
+                } => {
+                    #[cfg(feature = "api_v2")]
+                    self.handle_connection_event(_event).await;
+                }
             }
+        }
+    }
+
+    #[cfg(feature = "api_v2")]
+    async fn handle_connection_event(&mut self, event: Http3ConnectionEvent) {
+        match event {
+            Http3ConnectionEvent::OnConnected { peer_info, tls_keying_material } => {
+                let (tx, rx) = mpsc::channel(CHANNEL_SIZE);
+                let _ = self.peer_channels.insert(peer_info.connection_id.clone(), tx);
+
+                let peer_connection = QuichePeerConnection {
+                    peer_info: peer_info.clone(),
+                    rx: tokio::sync::Mutex::new(rx),
+                    internal_cmd_tx: self.internal_cmd_tx.clone(),
+                };
+
+                let server_event = Http3ServerEvent::OnPeerConnected {
+                    peer_connection: Box::new(peer_connection),
+                    tls_keying_material,
+                };
+                let _ = self.server_event_tx.send(server_event).await;
+            }
+            Http3ConnectionEvent::OnDisconnected { peer_info, reason } => {
+                let _ = self.peer_channels.remove(&peer_info.connection_id);
+                let server_event = Http3ServerEvent::OnPeerDisconnected {
+                    peer_info: peer_info.clone(),
+                    reason: reason.clone(),
+                };
+                let _ = self.server_event_tx.send(server_event).await;
+            }
+            Http3ConnectionEvent::OnRequestReceived {
+                peer_info,
+                stream_id,
+                method,
+                uri,
+                headers,
+                body_reader,
+            } => {
+                if let Some(tx) = self.peer_channels.get(&peer_info.connection_id) {
+                    let request = crate::api::HttpRequest {
+                        method,
+                        uri,
+                        headers,
+                        body: body_reader.map(crate::api::Content::File),
+                    };
+                    let responder = Box::new(QuicheHttpResponder {
+                        peer_info: peer_info.clone(),
+                        stream_id,
+                        internal_cmd_tx: self.internal_cmd_tx.clone(),
+                        completed: false,
+                    });
+                    let _ = tx.send(PeerConnectionEvent::Request { request, responder }).await;
+                }
+            }
+            Http3ConnectionEvent::OnControlMessageReceived { peer_info, message } => {
+                if let Some(tx) = self.peer_channels.get(&peer_info.connection_id) {
+                    let _ = tx.send(PeerConnectionEvent::ControlMessageReceived(message)).await;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -294,6 +588,7 @@ impl ServerWorker {
         for conn_id in closed_connections {
             debug!("Removing closed connection: {conn_id:?}");
             let _ = self.clients.clients.remove(&conn_id);
+            let _ = self.pending_responses.remove(&conn_id);
         }
         for connection_id in connection_ids {
             self.flush_peer_egress(&connection_id).await;
@@ -301,7 +596,7 @@ impl ServerWorker {
     }
 
     async fn handle_socket_input(&mut self, len: usize, peer: SocketAddr) {
-        info!("Got {len} bytes from {peer}");
+        trace!("Got {len} bytes from {peer}");
         let local = self.local_addr;
 
         let Some(pkt_buf) = self.buffer.get_mut(..len) else {
@@ -318,7 +613,9 @@ impl ServerWorker {
 
         trace!("Got QUIC packet: {hdr:?}");
 
-        let client = match self.clients.get_or_create(&hdr, peer, local, &self.h3_event_sender) {
+        let event_sender = self.h3_event_sender.clone();
+
+        let client = match self.clients.get_or_create(&hdr, peer, local, &event_sender) {
             Ok(v) => v,
             Err(e) => {
                 debug!("Failed to get client by hdr {hdr:?}: {e}");
@@ -336,22 +633,121 @@ impl ServerWorker {
             }
         }
 
-        if let Err(e) = client.resume_writes() {
-            warn!("Failed to resume writes: {e:?}");
+        let connection_id = client.connection_id().clone();
+
+        // Prioritize pending responses by attempting to establish their streams first.
+        // Afterwards, always process pending writes for existing streams to ensure
+        // full utilization of the connection's remaining flow-control window.
+        self.retry_pending_responses(&connection_id).await;
+
+        if let Some(client_mut) = self.clients.get_mut(&connection_id) {
+            if let Err(e) = client_mut.process_pending_writes() {
+                warn!("Failed to resume writes: {e:?}");
+            }
         }
 
-        let connection_id = client.connection_id().clone();
         self.flush_peer_egress(&connection_id).await;
+    }
+
+    /// Attempts to send an HTTP response.
+    /// Returns `Err((PendingResponse, Http3Error))` if the response is throttled and needs to be queued.
+    async fn try_send_response(
+        &mut self,
+        pending: PendingResponse,
+    ) -> Result<(), (PendingResponse, Http3Error)> {
+        let stream_id = pending.stream_id;
+
+        let send_result =
+            if let Some(client) = self.clients.get_mut(&pending.peer_info.connection_id) {
+                client.send_response_headers(stream_id, &pending.response)
+            } else {
+                Err(Http3Error::InvalidConnectionID)
+            };
+
+        match send_result {
+            Ok(_) => {
+                self.flush_peer_egress(&pending.peer_info.connection_id).await;
+
+                if let Some(body) = pending.response.body {
+                    match body {
+                        crate::Content::Bytes(data) => {
+                            if let Some(client) =
+                                self.clients.get_mut(&pending.peer_info.connection_id)
+                            {
+                                if let Err(e) = client.send_body(stream_id, data, true, None) {
+                                    error!("Failed to send body data: {e:?}");
+                                }
+                            }
+                            self.flush_peer_egress(&pending.peer_info.connection_id).await;
+                        }
+                        crate::Content::File(reader) => {
+                            spawn_body_reader_task(
+                                reader,
+                                pending.peer_info.connection_id,
+                                stream_id,
+                                self.internal_cmd_tx.clone(),
+                            );
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Err(e @ (Http3Error::StreamBlocked | Http3Error::StreamLimit)) => Err((pending, e)),
+            Err(e) => {
+                warn!("Failed to send HTTP response: {e:?}");
+                Ok(())
+            }
+        }
+    }
+
+    /// Attempts to send the pending HTTP responses in the queue for the specified connection.
+    async fn retry_pending_responses(&mut self, target_conn_id: &ConnectionID) {
+        let Some(mut queue) = self.pending_responses.remove(target_conn_id) else {
+            return;
+        };
+
+        let mut still_pending = VecDeque::new();
+
+        while let Some(pending) = queue.pop_front() {
+            match self.try_send_response(pending).await {
+                Ok(()) => {}
+                Err((pending, e)) => {
+                    warn!("Response is still throttled: {e:?}. Requeuing response.");
+                    still_pending.push_back(pending);
+                }
+            }
+        }
+        if !still_pending.is_empty() {
+            let _ = self.pending_responses.insert(target_conn_id.clone(), still_pending);
+        }
     }
 
     async fn handle_internal_command(&mut self, command: Command) {
         trace!("handle_internal_command: {command:?}");
         match command {
+            #[cfg(feature = "api_v2")]
+            Command::CancelStream { peer_info, stream_id } => {
+                debug!("Canceling stream {stream_id}");
+                if let Some(client) = self.clients.get_mut(&peer_info.connection_id) {
+                    client.cancel_stream(stream_id);
+                }
+            }
             Command::SendHttpResponse { peer_info, stream_id, response } => {
                 debug!("Got SendHttpResponse for stream {stream_id}: {response:?}");
-                let connection_id = peer_info.connection_id.clone();
+                let response = PendingResponse { peer_info, stream_id, response };
+                if let Err((response, e)) = self.try_send_response(response).await {
+                    warn!("Response throttled: {e:?}. Queueing response.");
+                    self.pending_responses
+                        .entry(response.peer_info.connection_id.clone())
+                        .or_default()
+                        .push_back(response);
+                }
+            }
+            Command::SendStreamData { connection_id, stream_id, data, fin, ack } => {
                 if let Some(client) = self.clients.get_mut(&connection_id) {
-                    let _ = client.send_http_response(stream_id, response).await;
+                    if let Err(e) = client.send_body(stream_id, data, fin, ack) {
+                        error!("Failed to send body data: {e:?}");
+                    }
                     self.flush_peer_egress(&connection_id).await;
                 } else {
                     warn!("No client found for connection_id {connection_id:?}");
@@ -398,13 +794,15 @@ impl Drop for QuicheHttp3Server {
 
 #[async_trait]
 impl Http3Server for QuicheHttp3Server {
+    #[cfg(feature = "api_v1")]
     async fn event(&self) -> Option<Http3ConnectionEvent> {
         let mut receiver = self.h3_event_receiver.lock().await;
         receiver.recv().await
     }
+    #[cfg(feature = "api_v1")]
     async fn send_response(
         &self,
-        peer_info: crate::PeerInfo,
+        peer_info: PeerInfo,
         stream_id: u64,
         response: HttpResponse,
     ) -> Result<(), Http3Error> {
@@ -422,11 +820,11 @@ impl Http3Server for QuicheHttp3Server {
         peer_info: PeerInfo,
         message: &[u8],
     ) -> Result<(), Http3Error> {
-        if message.len() > MAX_CONTROL_MESSAGE_SIZE {
+        if message.len() > crate::implementation::MAX_CONTROL_MESSAGE_SIZE {
             return Err(Http3Error::InvalidRequest(format!(
                 "Control message size {} exceeds maximum allowed size {}",
                 message.len(),
-                MAX_CONTROL_MESSAGE_SIZE
+                crate::implementation::MAX_CONTROL_MESSAGE_SIZE
             )));
         }
 
@@ -444,5 +842,11 @@ impl Http3Server for QuicheHttp3Server {
             .send(Command::CloseAll { reason: reason.map(|r| r.to_vec()) })
             .await
             .map_err(|e| Http3Error::InternalError(format!("Failed to send CloseAll command: {e}")))
+    }
+
+    #[cfg(feature = "api_v2")]
+    async fn next_event(&self) -> Option<Http3ServerEvent> {
+        let mut rx = self.server_event_rx.lock().await;
+        rx.recv().await
     }
 }

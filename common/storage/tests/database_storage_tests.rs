@@ -17,8 +17,8 @@
 #![allow(clippy::unwrap_used, unexpected_cfgs)]
 
 use std::path::PathBuf;
-use storage::database_storage::sqlite::SqliteStorage;
 use storage::DatabaseStorage;
+use storage::database_storage::sqlite::SqliteStorage;
 
 fn create_sqlite_storage(db_name: &str) -> SqliteStorage {
     #[cfg(not(blaze))]

@@ -24,8 +24,6 @@
 /// and discovery of private data. For more detail, see go/d2di-private-data-elements.
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub enum VisibilityScope {
-    /// Unknown visibility scope.
-    Unknown,
     /// Limited to devices within a private scope.
     SelfScope {
         /// Optional external provider name.
@@ -33,6 +31,11 @@ pub enum VisibilityScope {
     },
     /// Visible to family members.
     Family {
+        /// Optional external provider name.
+        provider: Option<String>,
+    },
+    /// Visible to managed devices.
+    Managed {
         /// Optional external provider name.
         provider: Option<String>,
     },
@@ -50,12 +53,12 @@ pub enum VisibilityScope {
 #[derive(Debug, Clone, Copy, Eq, PartialEq, PartialOrd, Ord, Hash)]
 #[repr(i32)]
 pub enum VisibilityLevel {
-    /// Unknown visibility level.
-    Unknown,
     /// Visible to self-owned devices.
     SelfScope,
     /// Visible to family members.
     Family,
+    /// Visible to managed devices.
+    Managed,
     /// Visible to the user's contacts.
     Contact,
     /// Visible to all nearby devices.
@@ -70,9 +73,9 @@ impl VisibilityScope {
         match level {
             VisibilityLevel::SelfScope => VisibilityScope::SelfScope { provider },
             VisibilityLevel::Family => VisibilityScope::Family { provider },
+            VisibilityLevel::Managed => VisibilityScope::Managed { provider },
             VisibilityLevel::Contact => VisibilityScope::Contact { provider },
             VisibilityLevel::Public => VisibilityScope::Public,
-            VisibilityLevel::Unknown => VisibilityScope::Unknown,
         }
     }
 
@@ -81,9 +84,9 @@ impl VisibilityScope {
         match self {
             VisibilityScope::SelfScope { .. } => VisibilityLevel::SelfScope,
             VisibilityScope::Family { .. } => VisibilityLevel::Family,
+            VisibilityScope::Managed { .. } => VisibilityLevel::Managed,
             VisibilityScope::Contact { .. } => VisibilityLevel::Contact,
             VisibilityScope::Public => VisibilityLevel::Public,
-            VisibilityScope::Unknown => VisibilityLevel::Unknown,
         }
     }
 
@@ -92,9 +95,9 @@ impl VisibilityScope {
         match self {
             VisibilityScope::SelfScope { provider } => provider.as_deref(),
             VisibilityScope::Family { provider } => provider.as_deref(),
+            VisibilityScope::Managed { provider } => provider.as_deref(),
             VisibilityScope::Contact { provider } => provider.as_deref(),
             VisibilityScope::Public => None,
-            VisibilityScope::Unknown => None,
         }
     }
 }
@@ -126,4 +129,4 @@ pub struct DeviceInfo {
 }
 
 /// Type of the broadcast device.
-pub type DeviceType = up_adv::shared_data::DeviceType;
+pub type FormFactor = up_adv::shared_data::FormFactor;

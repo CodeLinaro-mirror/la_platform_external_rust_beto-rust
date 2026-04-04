@@ -24,3 +24,5 @@
 mod codec_impl_encrypted_tests;
 #[cfg(test)]
 mod codec_impl_public_tests;
+#[cfg(test)]
+mod codec_v2_impl_public_tests;

@@ -14,6 +14,7 @@
 
 mod happy_path {
     use super::super::*;
+    use crate::extended::identity_hint::IdentityHint;
     use alloc::vec;
 
     #[test]
@@ -28,6 +29,7 @@ mod happy_path {
     fn parse_section_header_mic_with_short_salt() {
         let mut section_header = vec![];
         section_header.push(0b0000_0010u8); //format
+        section_header.push(0xAB); // Identity Hint
         section_header.extend_from_slice(&[0xFF; 2]); // short salt
         section_header.extend_from_slice(&[0xCC; 16]); // identity token
 
@@ -38,6 +40,7 @@ mod happy_path {
                 Ok(SectionHeader::Encrypted(EncryptedSectionHeader::MicShortSalt {
                     salt: [0xFF; 2].into(),
                     token: [0xCC; 16].into(),
+                    identity_hint: IdentityHint::from_byte(0xAB),
                 }))
             )
         );
@@ -47,6 +50,7 @@ mod happy_path {
     fn parse_section_header_encrypted() {
         let mut section_header = vec![];
         section_header.push(0b0000_0001u8); //format
+        section_header.push(0xCD); // Identity Hint
         section_header.extend_from_slice(&[0xCC; 16]); // identity token
 
         assert_eq!(
@@ -54,6 +58,7 @@ mod happy_path {
             (
                 [].as_slice(),
                 Ok(SectionHeader::Encrypted(EncryptedSectionHeader::MicEncrypted {
+                    identity_hint: IdentityHint::from_byte(0xCD),
                     token: [0xCC; 16].into(),
                 }))
             )
@@ -87,6 +92,7 @@ mod coverage_gaming {
     use crate::extended::deserialize::section::header::{
         CiphertextExtendedIdentityToken, EncryptedSectionHeader,
     };
+    use crate::extended::identity_hint::IdentityHint;
     use alloc::format;
 
     #[test]
@@ -101,6 +107,7 @@ mod coverage_gaming {
         let header = EncryptedSectionHeader::MicShortSalt {
             salt: [0; 2].into(),
             token: CiphertextExtendedIdentityToken([0; 16]),
+            identity_hint: IdentityHint::from_byte(0),
         };
         let _ = format!("{header:?}");
     }
@@ -108,6 +115,7 @@ mod coverage_gaming {
     #[test]
     fn encrypted_section_header_mic_encrypted_debug() {
         let header = EncryptedSectionHeader::MicEncrypted {
+            identity_hint: IdentityHint::from_byte(0),
             token: CiphertextExtendedIdentityToken([0; 16]),
         };
         let _ = format!("{header:?}");

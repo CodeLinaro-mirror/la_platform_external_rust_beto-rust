@@ -13,7 +13,7 @@
 // limitations under the License.
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-use objc2::{rc::Retained, AllocAnyThread};
+use objc2::{AllocAnyThread, rc::Retained};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2_foundation::{NSNumber, NSString};
 

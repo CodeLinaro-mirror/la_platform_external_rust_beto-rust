@@ -21,8 +21,8 @@
 //
 
 use common::data_elements::CoreDataElement;
-use identity_common::definitions::{DeviceType, VisibilityLevel, VisibilityScope};
-use identity_manager::types::{AuthToken, BroadcastSessionId, StableDeviceId};
+use identity_common::definitions::{FormFactor, VisibilityLevel, VisibilityScope};
+use identity_manager::types::{BroadcastSessionId, IdentityHandle, StableDeviceId};
 use std::collections::HashMap;
 
 /// Nearby advertisement format.
@@ -145,11 +145,11 @@ pub struct DecodedDeviceInfo {
     pub is_name_truncated: bool,
     /// Device image url of the discovered device.
     pub device_image_url: Option<String>,
-    /// Device type of the discovered device.
-    pub device_type: DeviceType,
-    /// Optional authentication token for connection authentication handshake.
-    /// Auth token are not available for public visibility devices.
-    pub auth_token: Option<AuthToken>,
+    /// Form factor of the discovered device.
+    pub form_factor: FormFactor,
+    /// Optional identity handle for connection authentication handshake.
+    /// Identity handles are not available for non-authenticated connections.
+    pub identity_handle: Option<IdentityHandle>,
     /// Visibility scope.
     pub visibility_scope: VisibilityScope,
     /// Associated data elements for the discovered device.

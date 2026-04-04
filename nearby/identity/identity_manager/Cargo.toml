@@ -16,7 +16,7 @@ device_info.workspace = true
 serde_json = { workspace = true, features = ["std"] }
 mockall.workspace = true
 log.workspace = true
-protobuf = "3.7.2"
+protobuf.workspace = true
 tokio = { workspace = true, features = ["full"] }
 storage.workspace = true
 identity_provider = { workspace = true }
@@ -49,6 +49,7 @@ default = []
 # It should not be enabled directly by consumers of this crate.
 raw_private_key_permit = []
 test-utils = []
+test-fake = []
 encrypted_identity = [
     "credential_proto",
     "chrono",

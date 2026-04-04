@@ -73,7 +73,7 @@ pub fn deser_adv_v1_encrypted(c: &mut Criterion) {
                                 .collect::<Vec<_>>();
 
                             let mut buffer = StackBuffer::<TEST_BUFFER_SIZE>::with_capacity(TEST_BUFFER_SIZE);
-                            let mut adv_builder = ExtendedAdvBuilder::new(buffer);
+                            let mut adv_builder = ExtendedAdvBuilder::new_unsalted(buffer);
 
                             // take the first n identities, one section per identity
                             for identity in identities.iter().take(num_sections) {
@@ -114,7 +114,7 @@ pub fn deser_adv_v1_encrypted(c: &mut Criterion) {
 pub fn deser_adv_v1_plaintext(c: &mut Criterion) {
     c.bench_function("Deser V1 plaintext: sections=1", |b| {
         let mut buffer = StackBuffer::<TEST_BUFFER_SIZE>::with_capacity(TEST_BUFFER_SIZE);
-        let mut adv_builder = ExtendedAdvBuilder::new(buffer);
+        let mut adv_builder = ExtendedAdvBuilder::new_unsalted(buffer);
 
         let mut sb = adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
 
@@ -150,11 +150,12 @@ pub fn deser_adv_v0_encrypted(c: &mut Criterion) {
                     let broadcast_cm =
                         V0BroadcastCredential::new(identity.key_seed, identity.identity_token);
 
-                    let mut adv_builder =
-                        LegacyAdvBuilder::new(LdtEncoder::<CryptoProviderImpl>::new(
-                            V0Salt::from(rng.gen::<[u8; 2]>()),
-                            &broadcast_cm,
-                        ));
+                    let mut adv_builder = LegacyAdvBuilder::new_unsalted(LdtEncoder::<
+                        CryptoProviderImpl,
+                    >::new_unsalted(
+                        V0Salt::from(rng.gen::<[u8; 2]>()),
+                        &broadcast_cm,
+                    ));
 
                     let action_bits = ActionBits::default();
                     adv_builder.add_data_element(ActionsDataElement::from(action_bits)).unwrap();
@@ -174,7 +175,7 @@ pub fn deser_adv_v0_encrypted(c: &mut Criterion) {
 }
 
 pub fn deser_adv_v0_plaintext(c: &mut Criterion) {
-    let mut adv_builder = LegacyAdvBuilder::new(UnencryptedEncoder);
+    let mut adv_builder = LegacyAdvBuilder::new_unsalted(UnencryptedEncoder);
 
     let action_bits = ActionBits::default();
     adv_builder.add_data_element(ActionsDataElement::from(action_bits)).unwrap();

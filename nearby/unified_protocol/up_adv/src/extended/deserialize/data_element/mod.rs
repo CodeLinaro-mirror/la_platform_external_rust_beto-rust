@@ -181,14 +181,14 @@ impl<'adv, F: DataElementDeserializationResult<'adv>> Iterator
 /// define_data_element_deserializer! {
 ///     /// Sample deserialization result type which
 ///     /// borrows all its data, and includes result types
-///     /// for deserializing Actions and a Cast ID.
+///     /// for deserializing Service Information and a Cast ID.
 ///     ///
 ///     /// Note how we can specify arbitrary attributes (including derives)
 ///     /// on the generated enum and arbitrary visibility specifiers.
 ///     #[derive(Debug, Clone)]
 ///     pub(crate) enum BorrowedDEDeserializationResult<'adv> borrows {
-///         /// A collection of actions.
-///         Actions: DeserializedActionsDE<'adv>,
+///         /// Service Information.
+///         ServiceInformation: DeserializedServiceInformationDE<'adv>,
 ///         /// A Google Cast ID.
 ///         CastId: CastIdDataElement<'adv>,
 ///     }
@@ -196,12 +196,12 @@ impl<'adv, F: DataElementDeserializationResult<'adv>> Iterator
 ///
 /// define_data_element_deserializer! {
 ///     /// Sample deserialization result type which
-///     /// borrows some data for an Actions DE target, but
+///     /// borrows some data for a Service Information DE target, but
 ///     /// owns other data for a Tx Power DE target.
 ///     #[repr(u8)]
 ///     enum CombinedDEDeserializationResult<'adv> borrows {
-///         /// A collection of actions.
-///         Actions: DeserializedActionsDE<'adv>,
+///         /// Service Information.
+///         ServiceInformation: DeserializedServiceInformationDE<'adv>,
 ///     } owns {
 ///         /// A transmission power
 ///         TxPower: TxPowerDataElement,

@@ -19,12 +19,10 @@
 // limitations under the License.
 //
 //
-
 use crate::api::Authenticator;
 use crate::errors::AuthenticationError;
 use crate::manager_impl::IdentityManagerImpl;
 use crypto_provider::{ed25519::Ed25519Provider, CryptoProvider};
-
 #[allow(unused_variables)]
 impl<C: CryptoProvider + Send + Sync + 'static> Authenticator for IdentityManagerImpl<C>
 where
@@ -38,7 +36,6 @@ where
     ) -> Result<Vec<u8>, AuthenticationError> {
         unimplemented!()
     }
-
     fn verify(
         &self,
         token: &[u8],

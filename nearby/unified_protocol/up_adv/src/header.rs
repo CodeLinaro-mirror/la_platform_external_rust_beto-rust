@@ -33,7 +33,7 @@ const V0_ENCODING_SCHEME_ID_LDT: u8 = 1;
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum BroadcastVersion {
     V0(V0Encoding),
-    V1 { has_fixed_identity_hash: bool, has_root_salt: bool },
+    V1 { has_fixed_identity_hash: bool, has_root_salt: bool, is_wakeup: bool },
     Unsupported { version_number: u8, version_specific: u8 },
 }
 
@@ -42,8 +42,9 @@ impl BroadcastVersion {
     const VERSION_SPECIFIC_MASK: u8 = 0x1F; // Lower 5 bits
 
     // V1 Flags (within the 5 version_specific bits)
-    const V1_FLAG_FIXED_IDENTITY_HASH: u8 = 0x08;
-    const V1_FLAG_ROOT_SALT: u8 = 0x10;
+    pub(crate) const V1_FLAG_WAKEUP: u8 = 0x01;
+    pub(crate) const V1_FLAG_FIXED_IDENTITY_HASH: u8 = 0x08;
+    pub(crate) const V1_FLAG_ROOT_SALT: u8 = 0x10;
 
     /// Parses the version byte.
     pub fn from_byte(byte: u8) -> Self {
@@ -59,7 +60,9 @@ impl BroadcastVersion {
             PROTOCOL_VERSION_EXTENDED => {
                 // Check for any reserved bits being set
                 if (version_specific
-                    & !(Self::V1_FLAG_FIXED_IDENTITY_HASH | Self::V1_FLAG_ROOT_SALT))
+                    & !(Self::V1_FLAG_FIXED_IDENTITY_HASH
+                        | Self::V1_FLAG_ROOT_SALT
+                        | Self::V1_FLAG_WAKEUP))
                     != 0
                 {
                     BroadcastVersion::Unsupported { version_number, version_specific }
@@ -69,6 +72,7 @@ impl BroadcastVersion {
                             & Self::V1_FLAG_FIXED_IDENTITY_HASH)
                             != 0,
                         has_root_salt: (version_specific & Self::V1_FLAG_ROOT_SALT) != 0,
+                        is_wakeup: (version_specific & Self::V1_FLAG_WAKEUP) != 0,
                     }
                 }
             }
@@ -81,13 +85,16 @@ impl BroadcastVersion {
         match self {
             BroadcastVersion::V0(V0Encoding::Unencrypted) => VERSION_HEADER_V0_UNENCRYPTED,
             BroadcastVersion::V0(V0Encoding::Ldt) => VERSION_HEADER_V0_LDT,
-            BroadcastVersion::V1 { has_fixed_identity_hash, has_root_salt } => {
+            BroadcastVersion::V1 { has_fixed_identity_hash, has_root_salt, is_wakeup } => {
                 let mut specific = 0u8;
                 if has_fixed_identity_hash {
                     specific |= BroadcastVersion::V1_FLAG_FIXED_IDENTITY_HASH;
                 }
                 if has_root_salt {
                     specific |= BroadcastVersion::V1_FLAG_ROOT_SALT;
+                }
+                if is_wakeup {
+                    specific |= BroadcastVersion::V1_FLAG_WAKEUP;
                 }
                 (PROTOCOL_VERSION_EXTENDED << BroadcastVersion::VERSION_NUMBER_SHIFT) | specific
             }
@@ -100,7 +107,8 @@ impl BroadcastVersion {
 
 /// Version header byte for V1
 pub const VERSION_HEADER_V1: u8 = PROTOCOL_VERSION_EXTENDED << 5;
-const V1_HEADER_HASH_LEN: usize = 3;
+/// The length of a V1 fixed identity hash in bytes.
+pub(crate) const V1_HEADER_HASH_LEN: usize = 3;
 pub(crate) const V1_HEADER_SALT_LEN: usize = 16;
 
 /// Version header byte for V0 with the unencrypted encoding
@@ -132,7 +140,7 @@ impl UpVersionHeader {
 
         match version {
             BroadcastVersion::V0(encoding) => Ok((input, UpVersionHeader::V0(encoding))),
-            BroadcastVersion::V1 { has_fixed_identity_hash, has_root_salt } => {
+            BroadcastVersion::V1 { has_fixed_identity_hash, has_root_salt, is_wakeup: _ } => {
                 let (input, v1_header) =
                     V1AdvHeader::parse(version, has_fixed_identity_hash, has_root_salt, input)?;
                 Ok((input, UpVersionHeader::V1(v1_header)))
@@ -197,6 +205,14 @@ impl V1AdvHeader {
         self.root_salt
     }
 
+    /// Whether this is a wakeup advertisement.
+    pub fn is_wakeup(&self) -> bool {
+        match self.version {
+            BroadcastVersion::V1 { is_wakeup, .. } => is_wakeup,
+            _ => false,
+        }
+    }
+
     #[cfg(any(test, feature = "devtools"))]
     pub(crate) fn new(
         header_byte: u8,
@@ -258,7 +274,7 @@ mod tests {
 
     #[test]
     fn parse_header_v1_nonzero_reserved() {
-        let input = &[0x21];
+        let input = &[0x22]; // 0x20 | 0x02 (bit 1 is reserved)
         assert_eq!(
             nom::Err::Error(error::Error { input: input.as_slice(), code: error::ErrorKind::Fail }),
             UpVersionHeader::parse(input).unwrap_err()
@@ -278,6 +294,12 @@ mod tests {
     fn parse_header_v1_simple() {
         let (_, header) = UpVersionHeader::parse(&[0x20]).unwrap();
         assert_eq!(UpVersionHeader::V1(V1AdvHeader::new(0x20, None, None)), header);
+    }
+
+    #[test]
+    fn parse_header_v1_wakeup() {
+        let (_, header) = UpVersionHeader::parse(&[0x21]).unwrap();
+        assert_eq!(UpVersionHeader::V1(V1AdvHeader::new(0x21, None, None)), header);
     }
 
     #[test]

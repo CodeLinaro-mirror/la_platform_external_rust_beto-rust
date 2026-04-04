@@ -72,11 +72,31 @@ rust_library_rlib {
     host_supported: false,
     srcs: ["storage/src/lib.rs"],
     rustlibs: [
+        "libfutures",
         "liblog_rust",
         "librusqlite",
         "libserde",
         "libserde_json",
         "libthiserror",
     ],
-    proc_macros: ["libserde_derive"],
+    proc_macros: [
+        "libasync_trait",
+        "libserde_derive",
+    ],
+}
+
+rust_library_rlib {
+    name: "libdevice_info",
+    crate_name: "device_info",
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    srcs: ["device_info/src/lib.rs"],
+    rustlibs: [
+        "libcfg_if",
+        "liblazy_static",
+        "liblog_rust",
+        "libthiserror",
+        "libtokio",
+    ],
+    proc_macros: ["libasync_trait"],
 }

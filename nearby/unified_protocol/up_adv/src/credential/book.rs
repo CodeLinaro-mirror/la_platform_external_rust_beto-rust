@@ -26,6 +26,7 @@ use crate::credential::{
     },
     DiscoveryMetadataCryptoMaterial, MatchableCredential, MatchedCredential, ProtocolVersion,
 };
+use crate::extended::identity_hint::IdentityHint;
 use core::{
     borrow::Borrow,
     iter::{Chain, Map},
@@ -469,6 +470,13 @@ impl V1DiscoveryCryptoMaterial for PossiblyCachedDiscoveryCryptoMaterial<'_, V1>
             }
         }
     }
+
+    fn identity_hint(&self) -> IdentityHint {
+        match &self.wrapped {
+            PossiblyCachedDiscoveryCryptoMaterialKind::Discovery(x) => x.identity_hint(),
+            PossiblyCachedDiscoveryCryptoMaterialKind::Precalculated(x) => x.identity_hint(),
+        }
+    }
 }
 
 impl<'a, V: ProtocolVersion, S, const N: usize> CredentialSource<'a, V>
@@ -851,6 +859,14 @@ where
             ChainedCrypto::HighPriority(a) => a.mic_extended_salt_verification_material::<Cr>(),
             ChainedCrypto::MediumPriority(b) => b.mic_extended_salt_verification_material::<Cr>(),
             ChainedCrypto::LazyLoaded(c) => c.mic_extended_salt_verification_material::<Cr>(),
+        }
+    }
+
+    fn identity_hint(&self) -> IdentityHint {
+        match self {
+            ChainedCrypto::HighPriority(a) => a.identity_hint(),
+            ChainedCrypto::MediumPriority(b) => b.identity_hint(),
+            ChainedCrypto::LazyLoaded(c) => c.identity_hint(),
         }
     }
 }

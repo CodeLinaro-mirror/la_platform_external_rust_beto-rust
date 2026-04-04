@@ -197,8 +197,8 @@ fn parse_de_header_invalid_multi_byte_type_code() {
 #[test]
 fn unsalted_de_iteration_exposes_correct_data() {
     let mut de_data = vec![];
-    // de 1 byte header, type 5, len 5
-    de_data.extend_from_slice(&[0x55, 0x01, 0x02, 0x03, 0x04, 0x05]);
+    // de 1 byte header, type 3, len 5
+    de_data.extend_from_slice(&[0x53, 0x01, 0x02, 0x03, 0x04, 0x05]);
     // de 2 byte header, type 16, len 1
     de_data.extend_from_slice(&[0x81, 0x10, 0x01]);
 
@@ -207,7 +207,7 @@ fn unsalted_de_iteration_exposes_correct_data() {
 
     assert_eq!(
         vec![
-            DataElement::new(5_u8.into(), &[0x01, 0x02, 0x03, 0x04, 0x05], None),
+            DataElement::new(3_u8.into(), &[0x01, 0x02, 0x03, 0x04, 0x05], None),
             DataElement::new(16_u8.into(), &[0x01], None),
         ],
         des
@@ -218,8 +218,8 @@ fn unsalted_de_iteration_exposes_correct_data() {
 fn salted_de_iteration_exposes_correct_data() {
     let salt = ExtendedV1Salt::from([3u8; 16]);
     let mut de_data = vec![];
-    // de 1 byte header, type 5, len 5
-    de_data.extend_from_slice(&[0x55, 0x01, 0x02, 0x03, 0x04, 0x05]);
+    // de 1 byte header, type 3, len 5
+    de_data.extend_from_slice(&[0x53, 0x01, 0x02, 0x03, 0x04, 0x05]);
     // de 2 byte header, type 16, len 1
     de_data.extend_from_slice(&[0x81, 0x10, 0x01]);
 
@@ -228,7 +228,7 @@ fn salted_de_iteration_exposes_correct_data() {
 
     assert_eq!(
         vec![
-            DataElement::new(5_u8.into(), &[0x01, 0x02, 0x03, 0x04, 0x05], Some(salt),),
+            DataElement::new(3_u8.into(), &[0x01, 0x02, 0x03, 0x04, 0x05], Some(salt),),
             DataElement::new(16_u8.into(), &[0x01], Some(salt),),
         ],
         des

@@ -38,7 +38,7 @@ fn deserialize_actions_de(input: FuzzInput) {
         Err(_) => return,
     };
     let mut buffer = StackBuffer::<TEST_BUFFER_SIZE>::with_capacity(TEST_BUFFER_SIZE);
-    let mut adv_builder = AdvBuilder::new(buffer);
+    let mut adv_builder = AdvBuilder::new_unsalted(buffer);
     let mut section_builder = adv_builder.section_builder(UnencryptedSectionEncoder).unwrap();
     section_builder.add_de(&actions_de).unwrap();
     section_builder.add_to_advertisement::<CryptoProviderImpl>();

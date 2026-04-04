@@ -39,7 +39,7 @@ fn deserialize_rand_identities_single_section_finds_correct_one_mic_derived_salt
         let salt = MultiSalt::Derived(section_salt);
 
         let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-        let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+        let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
         // Use 0x30 for MIC calculation so it matches the patched header
         let section_config = add_mic_with_salt_to_adv::<
@@ -111,7 +111,7 @@ fn v1_decrypted_adv_salt_matches<
     buffer: B,
 ) {
     let identities = TestIdentities::generate::<1, _>(rng);
-    let mut adv_builder = AdvBuilder::<B>::new(buffer);
+    let mut adv_builder = AdvBuilder::<B>::new_unsalted(buffer);
 
     let _ = add_to_adv(rng, &identities.0[0], &mut adv_builder, salt);
 
@@ -152,7 +152,7 @@ fn v1_decrypted_mic_derived_salt_multiple_sections_matches() {
     let root_salt = rng.gen::<[u8; 16]>();
 
     let buffer = VecBuffer::new(1000);
-    let mut adv_builder = AdvBuilder::<VecBuffer>::new(buffer);
+    let mut adv_builder = AdvBuilder::<VecBuffer>::new_unsalted(buffer);
     let mut salts = Vec::new();
     let mut identities = Vec::new();
 
@@ -208,7 +208,7 @@ fn v1_vec_buffer_resize() {
     let mut rng = StdRng::from_entropy();
     let identities = TestIdentities::generate::<1, _>(&mut rng);
     let buffer = VecBuffer::new(TEST_BUFFER_SIZE);
-    let mut adv_builder = AdvBuilder::<VecBuffer>::new(buffer);
+    let mut adv_builder = AdvBuilder::<VecBuffer>::new_unsalted(buffer);
 
     let num_sections = 6;
     for _ in 0..num_sections {

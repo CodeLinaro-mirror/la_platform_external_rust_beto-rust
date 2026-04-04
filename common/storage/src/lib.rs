@@ -19,6 +19,9 @@ pub mod database_storage;
 /// File based storage API definition.
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod file_based_storage;
+/// System-level file descriptor provider.
+#[cfg(target_os = "android")]
+pub mod raw_fd_provider;
 
 /// User default based storage API.
 #[cfg(all(
@@ -73,8 +76,10 @@ pub use fake_storage::FakeStorage as PlatformStorageImpl;
 
 #[cfg(not(any(target_os = "macos", target_os = "ios", feature = "test-fake")))]
 pub use file_based_storage::{
-    file_based_storage_impl::FileBasedStorageImpl as PlatformStorageImpl, FileBasedStorageError,
+    FileBasedStorageError, file_based_storage_impl::FileBasedStorageImpl as PlatformStorageImpl,
 };
+#[cfg(target_os = "android")]
+pub use raw_fd_provider::RawFdProvider;
 #[cfg(all(
     any(target_os = "macos", target_os = "ios"),
     not(feature = "test-fake")
@@ -140,9 +145,14 @@ pub trait DatabaseStorage: Send + Sync {
 /// Platform agnostic API for retrieving the local app data directory of the host OS.
 #[cfg(not(target_os = "android"))]
 pub fn get_local_app_data_dir() -> Result<PathBuf, StorageError> {
-    BaseDirs::new()
-        .ok_or(StorageError::InvalidHomeDirectory)
-        .map(|base_dirs| base_dirs.data_local_dir().to_path_buf())
+    if let Some(base_dirs) = BaseDirs::new() {
+        Ok(base_dirs.data_local_dir().to_path_buf())
+    } else {
+        // Fallback for headless environments (e.g., Forge) where HOME is not set.
+        let mut fallback = std::env::temp_dir();
+        fallback.push("nearby_app_data_dir_fallback");
+        Ok(fallback)
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -160,11 +170,9 @@ pub fn get_local_app_data_dir() -> Result<PathBuf, StorageError> {
 /// Sets the local app data directory of the Android App.
 #[cfg(target_os = "android")]
 pub fn set_local_app_data_dir<P: AsRef<Path>>(path: P) {
-    // SAFETY: an invalid app data dir is a fatal error.
-    #[allow(clippy::expect_used)]
-    LOCAL_APP_DATA_DIR
-        .set(path.as_ref().to_path_buf())
-        .expect("Invalid local app data dir");
+    if LOCAL_APP_DATA_DIR.set(path.as_ref().to_path_buf()).is_err() {
+        // Already set, ignore.
+    }
 }
 
 /// Retrieves an instance of the store that supports a key-value abstraction.

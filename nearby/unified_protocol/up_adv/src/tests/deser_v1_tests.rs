@@ -37,6 +37,7 @@ use crate::{
     extended::{
         data_elements::GenericDataElement,
         deserialize::{data_element::DataElement, section::intermediate::PlaintextSection, *},
+        identity_hint::{IdentityHint, IdentityType},
         salt::{DeSalt, MultiSalt, Unsalted},
         serialize::*,
         *,
@@ -322,7 +323,11 @@ impl TestIdentity {
     }
     /// Returns a (simple, signed) broadcast credential using crypto material from this identity
     fn broadcast_credential(&self) -> V1BroadcastCredential {
-        V1BroadcastCredential::new(self.key_seed, self.identity_token)
+        V1BroadcastCredential::new(
+            self.key_seed,
+            self.identity_token,
+            IdentityHint::new(0, IdentityType::None),
+        )
     }
     /// Returns a discovery credential using crypto material from this identity
     fn discovery_credential<C: CryptoProvider>(&self) -> V1DiscoveryCredential {
@@ -471,7 +476,7 @@ fn deserialize_rand_identities_finds_correct_one<E, F>(
         let book = identities.build_cred_book::<CryptoProviderImpl>();
 
         let buffer = StackBuffer::<TEST_BUFFER_SIZE>::new();
-        let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new(buffer);
+        let mut adv_builder = AdvBuilder::<StackBuffer<TEST_BUFFER_SIZE>>::new_unsalted(buffer);
 
         let broadcast_cm = identity.broadcast_credential();
         let mut section_builder: SectionBuilder<

@@ -22,25 +22,14 @@ use crate::{
     identity_storage::{
         credentials_database::CredentialsDatabase, IdentityManagerPreferences, DEVICE_ID_LENGTH,
     },
-    types::AuthToken,
+    types::IdentityHandle,
 };
 use arc_swap::ArcSwap;
 use chrono::{TimeZone, Utc};
-use credential_proto::proto::broadcast_credential::BroadcastCredential;
-use credential_proto::proto::credential::{
-    DiscoveryCredential, VisibilityLevel as ProtoVisibilityLevel,
-    VisibilityScope as ProtoVisibilityScope,
-};
-use credential_proto::proto::credential_book::{
-    ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook,
-};
 use credential_proto::proto::{
-    self,
-    credential::VisibilityLevel::{
-        VISIBILITY_LEVEL_CONTACTS_GROUP, VISIBILITY_LEVEL_PUBLIC, VISIBILITY_LEVEL_SELF_GROUP,
-        VISIBILITY_LEVEL_UNSPECIFIED,
-    },
-    metadata::{DeviceIdentityMetaData, DeviceType, InstanceType},
+    self, BroadcastCredential, BroadcastCredentialView, ConsumedSaltsBook, DeviceIdentityMetaData,
+    DeviceType, DiscoveryCredential, InstanceType, LocalCredentialBook, RemoteCredentialBook,
+    VisibilityLevel as ProtoVisibilityLevel, VisibilityScope as ProtoVisibilityScope,
 };
 use crypto_provider::CryptoRng;
 use crypto_provider::{ed25519::Ed25519Provider, sha2::Sha256, CryptoProvider};
@@ -66,7 +55,7 @@ use up_adv::{
         v1::{V1BroadcastCredential, V1DiscoveryCredential},
         MatchableCredential,
     },
-    extended::{V1IdentityToken, V1_IDENTITY_TOKEN_LEN},
+    extended::{identity_hint::IdentityHint, V1IdentityToken, V1_IDENTITY_TOKEN_LEN},
 };
 
 pub(crate) const EXPECTED_NUM_LOCAL_CREDENTIALS: usize = 6;
@@ -227,7 +216,13 @@ where
                 });
             }
 
-            if new_unscoped_metadata != inner.load().unscoped_metadata {
+            let old_metadata = &inner.load().unscoped_metadata;
+            if new_unscoped_metadata.device_type() != old_metadata.device_type()
+                || new_unscoped_metadata.device_name() != old_metadata.device_name()
+                || new_unscoped_metadata.device_manufacturer() != old_metadata.device_manufacturer()
+                || new_unscoped_metadata.device_model_name() != old_metadata.device_model_name()
+                || new_unscoped_metadata.instance_type() != old_metadata.instance_type()
+            {
                 if let Err(e) = Self::refresh_encrypted_metadata_for_all_credentials(
                     new_unscoped_metadata,
                     preferences.clone(),
@@ -254,7 +249,12 @@ where
                 credentials_storage
                     .get_remote_credentials(provider_name)
                     .ok()
-                    .map(|book| book.self_remote_credentials)
+                    .map(|book| {
+                        book.self_remote_credentials()
+                            .into_iter()
+                            .map(|c| c.to_owned())
+                            .collect::<Vec<_>>()
+                    })
                     .unwrap_or_default()
             })
             .collect()
@@ -283,35 +283,46 @@ where
             };
 
             // Go through all scopes (self, contact, etc.) for the provider.
-            local_credential_book.local_credentials.values_mut().for_each(|scoped_creds| {
-                let broadcast_creds_map: HashMap<i64, &BroadcastCredential> =
-                    scoped_creds.broadcast_credentials.iter().map(|c| (c.id, c)).collect();
+            let keys: Vec<i32> = local_credential_book.local_credentials().keys().collect();
+            for key in keys {
+                if let Some(mut scoped_creds) =
+                    local_credential_book.local_credentials_mut().get_mut(key)
+                {
+                    let broadcast_creds_map: HashMap<i64, BroadcastCredentialView<'_>> =
+                        scoped_creds.broadcast_credentials().iter().map(|c| (c.id(), c)).collect();
 
-                let updated_discovery_credentials: Vec<DiscoveryCredential> = scoped_creds
-                    .converted_discovery_credentials
-                    .iter()
-                    .filter_map(|discovery_cred| {
-                        broadcast_creds_map.get(&discovery_cred.id).map(|broadcast_cred| {
-                            let mut metadata = new_metadata.clone();
-                            // Only SELF scope credentials should have the stable device ID.
-                            if discovery_cred.visibility_scope.as_ref().is_some_and(|scope| {
-                                scope.level.enum_value_or_default() == VISIBILITY_LEVEL_SELF_GROUP
-                            }) {
-                                metadata.device_id = preferences.borrow().device_id.to_vec();
-                            }
+                    let updated_discovery_credentials: Vec<DiscoveryCredential> = scoped_creds
+                        .converted_discovery_credentials()
+                        .iter()
+                        .filter_map(|discovery_cred| {
+                            broadcast_creds_map.get(&discovery_cred.id()).map(|broadcast_cred| {
+                                let mut metadata = new_metadata.clone();
+                                // Only SELF scope credentials should have the stable device ID.
+                                if discovery_cred.visibility_scope().level()
+                                    == ProtoVisibilityLevel::SelfGroup
+                                {
+                                    metadata.set_device_id(preferences.borrow().device_id.to_vec());
+                                }
+                                if discovery_cred.has_visibility_scope() {
+                                    metadata
+                                        .set_visibility_scope(discovery_cred.visibility_scope());
+                                } else {
+                                    metadata.clear_visibility_scope();
+                                }
 
-                            metadata.visibility_scope = discovery_cred.visibility_scope.clone();
-
-                            credentials::replace_credential_encrypted_metadata::<C>(
-                                broadcast_cred,
-                                discovery_cred,
-                                &metadata,
-                            )
+                                credentials::replace_credential_encrypted_metadata::<C>(
+                                    &broadcast_cred.to_owned(),
+                                    &discovery_cred.to_owned(),
+                                    &metadata,
+                                )
+                            })
                         })
-                    })
-                    .collect();
-                scoped_creds.converted_discovery_credentials = updated_discovery_credentials;
-            });
+                        .collect();
+                    scoped_creds.set_converted_discovery_credentials(
+                        updated_discovery_credentials.into_iter(),
+                    );
+                }
+            }
 
             // Save the updated credential book back to storage first.
             credentials_storage
@@ -328,20 +339,14 @@ where
     }
 
     fn extract_unscoped_metadata(new_prefs: IdentityManagerPreferences) -> DeviceIdentityMetaData {
-        let device_name = new_prefs.device_name;
-        let device_type = new_prefs.device_type;
-        let instance_type = new_prefs.instance_type;
-        let device_model_name = new_prefs.device_model_name;
-        let device_manufacturer = new_prefs.device_manufacturer;
-
-        DeviceIdentityMetaData {
-            device_type: DeviceType::from_i32(device_type as i32).unwrap_or_default().into(),
-            device_name,
-            device_manufacturer,
-            device_model_name,
-            instance_type: InstanceType::from_i32(instance_type as i32).unwrap_or_default().into(),
-            ..Default::default()
-        }
+        let mut metadata = DeviceIdentityMetaData::new();
+        metadata.set_device_type(DeviceType::from(new_prefs.device_type as i32));
+        metadata.set_device_name(new_prefs.device_name);
+        metadata.set_device_id(new_prefs.device_id.to_vec());
+        metadata.set_device_manufacturer(new_prefs.device_manufacturer);
+        metadata.set_device_model_name(new_prefs.device_model_name);
+        metadata.set_instance_type(InstanceType::from(new_prefs.instance_type as i32));
+        metadata
     }
 
     fn verify_credential_validity(
@@ -349,10 +354,13 @@ where
         local_credential_book: &LocalCredentialBook,
         provider_name: &ProviderName,
     ) -> Result<(), CredentialsError> {
-        for scoped_broadcast_credentials in local_credential_book.local_credentials.values() {
-            if !credentials::are_broadcast_credentials_valid(
-                &scoped_broadcast_credentials.broadcast_credentials,
-            ) {
+        for scoped_broadcast_credentials in local_credential_book.local_credentials().values() {
+            let creds: Vec<_> = scoped_broadcast_credentials
+                .broadcast_credentials()
+                .into_iter()
+                .map(|c| c.to_owned())
+                .collect();
+            if !credentials::are_broadcast_credentials_valid(&creds) {
                 self.wipeout_credentials(provider_name, None)?;
                 self.replenish_credentials(provider_name, None)?;
                 return Err(CredentialsError::InvalidCredentialMaterial);
@@ -365,13 +373,11 @@ where
         cred: &BroadcastCredential,
     ) -> Result<V0BroadcastCredential, CredentialsError> {
         let key_seed: [u8; 32] = cred
-            .key_seed
-            .clone()
+            .key_seed()
             .try_into()
             .map_err(|_| CredentialsError::InvalidBroadcastCredentials)?;
         let identity_token: [u8; V0_IDENTITY_TOKEN_LEN] = cred
-            .identity_token_v0
-            .clone()
+            .identity_token_v0()
             .try_into()
             .map_err(|_| CredentialsError::InvalidBroadcastCredentials)?;
         Ok(V0BroadcastCredential::new(key_seed, V0IdentityToken::new(identity_token)))
@@ -381,16 +387,20 @@ where
         cred: &BroadcastCredential,
     ) -> Result<V1BroadcastCredential, CredentialsError> {
         let key_seed: [u8; 32] = cred
-            .key_seed
-            .clone()
+            .key_seed()
             .try_into()
             .map_err(|_| CredentialsError::InvalidBroadcastCredentials)?;
         let identity_token: [u8; V1_IDENTITY_TOKEN_LEN] = cred
-            .identity_token_v1
-            .clone()
+            .identity_token_v1()
             .try_into()
             .map_err(|_| CredentialsError::InvalidBroadcastCredentials)?;
-        Ok(V1BroadcastCredential::new(key_seed, V1IdentityToken::from(identity_token)))
+        Ok(V1BroadcastCredential::new(
+            key_seed,
+            V1IdentityToken::from(identity_token),
+            // Using a placeholder value of 0x00 (UNKNOWN, 0) for IdentityHint.
+            // This should be replaced with a real IdentityHint derived from credential properties.
+            IdentityHint::from_byte(0x00),
+        ))
     }
 
     fn create_scoped_metadata(
@@ -399,9 +409,11 @@ where
         stable_device_id: Option<[u8; DEVICE_ID_LENGTH]>,
     ) -> DeviceIdentityMetaData {
         let mut metadata = self.inner.load().unscoped_metadata.clone();
-        metadata.visibility_scope = protobuf::MessageField::some(visibility_scope.clone().into());
+        metadata.set_visibility_scope(credential_proto::visibility_scope_to_proto(
+            visibility_scope.clone(),
+        ));
         if let Some(id) = stable_device_id {
-            metadata.device_id = id.to_vec();
+            metadata.set_device_id(id.to_vec());
         }
         metadata
     }
@@ -436,35 +448,38 @@ where
         credentials: &[DiscoveryCredential],
     ) -> Arc<PrecalculatedOwnedCredentialBookWithId<EncryptedMetadata>> {
         let v0_creds = credentials.iter().filter_map(|cred| {
-            let key_seed: [u8; 32] = cred.key_seed.clone().try_into().ok()?;
+            let key_seed: [u8; 32] = cred.key_seed().try_into().ok()?;
             let identity_token_hmac_key_v0: [u8; 32] =
-                cred.identity_token_hmac_key_v0.clone().try_into().ok()?;
+                cred.identity_token_hmac_key_v0().try_into().ok()?;
             Some(MatchableCredential {
                 discovery_credential: V0DiscoveryCredential::new(
                     key_seed,
                     identity_token_hmac_key_v0,
                 ),
                 match_data: EncryptedMetadata::new(
-                    cred.encrypted_metadata_bytes_v0.clone(),
-                    cred.id,
+                    cred.encrypted_metadata_bytes_v0().to_vec(),
+                    cred.id(),
                 ),
             })
         });
         let v1_creds = credentials.iter().filter_map(|cred| {
-            let key_seed: [u8; 32] = cred.key_seed.clone().try_into().ok()?;
+            let key_seed: [u8; 32] = cred.key_seed().try_into().ok()?;
             let identity_token_short_salt_adv_hmac_key: [u8; 32] =
-                cred.identity_token_short_salt_adv_hmac_key_v1.clone().try_into().ok()?;
+                cred.identity_token_short_salt_adv_hmac_key_v1().try_into().ok()?;
             let identity_token_extended_salt_hmac_key: [u8; 32] =
-                cred.identity_token_extended_salt_adv_hmac_key_v1.clone().try_into().ok()?;
+                cred.identity_token_extended_salt_adv_hmac_key_v1().try_into().ok()?;
             Some(MatchableCredential {
                 discovery_credential: V1DiscoveryCredential::new(
                     key_seed,
+                    // Using a placeholder value of 0x00 (UNKNOWN, 0) for IdentityHint.
+                    // This should be replaced with a real IdentityHint derived from credential properties.
+                    IdentityHint::from_byte(0x00),
                     identity_token_short_salt_adv_hmac_key,
                     identity_token_extended_salt_hmac_key,
                 ),
                 match_data: EncryptedMetadata::new(
-                    cred.encrypted_metadata_bytes_v1.clone(),
-                    cred.id,
+                    cred.encrypted_metadata_bytes_v1().to_vec(),
+                    cred.id(),
                 ),
             })
         });
@@ -483,14 +498,12 @@ where
         let mut consumed_salts_book =
             self.credentials_storage.get_consumed_salts(&provider_name).unwrap_or_default();
 
+        let key = active_cred.id() as u32;
         let mut consumed_salts_for_cred: HashSet<Vec<u8>> = consumed_salts_book
-            .consumed_salts_map
-            .entry(active_cred.id as u32)
-            .or_default()
-            .salt
-            .iter()
-            .cloned()
-            .collect();
+            .consumed_salts_map()
+            .get(key)
+            .map(|consumed| consumed.salt().into_iter().map(|s| s.to_vec()).collect())
+            .unwrap_or_default();
 
         if consumed_salts_for_cred.len() >= MAX_NUM_SALTS {
             info!("All salts consumed for V0 credential, regenerating credentials for provider.");
@@ -511,8 +524,12 @@ where
             // Found a new salt.
             let _ = consumed_salts_for_cred.insert(salt_vec);
 
-            consumed_salts_book.consumed_salts_map.entry(active_cred.id as u32).or_default().salt =
-                consumed_salts_for_cred.into_iter().collect();
+            let mut new_consumed_salts = credential_proto::proto::ConsumedSalts::new();
+            new_consumed_salts.salt_mut().extend(consumed_salts_for_cred.into_iter());
+
+            let _ = consumed_salts_book
+                .consumed_salts_map_mut()
+                .insert(active_cred.id() as u32, new_consumed_salts);
 
             self.credentials_storage.insert_consumed_salts(&provider_name, consumed_salts_book)?;
 
@@ -582,10 +599,13 @@ where
             let _ = new_inner.broadcast_credentials.insert(
                 provider_name.clone(),
                 local_credential_book
-                    .local_credentials
-                    .clone()
+                    .local_credentials()
                     .into_iter()
-                    .map(|(k, v)| (k, v.broadcast_credentials))
+                    .map(|(k, v)| {
+                        let creds: Vec<_> =
+                            v.broadcast_credentials().into_iter().map(|c| c.to_owned()).collect();
+                        (k, creds)
+                    })
                     .collect(),
             );
             new_inner
@@ -640,10 +660,13 @@ where
             let _ = new_inner.broadcast_credentials.insert(
                 provider_name.clone(),
                 local_credential_book
-                    .local_credentials
-                    .clone()
+                    .local_credentials()
                     .into_iter()
-                    .map(|(k, v)| (k, v.broadcast_credentials))
+                    .map(|(k, v)| {
+                        let creds: Vec<_> =
+                            v.broadcast_credentials().into_iter().map(|c| c.to_owned()).collect();
+                        (k, creds)
+                    })
                     .collect(),
             );
             new_inner
@@ -690,7 +713,7 @@ where
     fn notify_contact_credential_used(&self, id: i64) {
         // Try to find the credential in our frequent list/cache or DB.
         let inner = self.inner.load();
-        let existing_index = inner.frequent_contact_credentials.iter().position(|c| c.id == id);
+        let existing_index = inner.frequent_contact_credentials.iter().position(|c| c.id() == id);
 
         let credential_to_promote = if let Some(index) = existing_index {
             if index == 0 {
@@ -709,7 +732,12 @@ where
             // Not in cache, try to find in DB.
             let found_in_db = self.inner.load().provider_names.iter().find_map(|provider_name| {
                 self.credentials_storage.get_remote_credentials(provider_name).ok().and_then(
-                    |book| book.contacts_remote_credentials.into_iter().find(|c| c.id == id),
+                    |book| {
+                        book.contacts_remote_credentials()
+                            .into_iter()
+                            .find(|c| c.id() == id)
+                            .map(|c| c.to_owned())
+                    },
                 )
             });
 
@@ -725,7 +753,7 @@ where
 
             // Check again inside lock to see if it moved or was added.
             if let Some(current_index) =
-                new_inner.frequent_contact_credentials.iter().position(|c| c.id == id)
+                new_inner.frequent_contact_credentials.iter().position(|c| c.id() == id)
             {
                 if current_index == 0 {
                     return inner.clone();
@@ -750,58 +778,6 @@ where
         });
     }
 
-    fn get_signing_credential_id(&self, token: &AuthToken) -> Result<i64, CredentialsError> {
-        self.inner
-            .load()
-            .provider_names
-            .iter()
-            .find_map(|provider_name| {
-                self.credentials_storage.get_local_credentials(provider_name).ok().and_then(
-                    |local_credential_book| {
-                        local_credential_book.local_credentials.values().find_map(|scoped_creds| {
-                            scoped_creds.broadcast_credentials.iter().find_map(|cred| {
-                                let local_auth_token =
-                                    credentials::extract_auth_token::<C>(&cred.key_seed);
-                                if local_auth_token == *token {
-                                    Some(cred.id)
-                                } else {
-                                    None
-                                }
-                            })
-                        })
-                    },
-                )
-            })
-            .ok_or(CredentialsError::CredentialNotFound)
-    }
-
-    fn get_verifying_discovery_credential(
-        &self,
-        token: &AuthToken,
-    ) -> Result<DiscoveryCredential, CredentialsError> {
-        self.inner
-            .load()
-            .provider_names
-            .iter()
-            .find_map(|provider_name| {
-                self.credentials_storage.get_remote_credentials(provider_name).ok().and_then(
-                    |remote_creds_book| {
-                        remote_creds_book
-                            .self_remote_credentials
-                            .iter()
-                            .chain(&remote_creds_book.contacts_remote_credentials)
-                            .find(|cred| {
-                                let local_auth_token =
-                                    credentials::extract_auth_token::<C>(&cred.key_seed);
-                                local_auth_token == *token
-                            })
-                            .cloned()
-                    },
-                )
-            })
-            .ok_or(CredentialsError::CredentialNotFound)
-    }
-
     fn update_remote_credentials(
         &self,
         provider_name: &ProviderName,
@@ -812,14 +788,11 @@ where
 
         // TODO: add support for FAMILY scope remote credentials.
         for cred in credentials {
-            let level = cred
-                .visibility_scope
-                .as_ref()
-                .and_then(|s| s.level.enum_value().ok())
-                .unwrap_or(VISIBILITY_LEVEL_UNSPECIFIED);
+            let level = cred.visibility_scope().level();
+
             match level {
-                VISIBILITY_LEVEL_SELF_GROUP => self_remote_credentials.push(cred),
-                VISIBILITY_LEVEL_CONTACTS_GROUP => contacts_remote_credentials.push(cred),
+                ProtoVisibilityLevel::SelfGroup => self_remote_credentials.push(cred),
+                ProtoVisibilityLevel::ContactsGroup => contacts_remote_credentials.push(cred),
                 _ => {
                     // Unknown or unsupported visibility level, ignore.
                 }
@@ -828,14 +801,14 @@ where
 
         // Create a set of IDs for the new credentials for fast lookup.
         let new_contact_cred_ids: HashSet<i64> =
-            contacts_remote_credentials.iter().map(|c| c.id).collect();
+            contacts_remote_credentials.iter().map(|c| c.id()).collect();
         let provider_name_str = provider_name.0.clone();
 
-        let remote_credentials = RemoteCredentialBook {
-            self_remote_credentials,
-            contacts_remote_credentials,
-            ..Default::default()
-        };
+        let mut remote_credentials = credential_proto::proto::RemoteCredentialBook::new();
+        remote_credentials.self_remote_credentials_mut().extend(self_remote_credentials);
+
+        remote_credentials.contacts_remote_credentials_mut().extend(contacts_remote_credentials);
+
         self.credentials_storage.insert_remote_credentials(provider_name, remote_credentials).map_err(
             |err| {
                 log::error!(
@@ -857,12 +830,13 @@ where
             // Prune frequent_contact_credentials associated with this provider
             // that are NOT in the new list.
             new_inner.frequent_contact_credentials.retain(|c| {
-                let Some(scope) = c.visibility_scope.as_ref() else {
+                if !c.has_visibility_scope() {
                     return false;
-                };
+                }
+                let scope = c.visibility_scope();
 
-                if scope.provider_name == provider_name_str {
-                    new_contact_cred_ids.contains(&c.id)
+                if scope.provider_name() == provider_name_str.as_str() {
+                    new_contact_cred_ids.contains(&c.id())
                 } else {
                     true // Keep credentials from other providers
                 }
@@ -906,11 +880,12 @@ where
 
                     // Remove all frequent credentials associated with this provider.
                     new_inner.frequent_contact_credentials.retain(|c| {
-                        let Some(scope) = c.visibility_scope.as_ref() else {
+                        if !c.has_visibility_scope() {
                             return false;
-                        };
+                        }
+                        let scope = c.visibility_scope();
 
-                        scope.provider_name != provider_name_str
+                        scope.provider_name() != provider_name_str.as_str()
                     });
 
                     new_inner.frequent_contact_discovery_credential_book =
@@ -925,7 +900,7 @@ where
                 // Wipeout specific visibility level credentials.
                 let mut local_credential_book =
                     self.credentials_storage.get_local_credentials(provider_name)?;
-                if local_credential_book.local_credentials.remove(&(level as i32)).is_some() {
+                if local_credential_book.local_credentials_mut().remove(level as i32) {
                     self.credentials_storage
                         .insert_local_credentials(provider_name, local_credential_book)?;
 
@@ -957,7 +932,10 @@ where
                 info!("Failed to load local credentials for {provider_name:?} with {err:?}, replenishing from scratch.");
                 LocalCredentialBook::default()
             })
-            .local_credentials.clone(); // We clone to prevent mutating credentials on disk.
+            .local_credentials()
+            .into_iter()
+            .map(|(k, v)| (k, v.to_owned()))
+            .collect::<std::collections::HashMap<_, _>>();
 
         let levels_to_replenish = match visibility_level {
             Some(level) => vec![level],
@@ -988,21 +966,28 @@ where
             let mut valid_discovery_creds = Vec::new();
 
             for (local, shared) in broadcast_credentials
-                .broadcast_credentials
-                .iter()
-                .zip(broadcast_credentials.converted_discovery_credentials.iter())
+                .broadcast_credentials()
+                .into_iter()
+                .zip(broadcast_credentials.converted_discovery_credentials().into_iter())
             {
-                if !credentials::is_expired_credential(local) {
-                    valid_broadcast_creds.push(local.clone());
-                    valid_discovery_creds.push(shared.clone());
-                    start_time_millis = max(start_time_millis, local.end_time_millis);
+                let owned_local = local.to_owned();
+
+                if !credentials::is_expired_credential(&owned_local) {
+                    valid_broadcast_creds.push(owned_local);
+                    valid_discovery_creds.push(shared.to_owned());
+                    start_time_millis = max(start_time_millis, local.end_time_millis());
                 }
             }
 
-            broadcast_credentials.broadcast_credentials = valid_broadcast_creds;
-            broadcast_credentials.converted_discovery_credentials = valid_discovery_creds;
+            broadcast_credentials.broadcast_credentials_mut().clear();
+            broadcast_credentials.broadcast_credentials_mut().extend(valid_broadcast_creds);
 
-            let credential_count = broadcast_credentials.broadcast_credentials.len();
+            broadcast_credentials.converted_discovery_credentials_mut().clear();
+            broadcast_credentials
+                .converted_discovery_credentials_mut()
+                .extend(valid_discovery_creds);
+
+            let credential_count = broadcast_credentials.broadcast_credentials().len();
 
             if EXPECTED_NUM_LOCAL_CREDENTIALS > credential_count {
                 // TODO: log metrics
@@ -1041,10 +1026,12 @@ where
                     &device_identity_metadata,
                 ) {
                     Ok((broadcast_credential, discovery_credential)) => {
-                        start_time_millis = broadcast_credential.end_time_millis;
-                        broadcast_credentials.broadcast_credentials.push(broadcast_credential);
+                        start_time_millis = broadcast_credential.end_time_millis();
                         broadcast_credentials
-                            .converted_discovery_credentials
+                            .broadcast_credentials_mut()
+                            .push(broadcast_credential);
+                        broadcast_credentials
+                            .converted_discovery_credentials_mut()
                             .push(discovery_credential);
                     }
                     Err(err) => {
@@ -1054,7 +1041,10 @@ where
             }
         }
 
-        let local_credential_book = LocalCredentialBook { local_credentials, ..Default::default() };
+        let mut local_credential_book = LocalCredentialBook::new();
+        for (k, v) in local_credentials {
+            let _ = local_credential_book.local_credentials_mut().insert(k, v);
+        }
         Self::notify_provider_of_local_credentials_change(
             provider_name,
             local_credential_book.clone(),
@@ -1074,10 +1064,13 @@ where
             let _ = new_inner.broadcast_credentials.insert(
                 provider_name.clone(),
                 local_credential_book
-                    .local_credentials
-                    .clone()
+                    .local_credentials()
                     .into_iter()
-                    .map(|(k, v)| (k, v.broadcast_credentials))
+                    .map(|(k, v)| {
+                        let creds: Vec<_> =
+                            v.broadcast_credentials().into_iter().map(|c| c.to_owned()).collect();
+                        (k, creds)
+                    })
                     .collect(),
             );
             new_inner
@@ -1107,16 +1100,26 @@ where
         self.remote_discovery_credentials_changed.subscribe()
     }
 
-    fn get_visibility_scope_from_id(&self, id: i64) -> Option<VisibilityScope> {
+    fn get_identity_handle_from_id(&self, id: i64) -> Option<IdentityHandle> {
         self.inner.load().provider_names.iter().find_map(|provider_name| {
             self.credentials_storage.get_remote_credentials(provider_name).ok().and_then(
                 |remote_creds_book| {
                     remote_creds_book
-                        .self_remote_credentials
-                        .iter()
-                        .chain(remote_creds_book.contacts_remote_credentials.iter())
-                        .find(|cred| cred.id == id)
-                        .map(|cred| cred.visibility_scope.clone().unwrap_or_default().into())
+                        .self_remote_credentials()
+                        .into_iter()
+                        .chain(remote_creds_book.contacts_remote_credentials())
+                        .find(|cred| cred.id() == id)
+                        .and_then(|cred| {
+                            let visibility_scope = credential_proto::proto_to_visibility_scope(
+                                cred.visibility_scope().to_owned(),
+                            )
+                            .ok()?;
+                            Some(IdentityHandle::new(
+                                cred.id() as i32,
+                                provider_name.clone(),
+                                visibility_scope.level(),
+                            ))
+                        })
                 },
             )
         })

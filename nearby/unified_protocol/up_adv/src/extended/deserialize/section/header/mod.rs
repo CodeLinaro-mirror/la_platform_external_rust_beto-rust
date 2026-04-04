@@ -15,8 +15,8 @@
 //! High-level, early-stage parsed structures for a section: the header, then everything else.
 
 use crate::extended::{
-    salt::ShortV1Salt, EncodingType, V1_ENCODING_ENCRYPTED, V1_ENCODING_ENCRYPTED_SHORT,
-    V1_ENCODING_UNENCRYPTED, V1_IDENTITY_TOKEN_LEN,
+    identity_hint::IdentityHint, salt::ShortV1Salt, EncodingType, V1_ENCODING_ENCRYPTED,
+    V1_ENCODING_ENCRYPTED_SHORT, V1_ENCODING_UNENCRYPTED, V1_IDENTITY_TOKEN_LEN,
 };
 use crate::helpers::parse_byte_array;
 use nom::{combinator, number, sequence};
@@ -62,17 +62,26 @@ impl SectionHeader {
         let encoding = EncodingType(encoding);
         match encoding {
             V1_ENCODING_UNENCRYPTED => Ok((input, Ok(SectionHeader::Unencrypted))),
-            V1_ENCODING_ENCRYPTED => {
-                combinator::map(CiphertextExtendedIdentityToken::parse, |token| {
-                    Ok(SectionHeader::Encrypted(EncryptedSectionHeader::MicEncrypted { token }))
-                })(input)
-            }
+            V1_ENCODING_ENCRYPTED => combinator::map(
+                sequence::tuple((parse_identity_hint, CiphertextExtendedIdentityToken::parse)),
+                |(identity_hint, token)| {
+                    Ok(SectionHeader::Encrypted(EncryptedSectionHeader::MicEncrypted {
+                        identity_hint,
+                        token,
+                    }))
+                },
+            )(input),
             V1_ENCODING_ENCRYPTED_SHORT => combinator::map(
-                sequence::tuple((ShortV1Salt::parse, CiphertextExtendedIdentityToken::parse)),
-                |(salt, token)| {
+                sequence::tuple((
+                    parse_identity_hint,
+                    parse_v1_short_salt,
+                    CiphertextExtendedIdentityToken::parse,
+                )),
+                |(identity_hint, salt, token)| {
                     Ok(SectionHeader::Encrypted(EncryptedSectionHeader::MicShortSalt {
                         salt,
                         token,
+                        identity_hint,
                     }))
                 },
             )(input),
@@ -81,19 +90,34 @@ impl SectionHeader {
     }
 }
 
+fn parse_identity_hint(input: &[u8]) -> nom::IResult<&[u8], IdentityHint> {
+    combinator::map(number::complete::u8, IdentityHint::from_byte)(input)
+}
+
+fn parse_v1_short_salt(input: &[u8]) -> nom::IResult<&[u8], ShortV1Salt> {
+    combinator::map(parse_byte_array::<2>, ShortV1Salt::from)(input)
+}
+
 #[allow(clippy::enum_variant_names)]
 #[derive(PartialEq, Eq, Debug)]
 pub(crate) enum EncryptedSectionHeader {
-    MicShortSalt { salt: ShortV1Salt, token: CiphertextExtendedIdentityToken },
-    MicEncrypted { token: CiphertextExtendedIdentityToken },
+    MicEncrypted {
+        identity_hint: IdentityHint,
+        token: CiphertextExtendedIdentityToken,
+    },
+    MicShortSalt {
+        salt: ShortV1Salt,
+        token: CiphertextExtendedIdentityToken,
+        identity_hint: IdentityHint,
+    },
 }
 impl EncryptedSectionHeader {
     /// Gets the 4-bit encoding ID of the encoding to be employed
     /// according to the section header.
     pub(crate) fn encoding_type(&self) -> EncodingType {
         match self {
-            Self::MicShortSalt { salt: _, token: _ } => V1_ENCODING_ENCRYPTED_SHORT,
-            Self::MicEncrypted { token: _ } => V1_ENCODING_ENCRYPTED,
+            Self::MicEncrypted { .. } => V1_ENCODING_ENCRYPTED,
+            Self::MicShortSalt { .. } => V1_ENCODING_ENCRYPTED_SHORT,
         }
     }
 }

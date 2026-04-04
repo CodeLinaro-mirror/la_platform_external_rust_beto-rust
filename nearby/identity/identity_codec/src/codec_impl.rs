@@ -31,19 +31,28 @@ use identity_common::definitions::{VisibilityLevel, VisibilityScope};
 use identity_manager::{
     api::IdentityManager,
     errors::IdentityManagerError,
-    types::{AuthToken, BroadcastSessionId, StableDeviceId},
+    types::{BroadcastSessionId, IdentityHandle, StableDeviceId},
 };
+
+use std::collections::HashSet;
 use std::marker::PhantomData;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use unified_protocol_common::ServiceId;
 
 pub(crate) struct CodecImpl<C: CryptoProvider> {
     pub(crate) identity_manager: Arc<dyn IdentityManager>,
+    #[allow(dead_code)]
+    pub(crate) active_service_ids: RwLock<HashSet<ServiceId>>,
     crypto_provider: PhantomData<C>,
 }
 
 impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
     pub(crate) fn new(identity_manager: Arc<dyn IdentityManager>) -> Self {
-        Self { identity_manager, crypto_provider: PhantomData }
+        Self {
+            identity_manager,
+            active_service_ids: RwLock::new(HashSet::new()),
+            crypto_provider: PhantomData,
+        }
     }
 }
 
@@ -81,16 +90,25 @@ where
         }
     }
 
-    fn is_decoded_device_valid(&self, _auth_token: AuthToken) -> bool {
+    fn is_decoded_device_valid(&self, _identity_handle: IdentityHandle) -> bool {
         unimplemented!()
     }
 
     fn is_the_same_device(
         &self,
-        _stable_id: StableDeviceId,
-        _broadcast_session_id: BroadcastSessionId,
+        stable_id: StableDeviceId,
+        broadcast_session_id: BroadcastSessionId,
     ) -> bool {
-        unimplemented!()
+        use crypto_provider::hkdf::Hkdf;
+        use identity_manager::types::BROADCAST_SESSION_HASH_SIZE;
+
+        let salt = broadcast_session_id.salt();
+        let hkdf = C::HkdfSha256::new(Some(&salt), &stable_id.0);
+        let mut id_hash = [0u8; BROADCAST_SESSION_HASH_SIZE];
+        #[allow(clippy::expect_used)]
+        hkdf.expand(&[], &mut id_hash).expect("HKDF expand must succeed");
+
+        id_hash == broadcast_session_id.hash()
     }
 
     async fn broadcast_credentials_changed(&self) -> Result<VisibilityScope, IdentityManagerError> {
@@ -103,6 +121,10 @@ where
 
     fn rotate_broadcast_session_id(&self) {
         self.identity_manager.rotate_broadcast_session_id()
+    }
+
+    fn local_broadcast_session_id(&self) -> BroadcastSessionId {
+        self.identity_manager.local_broadcast_session_id()
     }
 }
 
@@ -140,7 +162,7 @@ where
         }
     }
 
-    fn is_decoded_device_valid(&self, _auth_token: AuthToken) -> bool {
+    fn is_decoded_device_valid(&self, _identity_handle: IdentityHandle) -> bool {
         unimplemented!()
     }
 
@@ -149,7 +171,8 @@ where
         _stable_id: StableDeviceId,
         _broadcast_session_id: BroadcastSessionId,
     ) -> bool {
-        unimplemented!()
+        // Public only mode does not support decryption of stable device IDs. Always return false.
+        false
     }
 
     async fn broadcast_credentials_changed(&self) -> Result<VisibilityScope, IdentityManagerError> {
@@ -162,5 +185,9 @@ where
 
     fn rotate_broadcast_session_id(&self) {
         self.identity_manager.rotate_broadcast_session_id()
+    }
+
+    fn local_broadcast_session_id(&self) -> BroadcastSessionId {
+        self.identity_manager.local_broadcast_session_id()
     }
 }

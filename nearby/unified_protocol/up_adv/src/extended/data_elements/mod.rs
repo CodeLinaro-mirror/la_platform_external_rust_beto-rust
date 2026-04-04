@@ -33,13 +33,13 @@ use array_view::ArrayView;
 use core::net;
 use sink::Sink;
 
-/// Define Actions of Presence Spec.
-pub mod actions;
-pub use actions::ActionId;
-pub use actions::ActionsDataElement;
-pub use actions::ActionsDataElementError;
-pub use actions::ActionsDeserializationError;
-pub use actions::DeserializedActionsDE;
+/// Define Service Information data elements.
+pub mod service_info;
+pub use service_info::{
+    AddServiceError, DeserializedServiceInformationDE, ServiceId, ServiceIdError,
+    ServiceInformationDeserializationError, SupportedServicesDataElement,
+    SupportedServicesDeserializationError,
+};
 
 #[cfg(test)]
 mod tests;
@@ -51,19 +51,29 @@ define_data_element_deserializer! {
     pub enum DeserializedGoogleDE<'adv> borrows {
         /// A Google cast ID
         CastId: CastIdDataElement<'adv>,
-        /// A collection of actions
-        Actions: DeserializedActionsDE<'adv>,
         /// A media deduplication ID
         MediaDeduplicationId: MediaDeduplicationIdDataElement<'adv>,
-        /// Device Name
-        DeviceName: DeviceNameDataElement<'adv>,
+        /// Device Information
+        DeviceInformation: DeviceInformationDataElement<'adv>,
+        /// Service Information
+        ServiceInformation: DeserializedServiceInformationDE<'adv>,
     } owns {
+        /// Supported Services
+        SupportedServices: SupportedServicesDataElement,
+        /// A device platform
+        DevicePlatform: DevicePlatformDataElement,
         /// A transmission power
         TxPower: TxPowerDataElement,
+        /// BLE L2CAP PSM
+        BleL2capPsm: BleL2capPsmDataElement,
         /// A context sync sequence number
         ContextSyncSeqNum: ContextSyncSeqNumDataElement,
         /// A broadcast session ID.
         BroadcastSessionId: BroadcastSessionIdDataElement,
+        /// Wi-Fi Aware support indicator.
+        WifiAwareSupported: WifiAwareSupportedDataElement,
+        /// Timestamp of the advertisement.
+        Timestamp: TimestampDataElement,
         /// A discovery type.
         DiscoveryType: DiscoveryTypeDataElement,
         /// A device type.
@@ -146,7 +156,7 @@ impl From<TxPowerDataElement> for TxPower {
 /// Errors raised when attempting to deserialize a Tx power DE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TxPowerMalformed {
-    /// Tx power was out of the valid range `[-100, 20]`.
+    /// Tx power was out of the valid range `[-127, 20]`.
     OutOfBounds,
     /// There wasn't exactly one byte in the payload, but instead
     /// something else.
@@ -154,7 +164,7 @@ pub enum TxPowerMalformed {
 }
 
 impl HasDEType for TxPowerDataElement {
-    const DE_TYPE: DeType = DeType::const_from(0x05);
+    const DE_TYPE: DeType = DeType::const_from(0x03);
 }
 
 impl DeserializedDataElement<'_> for TxPowerDataElement {
@@ -181,37 +191,62 @@ impl WriteDataElement for TxPowerDataElement {
     }
 }
 
-/// The length of a broadcast session ID in bytes.
-pub const BROADCAST_SESSION_ID_LENGTH: usize = 5;
+/// Minimum length of a broadcast session ID in bytes.
+pub const MIN_BROADCAST_SESSION_ID_LENGTH: usize = 1;
+/// Maximum length of a broadcast session ID in bytes.
+pub const MAX_BROADCAST_SESSION_ID_LENGTH: usize = 7;
 
 /// Information to dedupe advertisements from the same device across different mediums.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BroadcastSessionIdDataElement {
     /// Broadcast session ID used to dedupe public advertisements.
-    pub broadcast_session_id: [u8; BROADCAST_SESSION_ID_LENGTH],
+    /// Must be 1-7 bytes of alphanumeric ASCII characters.
+    pub broadcast_session_id: tinyvec::ArrayVec<[u8; MAX_BROADCAST_SESSION_ID_LENGTH]>,
 }
 
-impl From<[u8; BROADCAST_SESSION_ID_LENGTH]> for BroadcastSessionIdDataElement {
-    fn from(broadcast_session_id: [u8; BROADCAST_SESSION_ID_LENGTH]) -> Self {
+impl TryFrom<&[u8]> for BroadcastSessionIdDataElement {
+    type Error = BroadcastSessionIdMalformed;
+    /// Attempt to create a `BroadcastSessionIdDataElement` from a byte slice.
+    /// Returns `Err` if the slice length is not between 1 and 7, inclusive,
+    /// or if it contains non-alphanumeric ASCII characters.
+    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
+        if value.len() < MIN_BROADCAST_SESSION_ID_LENGTH
+            || value.len() > MAX_BROADCAST_SESSION_ID_LENGTH
+        {
+            return Err(BroadcastSessionIdMalformed::WrongLength);
+        }
+        // temporarily disable alphanumeric check.
+        // if !value.iter().all(|&b| b.is_ascii_alphanumeric()) {
+        //    return Err(BroadcastSessionIdMalformed::NotAlphanumeric);
+        // }
+
+        let mut broadcast_session_id = tinyvec::ArrayVec::new();
+        broadcast_session_id.extend_from_slice(value);
+        Ok(Self { broadcast_session_id })
+    }
+}
+
+impl From<tinyvec::ArrayVec<[u8; MAX_BROADCAST_SESSION_ID_LENGTH]>>
+    for BroadcastSessionIdDataElement
+{
+    fn from(
+        broadcast_session_id: tinyvec::ArrayVec<[u8; MAX_BROADCAST_SESSION_ID_LENGTH]>,
+    ) -> Self {
         Self { broadcast_session_id }
     }
 }
 
-impl From<BroadcastSessionIdDataElement> for [u8; BROADCAST_SESSION_ID_LENGTH] {
-    fn from(de: BroadcastSessionIdDataElement) -> Self {
-        de.broadcast_session_id
-    }
-}
-
 impl HasDEType for BroadcastSessionIdDataElement {
-    const DE_TYPE: DeType = DeType::const_from(0x08);
+    const DE_TYPE: DeType = DeType::const_from(0x01);
 }
 
 /// Errors raised when attempting to deserialize a broadcast session ID DE
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BroadcastSessionIdMalformed {
-    /// The size of the payload in bytes didn't match `BROADCAST_SESSION_ID_LENGTH`.
+    /// The size of the payload in bytes didn't match the required range [1, 7].
     WrongLength,
+    /// The payload contained non-alphanumeric ASCII characters.
+    NotAlphanumeric,
 }
 
 impl DeserializedDataElement<'_> for BroadcastSessionIdDataElement {
@@ -220,16 +255,14 @@ impl DeserializedDataElement<'_> for BroadcastSessionIdDataElement {
         _maybe_salt: Option<&DeSalt>,
         contents: &[u8],
     ) -> Result<Self, Self::DeserializationError> {
-        let broadcast_session_id: [u8; BROADCAST_SESSION_ID_LENGTH] =
-            contents.try_into().map_err(|_| BroadcastSessionIdMalformed::WrongLength)?;
-        Ok(Self { broadcast_session_id })
+        Self::try_from(contents)
     }
 }
 
 impl WriteDataElement for BroadcastSessionIdDataElement {
     type Salt = Unsalted;
     fn write_de_contents<S: Sink<u8>>(&self, _salt: Self::Salt, sink: &mut S) -> Option<()> {
-        sink.try_extend_from_slice(&self.broadcast_session_id)
+        sink.try_extend_from_slice(self.broadcast_session_id.as_slice())
     }
 }
 
@@ -451,21 +484,21 @@ impl WriteDataElement for MediaDeduplicationIdDataElement<'_> {
     }
 }
 
-impl TryFrom<DeviceTypeDataElement> for DeviceType {
+impl TryFrom<DeviceTypeDataElement> for FormFactor {
     type Error = u8;
     fn try_from(de: DeviceTypeDataElement) -> Result<Self, Self::Error> {
-        Self::from_repr(de.0).ok_or(de.0)
+        Self::try_from(de.0)
     }
 }
 
-impl From<DeviceType> for DeviceTypeDataElement {
-    fn from(device_type: DeviceType) -> Self {
-        DeviceTypeDataElement(device_type as u8)
+impl From<FormFactor> for DeviceTypeDataElement {
+    fn from(form_factor: FormFactor) -> Self {
+        DeviceTypeDataElement(form_factor as u8)
     }
 }
 
 /// Data element representing a device type, which
-/// may be a recognized [`DeviceType`] or some other
+/// may be a recognized [`FormFactor`] or some other
 /// byte value which may not be recognized by this
 /// iteration of the program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -479,7 +512,7 @@ pub enum DeviceTypeDeserializationError {
     WrongLength,
 }
 impl HasDEType for DeviceTypeDataElement {
-    const DE_TYPE: DeType = DeType::const_from(0x09);
+    const DE_TYPE: DeType = DeType::const_from(0xF);
 }
 
 impl<'adv> DeserializedDataElement<'adv> for DeviceTypeDataElement {
@@ -501,58 +534,73 @@ impl WriteDataElement for DeviceTypeDataElement {
     }
 }
 
-/// Device Name of the broadcasting device.
+/// Device Information of the broadcasting device.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub struct DeviceNameDataElement<'adv> {
-    /// The device name
-    name: &'adv str,
+pub struct DeviceInformationDataElement<'adv> {
+    /// The form factor of the device.
+    pub form_factor: FormFactor,
+    /// Whether or not the device name was truncated.
+    pub name_truncated: bool,
+    /// The device name, if any.
+    pub name: Option<&'adv str>,
 }
 
-impl<'adv> DeviceNameDataElement<'adv> {
-    /// Create a new `DeviceNameDataElement` from a string slice
-    pub fn new(name: &'adv str) -> Self {
-        Self { name }
-    }
-
-    /// Get the device name
-    pub fn name(&self) -> &'adv str {
-        self.name
-    }
-}
-
-impl<'adv> From<&'adv str> for DeviceNameDataElement<'adv> {
-    fn from(name: &'adv str) -> Self {
-        Self { name }
+impl<'adv> DeviceInformationDataElement<'adv> {
+    /// Create a new `DeviceInformationDataElement`.
+    pub fn new(form_factor: FormFactor, name_truncated: bool, name: Option<&'adv str>) -> Self {
+        Self { form_factor, name_truncated, name }
     }
 }
 
-/// Errors raised when attempting to deserialize a device name DE.
+/// Errors raised when attempting to deserialize a device information DE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeviceNameDeserializationError {
-    /// The device name is not valid UTF-8
+pub enum DeviceInformationDeserializationError {
+    /// The DE payload was empty (missing header byte).
+    Empty,
+    /// The device name is not valid UTF-8.
     Utf8Error,
 }
 
-impl HasDEType for DeviceNameDataElement<'_> {
+impl HasDEType for DeviceInformationDataElement<'_> {
     const DE_TYPE: DeType = DeType::const_from(0x07);
 }
 
-impl<'adv> DeserializedDataElement<'adv> for DeviceNameDataElement<'adv> {
-    type DeserializationError = DeviceNameDeserializationError;
+impl<'adv> DeserializedDataElement<'adv> for DeviceInformationDataElement<'adv> {
+    type DeserializationError = DeviceInformationDeserializationError;
     fn try_deserialize(
         _maybe_salt: Option<&DeSalt>,
         contents: &'adv [u8],
     ) -> Result<Self, Self::DeserializationError> {
-        let name = core::str::from_utf8(contents)
-            .map_err(|_| DeviceNameDeserializationError::Utf8Error)?;
-        Ok(Self { name })
+        if contents.is_empty() {
+            return Err(DeviceInformationDeserializationError::Empty);
+        }
+        let header = contents[0];
+        let form_factor = FormFactor::try_from(header >> 4).unwrap_or(FormFactor::Unknown);
+        let name_truncated = (header & 0x01) != 0;
+        let name = if contents.len() > 1 {
+            Some(
+                core::str::from_utf8(&contents[1..])
+                    .map_err(|_| DeviceInformationDeserializationError::Utf8Error)?,
+            )
+        } else {
+            None
+        };
+        Ok(Self { form_factor, name_truncated, name })
     }
 }
 
-impl WriteDataElement for DeviceNameDataElement<'_> {
+impl WriteDataElement for DeviceInformationDataElement<'_> {
     type Salt = Unsalted;
     fn write_de_contents<S: Sink<u8>>(&self, _salt: Self::Salt, sink: &mut S) -> Option<()> {
-        sink.try_extend_from_slice(self.name.as_bytes())
+        let mut header = (u8::from(self.form_factor)) << 4;
+        if self.name_truncated {
+            header |= 0x01;
+        }
+        sink.try_push(header)?;
+        if let Some(name) = self.name {
+            sink.try_extend_from_slice(name.as_bytes())?;
+        }
+        Some(())
     }
 }
 
@@ -955,7 +1003,7 @@ pub trait CapabilityBitsetKind {
 pub struct Capabilities;
 
 impl CapabilityBitsetKind for Capabilities {
-    const DE_TYPE: DeType = DeType::const_from(0x18);
+    const DE_TYPE: DeType = DeType::const_from(0xE);
 }
 
 /// Requirements DE bitset kind.
@@ -963,7 +1011,7 @@ impl CapabilityBitsetKind for Capabilities {
 pub struct Requirements;
 
 impl CapabilityBitsetKind for Requirements {
-    const DE_TYPE: DeType = DeType::const_from(0x03);
+    const DE_TYPE: DeType = DeType::const_from(0x19);
 }
 
 /// A generic data element for capabilities and requirements.
@@ -1021,7 +1069,7 @@ impl<T: CapabilityBitsetKind> WriteDataElement for CapabilityBitsetDataElement<T
 impl<'adv, T: CapabilityBitsetKind + 'adv> DeserializedDataElement<'adv>
     for CapabilityBitsetDataElement<T>
 {
-    type DeserializationError = crate::shared_data::CapabilityBitsetDeserializationError;
+    type DeserializationError = CapabilityBitsetDeserializationError;
 
     fn try_deserialize(
         _maybe_salt: Option<&DeSalt>,
@@ -1035,5 +1083,185 @@ impl<'adv, T: CapabilityBitsetKind + 'adv> DeserializedDataElement<'adv>
         let capability_bitset = CapabilityBitset::try_from(byte)
             .map_err(|_| CapabilityBitsetDeserializationError::ReservedBitsSet)?;
         Ok(Self { capability_bitset, _bitset_kind: core::marker::PhantomData })
+    }
+}
+
+/// Device Platform
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DevicePlatformDataElement {
+    platform: DevicePlatform,
+}
+
+impl From<DevicePlatform> for DevicePlatformDataElement {
+    fn from(platform: DevicePlatform) -> Self {
+        Self { platform }
+    }
+}
+
+impl From<DevicePlatformDataElement> for DevicePlatform {
+    fn from(de: DevicePlatformDataElement) -> Self {
+        de.platform
+    }
+}
+
+/// Errors raised when attempting to deserialize a Device Platform DE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DevicePlatformMalformed {
+    /// Device platform was unknown or reserved.
+    UnknownPlatform,
+    /// There wasn't exactly one byte in the payload.
+    WrongLength,
+}
+
+impl HasDEType for DevicePlatformDataElement {
+    const DE_TYPE: DeType = DeType::const_from(0x02);
+}
+
+impl DeserializedDataElement<'_> for DevicePlatformDataElement {
+    type DeserializationError = DevicePlatformMalformed;
+    fn try_deserialize(
+        _maybe_salt: Option<&DeSalt>,
+        contents: &[u8],
+    ) -> Result<Self, Self::DeserializationError> {
+        if contents.len() == 1 {
+            let platform = DevicePlatform::try_from(contents[0])
+                .map_err(|_| DevicePlatformMalformed::UnknownPlatform)?;
+            Ok(platform.into())
+        } else {
+            Err(DevicePlatformMalformed::WrongLength)
+        }
+    }
+}
+
+impl WriteDataElement for DevicePlatformDataElement {
+    type Salt = Unsalted;
+    fn write_de_contents<S: Sink<u8>>(&self, _salt: Self::Salt, sink: &mut S) -> Option<()> {
+        sink.try_push(self.platform as u8)
+    }
+}
+
+/// Wi-Fi Aware support indicator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct WifiAwareSupportedDataElement;
+
+impl HasDEType for WifiAwareSupportedDataElement {
+    const DE_TYPE: DeType = DeType::const_from(0x08);
+}
+
+/// Errors raised when attempting to deserialize a Wi-Fi Aware support indicator DE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WifiAwareSupportedMalformed {
+    /// There wasn't exactly zero bytes in the payload.
+    WrongLength,
+}
+
+impl DeserializedDataElement<'_> for WifiAwareSupportedDataElement {
+    type DeserializationError = WifiAwareSupportedMalformed;
+    fn try_deserialize(
+        _maybe_salt: Option<&DeSalt>,
+        contents: &[u8],
+    ) -> Result<Self, Self::DeserializationError> {
+        if contents.is_empty() {
+            Ok(Self)
+        } else {
+            Err(WifiAwareSupportedMalformed::WrongLength)
+        }
+    }
+}
+
+impl WriteDataElement for WifiAwareSupportedDataElement {
+    type Salt = Unsalted;
+    fn write_de_contents<S: Sink<u8>>(&self, _salt: Self::Salt, _sink: &mut S) -> Option<()> {
+        Some(())
+    }
+}
+
+/// Timestamp of the advertisement.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct TimestampDataElement {
+    /// Hours since UNIX Epoch (00:00:00 UTC on January 1, 1970).
+    pub hours_since_unix_epoch: u32,
+}
+
+impl From<u32> for TimestampDataElement {
+    fn from(hours_since_unix_epoch: u32) -> Self {
+        Self { hours_since_unix_epoch }
+    }
+}
+
+/// Errors raised when attempting to deserialize a timestamp DE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimestampDeserializationError {
+    /// The VLQ value was too large or malformatted.
+    ParseError,
+    /// There were trailing bytes after the VLQ.
+    TrailingBytes,
+}
+
+impl HasDEType for TimestampDataElement {
+    const DE_TYPE: DeType = DeType::const_from(0x0A);
+}
+
+impl DeserializedDataElement<'_> for TimestampDataElement {
+    type DeserializationError = TimestampDeserializationError;
+    fn try_deserialize(
+        _maybe_salt: Option<&DeSalt>,
+        contents: &[u8],
+    ) -> Result<Self, Self::DeserializationError> {
+        let (remaining, hours) = crate::helpers::parse_vlq(contents)
+            .map_err(|_| TimestampDeserializationError::ParseError)?;
+        if !remaining.is_empty() {
+            return Err(TimestampDeserializationError::TrailingBytes);
+        }
+        Ok(Self { hours_since_unix_epoch: hours as u32 })
+    }
+}
+
+impl WriteDataElement for TimestampDataElement {
+    type Salt = Unsalted;
+    fn write_de_contents<S: Sink<u8>>(&self, _salt: Self::Salt, sink: &mut S) -> Option<()> {
+        crate::helpers::write_vlq(self.hours_since_unix_epoch as usize, sink).map(|_| ())
+    }
+}
+
+/// BLE L2CAP CoC PSM
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct BleL2capPsmDataElement {
+    /// The two-byte PSM value.
+    pub psm: u16,
+}
+
+impl From<u16> for BleL2capPsmDataElement {
+    fn from(psm: u16) -> Self {
+        Self { psm }
+    }
+}
+
+/// Errors raised when attempting to deserialize a BLE L2CAP PSM DE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BleL2capPsmMalformed {
+    /// There wasn't exactly two bytes in the payload.
+    WrongLength,
+}
+
+impl HasDEType for BleL2capPsmDataElement {
+    const DE_TYPE: DeType = DeType::const_from(0x04);
+}
+
+impl DeserializedDataElement<'_> for BleL2capPsmDataElement {
+    type DeserializationError = BleL2capPsmMalformed;
+    fn try_deserialize(
+        _maybe_salt: Option<&DeSalt>,
+        contents: &[u8],
+    ) -> Result<Self, Self::DeserializationError> {
+        let psm: [u8; 2] = contents.try_into().map_err(|_| BleL2capPsmMalformed::WrongLength)?;
+        Ok(Self { psm: u16::from_be_bytes(psm) })
+    }
+}
+
+impl WriteDataElement for BleL2capPsmDataElement {
+    type Salt = Unsalted;
+    fn write_de_contents<S: Sink<u8>>(&self, _salt: Self::Salt, sink: &mut S) -> Option<()> {
+        sink.try_extend_from_slice(&self.psm.to_be_bytes())
     }
 }

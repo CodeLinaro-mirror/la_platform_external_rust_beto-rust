@@ -26,13 +26,16 @@ use crate::{
         },
         IdentityManagerPreferences, PreferencesManager, DEVICE_ID_LENGTH,
     },
-    types::{BroadcastSessionId, StableDeviceId, BROADCAST_SESSION_ID_SIZE},
+    types::{
+        BroadcastSessionId, IdentityHandle, StableDeviceId, BROADCAST_SESSION_HASH_SIZE,
+        BROADCAST_SESSION_ID_SIZE, BROADCAST_SESSION_SALT_SIZE,
+    },
 };
 use async_trait::async_trait;
-use credential_proto::proto::credential::DiscoveryCredential;
-use crypto_provider::{CryptoProvider, CryptoRng};
+use credential_proto::proto::DiscoveryCredential;
+use crypto_provider::{hkdf::Hkdf, CryptoProvider, CryptoRng};
 use identity_common::definitions::{
-    DeviceInfo, DeviceType, IdentityProviderConfig, ProviderName, VisibilityLevel, VisibilityScope,
+    DeviceInfo, FormFactor, IdentityProviderConfig, ProviderName, VisibilityLevel, VisibilityScope,
 };
 use identity_provider::api::{IdentityProvider, IdentityProviderEvent};
 use std::sync::RwLock;
@@ -44,8 +47,7 @@ use tokio::{
 };
 
 pub(crate) struct IdentityManagerImpl<C: CryptoProvider> {
-    // Pub crate credential_manager for usage by auth implementation outside of this file.
-    pub(crate) credential_manager: Arc<dyn CredentialManager + Send + Sync>,
+    credential_manager: Arc<dyn CredentialManager + Send + Sync>,
     providers: Arc<RwLock<HashMap<ProviderName, Arc<dyn IdentityProvider>>>>,
     provider_tasks: Arc<RwLock<HashMap<ProviderName, JoinHandle<()>>>>,
     preferences: Arc<Mutex<dyn PreferencesManager>>,
@@ -98,8 +100,10 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManagerImpl<C> {
             )
             .await;
         });
+
+        let device_id = preferences_reader.borrow().device_id;
         let local_broadcast_session_id =
-            Arc::new(RwLock::new(Self::generate_broadcast_session_id()));
+            Arc::new(RwLock::new(Self::generate_broadcast_session_id(&device_id)));
 
         Ok(Self {
             providers,
@@ -138,8 +142,10 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManagerImpl<C> {
             )
             .await;
         });
+
+        let device_id = preferences_reader.borrow().device_id;
         let local_broadcast_session_id =
-            Arc::new(RwLock::new(Self::generate_broadcast_session_id()));
+            Arc::new(RwLock::new(Self::generate_broadcast_session_id(&device_id)));
 
         Self {
             providers,
@@ -161,16 +167,28 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManagerImpl<C> {
         bytes
     }
 
-    fn generate_broadcast_session_id() -> BroadcastSessionId {
+    fn generate_broadcast_session_id(
+        device_id_bytes: &[u8; DEVICE_ID_LENGTH],
+    ) -> BroadcastSessionId {
         let mut rng = C::CryptoRng::new();
+        let mut salt = [0u8; BROADCAST_SESSION_SALT_SIZE];
+        rng.fill(&mut salt);
+
+        let hkdf = C::HkdfSha256::new(Some(&salt), device_id_bytes);
+        let mut id_hash = [0u8; BROADCAST_SESSION_HASH_SIZE];
+        #[allow(clippy::expect_used)]
+        hkdf.expand(&[], &mut id_hash).expect("HKDF expand must succeed");
+
         let mut bytes = [0u8; BROADCAST_SESSION_ID_SIZE];
-        rng.fill(&mut bytes);
+        bytes[0..BROADCAST_SESSION_SALT_SIZE].copy_from_slice(&salt);
+        bytes[BROADCAST_SESSION_SALT_SIZE..BROADCAST_SESSION_ID_SIZE].copy_from_slice(&id_hash);
         BroadcastSessionId::new(bytes)
     }
 
     #[allow(clippy::expect_used)]
     pub(crate) fn rotate_local_broadcast_session_id(&self) {
-        let new_broadcast_session_id = Self::generate_broadcast_session_id();
+        let device_id = self.preferences_reader.borrow().device_id;
+        let new_broadcast_session_id = Self::generate_broadcast_session_id(&device_id);
         // SAFETY: A poisoned lock is a panic condition and indicates a bug.
         *self
             .local_broadcast_session_id
@@ -232,6 +250,43 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManagerImpl<C> {
         log::info!("Successfully executed unregister logic for provider: {}", provider_name.0);
     }
 
+    async fn execute_rotate_credentials(
+        provider_name: ProviderName,
+        visibility_level: VisibilityLevel,
+        providers: Arc<RwLock<HashMap<ProviderName, Arc<dyn IdentityProvider>>>>,
+        preferences: Arc<Mutex<dyn PreferencesManager>>,
+        credential_manager: Arc<dyn CredentialManager + Send + Sync>,
+    ) -> Result<(), IdentityManagerError> {
+        log::info!("Rotating credentials for {provider_name:?} with {visibility_level:?}");
+        let mut prefs_lock = preferences.lock().await;
+
+        if visibility_level == VisibilityLevel::SelfScope {
+            log::info!(
+                "Account has been opted out of cross-device settings, regenerating the device ID and rotating SELF scope credentials for all providers."
+            );
+            let device_id = Self::generate_device_id();
+            if let Err(err) = prefs_lock.set_device_id(device_id) {
+                log::error!("Failed to set device id with: {err}");
+            }
+            // Regenerate SELF scope credentials for all providers.
+            // SAFETY: A poisoned lock is a panic condition and indicates a bug.
+            #[allow(clippy::expect_used)]
+            for name in providers.read().expect("RwLock for providers was poisoned").keys() {
+                let _ = credential_manager
+                    .wipeout_credentials(name, Some(VisibilityLevel::SelfScope))
+                    .map_err(|err| {
+                        log::error!("Failed to wipeout credentials for {name:?} with: {err}.");
+                    });
+                credential_manager.replenish_credentials(name, Some(VisibilityLevel::SelfScope))?;
+            }
+        } else {
+            // Regenerate credentials for provider + visibility level.
+            credential_manager.wipeout_credentials(&provider_name, Some(visibility_level))?;
+            credential_manager.replenish_credentials(&provider_name, Some(visibility_level))?;
+        }
+        Ok(())
+    }
+
     async fn run_credentials_changed_loop(
         mut local_discovery_credentials_changed_rx: broadcast::Receiver<LocalDiscoveryCredentials>,
         providers: Arc<RwLock<HashMap<ProviderName, Arc<dyn IdentityProvider>>>>,
@@ -252,21 +307,23 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManagerImpl<C> {
                     if let Some(provider) = provider {
                         let cloned_cred_manager = credential_manager.clone();
                         let cloned_provider_name = provider_name.clone();
+                        let _phantom_c = std::marker::PhantomData::<C>;
                         let task = tokio::spawn(async move {
+                            let _ = _phantom_c;
                             // Convert the book to the format expected by the provider
                             let discovery_credentials: HashMap<VisibilityLevel, Vec<DiscoveryCredential>> =
                                 local_credential_book
-                                    .local_credentials
+                                    .local_credentials()
                                     .iter()
                                     .filter_map(|(level_int, creds)| {
-                                        let level = match *level_int {
+                                        let level = match level_int {
                                             v if v == VisibilityLevel::SelfScope as i32 => VisibilityLevel::SelfScope,
                                             v if v == VisibilityLevel::Family as i32 => VisibilityLevel::Family,
                                             v if v == VisibilityLevel::Contact as i32 => VisibilityLevel::Contact,
                                             v if v == VisibilityLevel::Public as i32 => VisibilityLevel::Public,
                                             _ => return None,
                                         };
-                                        Some((level, creds.converted_discovery_credentials.clone()))
+                                        Some((level, creds.converted_discovery_credentials().into_iter().map(|c| c.to_owned()).collect()))
                                     })
                                     .collect();
 
@@ -387,6 +444,21 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManager for IdentityMana
                             log::error!("Failed to update remote credentials for {provider_name:?} with: {err}");
                         };
                     }
+                    IdentityProviderEvent::RotateCredentials(visibility_level) => {
+                        if let Err(err) = Self::execute_rotate_credentials(
+                            provider_name.clone(),
+                            visibility_level,
+                            cloned_providers.clone(),
+                            cloned_preferences.clone(),
+                            cloned_cred_manager.clone(),
+                        )
+                        .await
+                        {
+                            log::error!(
+                                "Failed to rotate credentials for {provider_name:?} with: {err}"
+                            );
+                        };
+                    }
                 }
             }
 
@@ -409,48 +481,6 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManager for IdentityMana
         let _ = tasks.insert(provider_name_for_map, task);
     }
 
-    async fn rotate_credentials(
-        &self,
-        provider_name: ProviderName,
-        visibility_level: VisibilityLevel,
-    ) -> Result<(), IdentityManagerError> {
-        log::info!("Rotating credentials for {provider_name:?} with {visibility_level:?}");
-        let mut prefs_lock = self.preferences.lock().await;
-
-        if visibility_level == VisibilityLevel::SelfScope {
-            log::info!(
-                "Account has been opted out of cross-device settings, regenerating the device ID and rotating SELF scope credentials for all providers."
-            );
-            let device_id = Self::generate_device_id();
-            if let Err(err) = prefs_lock.set_device_id(device_id) {
-                log::error!("Failed to set device id with: {err}");
-            }
-            // Regenerate SELF scope credentials for all providers.
-            // SAFETY: A poisoned lock is a panic condition and indicates a bug.
-            #[allow(clippy::expect_used)]
-            for name in self.providers.read().expect("RwLock for providers was poisoned").keys() {
-                let _ = self
-                    .credential_manager
-                    .wipeout_credentials(name, Some(VisibilityLevel::SelfScope))
-                    .map_err(|err| {
-                        log::error!("Failed to wipeout credentials for {name:?} with: {err}.");
-                    });
-                let _ = self
-                    .credential_manager
-                    .replenish_credentials(name, Some(VisibilityLevel::SelfScope))?;
-            }
-        } else {
-            // Regenerate credentials for provider + visibility level.
-            let _ = self
-                .credential_manager
-                .wipeout_credentials(&provider_name, Some(visibility_level))?;
-            let _ = self
-                .credential_manager
-                .replenish_credentials(&provider_name, Some(visibility_level))?;
-        }
-        Ok(())
-    }
-
     async fn update_device_info(
         &self,
         device_info: DeviceInfo,
@@ -466,7 +496,7 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManager for IdentityMana
         self.preferences().borrow().device_name.clone()
     }
 
-    fn local_device_type(&self) -> DeviceType {
+    fn local_device_type(&self) -> FormFactor {
         self.preferences().borrow().device_type.try_into().unwrap_or_default()
     }
 
@@ -544,11 +574,8 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManager for IdentityMana
         self.credential_manager.notify_contact_credential_used(id)
     }
 
-    fn get_visibility_scope_from_id(
-        &self,
-        id: i64,
-    ) -> Option<identity_common::definitions::VisibilityScope> {
-        self.credential_manager.get_visibility_scope_from_id(id)
+    fn get_identity_handle_from_id(&self, id: i64) -> Option<IdentityHandle> {
+        self.credential_manager.get_identity_handle_from_id(id)
     }
 
     async fn broadcast_credentials_changed(&self) -> Result<VisibilityScope, IdentityManagerError> {

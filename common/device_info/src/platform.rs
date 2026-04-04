@@ -29,7 +29,10 @@ pub(crate) fn get() -> Result<Box<dyn DeviceState>, SettingsError> {
 
 // We want to panic to make sure any users of this function implement it for their respective platform.
 #[allow(clippy::panic)]
-#[cfg_attr(any(target_os = "windows", target_vendor = "apple"), allow(unsafe_code))]
+#[cfg_attr(
+    any(target_os = "windows", target_vendor = "apple"),
+    allow(unsafe_code)
+)]
 pub(crate) fn device_name() -> String {
     cfg_if! {
         if #[cfg(target_os = "ios")] {

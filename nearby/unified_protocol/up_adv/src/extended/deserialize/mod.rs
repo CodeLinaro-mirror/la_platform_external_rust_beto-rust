@@ -236,6 +236,7 @@ struct SectionsInProcessing<'adv, M: MatchedCredential> {
     encrypted_sections:
         ArrayVecOption<(usize, ResolvableCiphertextSection<'adv>), { UP_V1_ADV_MAX_SECTION_COUNT }>,
     malformed_sections_count: usize,
+    is_wakeup: bool,
 }
 
 impl<'adv, M: MatchedCredential> SectionsInProcessing<'adv, M> {
@@ -246,6 +247,7 @@ impl<'adv, M: MatchedCredential> SectionsInProcessing<'adv, M> {
         header: V1AdvHeader,
         remaining: &'adv [u8],
     ) -> Result<Self, AdvDeserializationError> {
+        let is_wakeup = header.is_wakeup();
         let int_sections = parse_sections::<P>(header, remaining).map_err(|_| {
             AdvDeserializationError::ParseError {
                 details_hazmat: AdvDeserializationErrorDetailsHazmat::AdvertisementDeserializeError,
@@ -265,7 +267,12 @@ impl<'adv, M: MatchedCredential> SectionsInProcessing<'adv, M> {
                 }
             }
         }
-        Ok(Self { deserialized_sections, encrypted_sections, malformed_sections_count: 0 })
+        Ok(Self {
+            deserialized_sections,
+            encrypted_sections,
+            malformed_sections_count: 0,
+            is_wakeup,
+        })
     }
 
     /// Returns true iff we have resolved all sections to identities.
@@ -283,9 +290,23 @@ impl<'adv, M: MatchedCredential> SectionsInProcessing<'adv, M> {
         crypto_material: C,
         match_data: M,
     ) -> Result<(), ArenaOutOfSpace> {
+        let cred_hint = crypto_material.identity_hint();
         let mut i = 0;
         while i < self.encrypted_sections.len() {
             let (section_idx, ref mut section) = self.encrypted_sections[i];
+
+            // Optimization: First check for identity hint match, skip if section hint is populated and there's no match.
+            // We can skip the matching if the hint value is 0x00.
+            let section_hint = match &section.ciphertext_section {
+                CiphertextSection::MicEncrypted(m) => m.contents.identity_hint(),
+            };
+
+            if cred_hint.as_u8() != 0 && section_hint.as_u8() != 0 && cred_hint != section_hint {
+                // Try again with another section
+                i += 1;
+                continue;
+            }
+
             // Fast-path: Check for an identity match, ignore if there's no identity match.
             let identity_resolution_material = match &section.ciphertext_section {
                 CiphertextSection::MicEncrypted(m) => match m.contents.salt {
@@ -368,30 +389,32 @@ impl<'adv, M: MatchedCredential> SectionsInProcessing<'adv, M> {
         // (Note: idx is unique, so unstable sort is ok)
         self.deserialized_sections.sort_unstable_by_key(|(idx, _section)| *idx);
         let ordered_sections = self.deserialized_sections.into_iter().map(|(_idx, s)| s).collect();
-        V1AdvertisementContents::new(ordered_sections, invalid_sections_count)
+        V1AdvertisementContents::new(ordered_sections, invalid_sections_count, self.is_wakeup)
     }
 }
 
 /// The contents of a deserialized and decrypted V1 advertisement.
 #[derive(Debug, PartialEq, Eq)]
 pub struct V1AdvertisementContents<'adv, M: MatchedCredential> {
-    sections: ArrayVecOption<V1DeserializedSection<'adv, M>, UP_V1_ADV_MAX_SECTION_COUNT>,
+    sections: ArrayVecOption<V1DeserializedSection<'adv, M>, { UP_V1_ADV_MAX_SECTION_COUNT }>,
     invalid_sections: usize,
+    is_wakeup: bool,
 }
 
 impl<'adv, M: MatchedCredential> V1AdvertisementContents<'adv, M> {
     fn new(
-        sections: ArrayVecOption<V1DeserializedSection<'adv, M>, UP_V1_ADV_MAX_SECTION_COUNT>,
+        sections: ArrayVecOption<V1DeserializedSection<'adv, M>, { UP_V1_ADV_MAX_SECTION_COUNT }>,
         invalid_sections: usize,
+        is_wakeup: bool,
     ) -> Self {
-        Self { sections, invalid_sections }
+        Self { sections, invalid_sections, is_wakeup }
     }
 
     /// Destructures this V1 advertisement into just the sections
     /// which could be successfully deserialized and decrypted
     pub fn into_sections(
         self,
-    ) -> ArrayVecOption<V1DeserializedSection<'adv, M>, UP_V1_ADV_MAX_SECTION_COUNT> {
+    ) -> ArrayVecOption<V1DeserializedSection<'adv, M>, { UP_V1_ADV_MAX_SECTION_COUNT }> {
         self.sections
     }
 
@@ -403,6 +426,11 @@ impl<'adv, M: MatchedCredential> V1AdvertisementContents<'adv, M> {
     /// The number of sections that could not be parsed or decrypted.
     pub fn invalid_sections_count(&self) -> usize {
         self.invalid_sections
+    }
+
+    /// Returns `true` if this is a wakeup advertisement.
+    pub fn is_wakeup(&self) -> bool {
+        self.is_wakeup
     }
 }
 

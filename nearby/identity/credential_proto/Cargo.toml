@@ -6,11 +6,13 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-protobuf = "3.7.2"
 identity_common.workspace = true
+protobuf.workspace = true
+protobuf-well-known-types.workspace = true
 
 [build-dependencies]
-protobuf-codegen = "3.7.2"
+protobuf-codegen.workspace = true
+protobuf-well-known-types.workspace = true
 
 [dev-dependencies]
 diff = "0.1.13"
