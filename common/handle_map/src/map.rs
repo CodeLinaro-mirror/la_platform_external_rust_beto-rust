@@ -12,17 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::guard::{Downcast, LookupByHandle, ReadGuard, ReadWriteGuard};
-use crate::shard::{
-    BoxedAnyProvider, HandleMapShard, ShardAllocationError, ShardValue, ValueProvider,
+use crate::{
+    Handle,
+    guard::{Downcast, LookupByHandle, ReadGuard, ReadWriteGuard},
+    shard::{BoxedAnyProvider, HandleMapShard, ShardAllocationError, ShardValue, ValueProvider},
 };
-use crate::Handle;
 
-use core::any::Any;
-use core::convert::Infallible;
-use core::fmt::Debug;
-use core::marker::PhantomData;
-use core::ops::{Deref, DerefMut};
+use core::{
+    any::Any,
+    convert::Infallible,
+    fmt::Debug,
+    marker::PhantomData,
+    ops::{Deref, DerefMut},
+};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// Error raised when attempting to allocate into a full handle-map.
@@ -227,7 +229,7 @@ impl ErasedHandleMap {
                     return Ok(new_handle);
                 }
                 Err(ShardAllocationError::ValueProviderFailed(e)) => {
-                    return Err(HandleMapTryAllocateError::ValueProviderFailed(e))
+                    return Err(HandleMapTryAllocateError::ValueProviderFailed(e));
                 }
                 Err(ShardAllocationError::ExceedsAllocationLimit) => {
                     return Err(HandleMapTryAllocateError::HandleMapFull);
@@ -240,14 +242,17 @@ impl ErasedHandleMap {
         }
     }
 
-    fn get(&self, handle: Handle) -> Result<ReadGuard<LookupByHandle>, HandleNotPresentError> {
+    fn get(
+        &'_ self,
+        handle: Handle,
+    ) -> Result<ReadGuard<'_, LookupByHandle>, HandleNotPresentError> {
         self.get_shard_from_handle(handle).get(handle)
     }
 
     fn get_mut(
-        &self,
+        &'_ self,
         handle: Handle,
-    ) -> Result<ReadWriteGuard<LookupByHandle>, HandleNotPresentError> {
+    ) -> Result<ReadWriteGuard<'_, LookupByHandle>, HandleNotPresentError> {
         self.get_shard_from_handle(handle).get_mut(handle)
     }
 

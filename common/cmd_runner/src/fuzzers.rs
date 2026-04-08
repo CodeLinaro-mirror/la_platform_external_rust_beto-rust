@@ -18,7 +18,7 @@ use std::{
 };
 
 use serde::Deserialize;
-use xshell::{cmd, Shell};
+use xshell::{Shell, cmd};
 
 /// Partial structure for parsing the output of `cargo metadata --format-version=1`.
 ///

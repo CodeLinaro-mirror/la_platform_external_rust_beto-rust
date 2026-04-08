@@ -72,15 +72,14 @@ where
     S: BuildHasher + Default + 'static,
 {
     /// Map is the main structural component of this data model. It recursively contains `TypedCrdt`
-    /// as values, creating a tree-like structure. See [`LwwMap`][crate::lww_map::LwwMap].
+    /// as values, creating a tree-like structure. See [`LwwMap`].
     Map(LwwMap<String, TypedCrdt<V, N, S>, HybridLogicalTimestamp<N>, N>),
-    /// Register contains a single atomically updated value. See
-    /// [`Register`][crate::register::Register].
+    /// Register contains a single atomically updated value. See [`Register`].
     Register(Register<V, VectorClock<N>>),
-    /// A no-duplicate, unordered set of values. See [`Set`][crate::set::Set].
+    /// A no-duplicate, unordered set of values. See [`Set`].
     Set(Set<V, S>),
     /// A vector of data where each node can only modify its own area. See
-    /// [`VectorData`][crate::vector_data::VectorData].
+    /// [`VectorData`].
     VectorData(VectorData<N, V>),
 }
 

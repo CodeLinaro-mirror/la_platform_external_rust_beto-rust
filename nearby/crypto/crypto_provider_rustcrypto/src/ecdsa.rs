@@ -21,9 +21,13 @@
 //
 
 use crypto_provider::ecdsa::{
-    InvalidSignatureBytes, P256EcdsaProvider, VerifyError, PUBLIC_KEY_LENGTH,
+    InvalidSignatureBytes, P256EcdsaProvider, RawP256CompressedKey, VerifyError,
+    COMPRESSED_KEY_LENGTH, PUBLIC_KEY_LENGTH,
 };
-use p256::ecdsa::signature::{Signer, Verifier};
+use p256::ecdsa::{
+    signature::{Signer, Verifier},
+    VerifyingKey,
+};
 
 pub struct P256Ecdsa;
 
@@ -99,9 +103,30 @@ impl crypto_provider::ecdsa::PublicKey for P256VerifyingKey {
         Ok(Self(verifying_key))
     }
 
+    fn from_compressed_bytes(
+        bytes: &RawP256CompressedKey,
+    ) -> Result<Self, crypto_provider::ecdsa::InvalidPublicKeyBytes>
+    where
+        Self: Sized,
+    {
+        let compressed_point = p256::EncodedPoint::from_bytes(bytes)
+            .map_err(|_| crypto_provider::ecdsa::InvalidPublicKeyBytes)?;
+        Ok(Self(
+            VerifyingKey::from_encoded_point(&compressed_point)
+                .map_err(|_| crypto_provider::ecdsa::InvalidPublicKeyBytes)?,
+        ))
+    }
+
     fn to_bytes(&self) -> crypto_provider::ecdsa::RawP256PublicKey {
         let mut public_key = [0u8; PUBLIC_KEY_LENGTH];
         let point = self.0.to_encoded_point(false);
+        public_key.copy_from_slice(point.as_bytes());
+        public_key
+    }
+
+    fn to_compressed_bytes(&self) -> crypto_provider::ecdsa::RawP256CompressedKey {
+        let mut public_key = [0u8; COMPRESSED_KEY_LENGTH];
+        let point = self.0.to_encoded_point(true);
         public_key.copy_from_slice(point.as_bytes());
         public_key
     }
@@ -135,11 +160,23 @@ impl crypto_provider::ecdsa::Signature for P256Signature {
 
 #[cfg(test)]
 mod test {
-    use super::P256Ecdsa;
+    use super::{P256Ecdsa, P256SigningKey, P256VerifyingKey};
+    use crypto_provider::ecdsa::{KeyPair, PublicKey};
     use crypto_provider_test::ecdsa::*;
 
     #[test]
     fn p256_ecdsa_tests() {
         run_wycheproof_test_vectors::<P256Ecdsa>(EcdsaTestName::EcdsaSecp256r1Sha256);
+    }
+
+    #[allow(clippy::unwrap_used)]
+    #[test]
+    fn compress_roundtrip() {
+        let key_pair = P256SigningKey::generate();
+        let pub_key = <P256SigningKey as KeyPair>::public_key(&key_pair);
+        let compressed = pub_key.to_compressed_bytes();
+        let reconstituted =
+            <P256VerifyingKey as PublicKey>::from_compressed_bytes(&compressed).unwrap();
+        assert_eq!(pub_key.to_bytes(), reconstituted.to_bytes());
     }
 }

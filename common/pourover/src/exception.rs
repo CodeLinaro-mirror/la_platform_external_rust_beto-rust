@@ -15,9 +15,9 @@
 //! Utilities for handling errors and propagating them into exceptions in Java.
 
 use jni::{
+    JNIEnv,
     descriptors::Desc,
     objects::{JClass, JThrowable},
-    JNIEnv,
 };
 use std::fmt::Debug;
 

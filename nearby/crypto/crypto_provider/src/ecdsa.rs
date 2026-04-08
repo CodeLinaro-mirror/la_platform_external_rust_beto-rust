@@ -20,6 +20,9 @@ pub const SIGNATURE_MAX_LENGTH: usize = 72;
 /// The length of an ecdsa `PrivateKey`, in bytes.
 pub const PRIVATE_KEY_LENGTH: usize = 32;
 
+/// The length of a compressed ecdsa `PublicKey`, in bytes.
+pub const COMPRESSED_KEY_LENGTH: usize = 33;
+
 /// The length of a sec1 ecdsa `PublicKey`, in bytes.
 pub const PUBLIC_KEY_LENGTH: usize = 65;
 
@@ -31,6 +34,9 @@ pub type RawP256PublicKey = [u8; PUBLIC_KEY_LENGTH];
 
 /// A byte buffer the size of a ecdsa `PrivateKey`.
 pub type RawP256PrivateKey = [u8; PRIVATE_KEY_LENGTH];
+
+/// A byte byffer the size of an ecdsa compressed `PublicKey`.
+pub type RawP256CompressedKey = [u8; COMPRESSED_KEY_LENGTH];
 
 /// A permission token which may be supplied to methods which allow
 /// converting private keys to/from raw bytes.
@@ -222,8 +228,16 @@ pub trait PublicKey {
     where
         Self: Sized;
 
+    /// Builds this public key from an array of bytes representing the compressed form of the curve.
+    fn from_compressed_bytes(bytes: &RawP256CompressedKey) -> Result<Self, InvalidPublicKeyBytes>
+    where
+        Self: Sized;
+
     /// Yields the bytes of the public key in a SEC1 format.
     fn to_bytes(&self) -> RawP256PublicKey;
+
+    /// Yields the compressed bytes of the public key.
+    fn to_compressed_bytes(&self) -> RawP256CompressedKey;
 
     /// Succeeds if the signature was a valid signature created by this Keypair on the prehashed_message.
     fn verify_strict(&self, message: &[u8], signature: &Self::Signature)

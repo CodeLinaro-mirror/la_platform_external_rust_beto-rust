@@ -21,8 +21,8 @@
 //
 
 use crypto_provider::ecdsa::{
-    InvalidPublicKeyBytes, P256EcdsaProvider, PRIVATE_KEY_LENGTH, PUBLIC_KEY_LENGTH,
-    SIGNATURE_MAX_LENGTH,
+    InvalidPublicKeyBytes, P256EcdsaProvider, RawP256CompressedKey, COMPRESSED_KEY_LENGTH,
+    PRIVATE_KEY_LENGTH, PUBLIC_KEY_LENGTH, SIGNATURE_MAX_LENGTH,
 };
 use crypto_provider::tinyvec::ArrayVec;
 
@@ -103,9 +103,27 @@ impl crypto_provider::ecdsa::PublicKey for P256EcdsaPublicKey {
         Ok(Self(inner_key))
     }
 
+    fn from_compressed_bytes(
+        bytes: &RawP256CompressedKey,
+    ) -> Result<Self, crypto_provider::ecdsa::InvalidPublicKeyBytes>
+    where
+        Self: Sized,
+    {
+        let inner_key =
+            bssl_crypto::ecdsa::PublicKey::<bssl_crypto::ec::P256>::from_x962_compressed(bytes)
+                .ok_or(InvalidPublicKeyBytes)?;
+        Ok(Self(inner_key))
+    }
+
     fn to_bytes(&self) -> crypto_provider::ecdsa::RawP256PublicKey {
         let mut bytes = [0u8; PUBLIC_KEY_LENGTH];
         bytes.copy_from_slice(self.0.to_x962_uncompressed().as_ref());
+        bytes
+    }
+
+    fn to_compressed_bytes(&self) -> crypto_provider::ecdsa::RawP256CompressedKey {
+        let mut bytes = [0u8; COMPRESSED_KEY_LENGTH];
+        bytes.copy_from_slice(self.0.to_x962_compressed().as_ref());
         bytes
     }
 

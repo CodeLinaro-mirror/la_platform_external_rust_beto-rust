@@ -44,17 +44,25 @@ impl JavaNetwork {
 
 impl NetworkInterface<JavaDataStoreConfig> for JavaNetwork {
     fn on_new_update(&mut self, doc_id: &str, document: DeltaDocument<JavaDataStoreConfig>) {
-        let block = || -> Result<(), anyhow::Error> {
-            let mut env = self.vm.get_env()?;
-            self.jobject
-                .on_new_update(&mut env, doc_id, &document.to_proto_bytes()?)?;
-            Ok(())
-        };
-        match block() {
-            Ok(_) => {}
+        let mut env = match self.vm.get_env() {
+            Ok(env) => env,
             Err(err) => {
-                error!("Error sending network update: {err}");
+                error!("Error getting JNI environment: {err}");
+                return;
             }
+        };
+        let document_bytes = match document.to_proto_bytes() {
+            Ok(document_bytes) => document_bytes,
+            Err(err) => {
+                error!("Error serializing document: {err}");
+                return;
+            }
+        };
+        if let Err(err) = self
+            .jobject
+            .on_new_update(&mut env, doc_id, &document_bytes)
+        {
+            error!("Error sending network update: {err}");
         }
     }
 }

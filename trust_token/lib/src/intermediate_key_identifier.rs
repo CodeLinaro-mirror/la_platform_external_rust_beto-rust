@@ -13,13 +13,15 @@
 // limitations under the License.
 
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use core::convert::TryFrom;
 use core::fmt;
 use coset::{CborSerializable, CoseError, CoseKey};
 use crypto_provider::sha2::Sha256;
+use crypto_provider::CryptoProvider;
 use std::vec::Vec;
+use thiserror::Error;
 
 /// Represents the key identifier for an intermediate authority.
 ///
@@ -53,7 +55,7 @@ impl IntermediateKeyIdentifier {
     /// Returns `IntermediateKeyIdentifierError::InvalidEncodedLength` if the input
     /// string's length is not exactly 12.
     pub fn try_from_encoded_string(
-        encoded_identifier: String,
+        encoded_identifier: &str,
     ) -> Result<Self, IntermediateKeyIdentifierError> {
         Ok(Self(
             URL_SAFE_NO_PAD
@@ -82,7 +84,7 @@ impl IntermediateKeyIdentifier {
     ///
     /// Returns `IntermediateKeyIdentifierError::DerivationError` if the `CoseKey` cannot be
     /// serialized.
-    pub fn try_from_cose_key<S: Sha256>(
+    pub fn try_from_cose_key<C: CryptoProvider>(
         authority_public_key: CoseKey,
     ) -> Result<Self, IntermediateKeyIdentifierError> {
         let key_bytes = authority_public_key.to_vec().map_err(|e: CoseError| {
@@ -91,7 +93,7 @@ impl IntermediateKeyIdentifier {
             ))
         })?;
 
-        let hash_result = S::sha256(&key_bytes);
+        let hash_result = C::Sha256::sha256(&key_bytes);
         Ok(Self(hash_result[23..].try_into().expect("the hash result should be 32 bytes")))
     }
 }
@@ -108,7 +110,7 @@ impl TryFrom<String> for IntermediateKeyIdentifier {
     type Error = IntermediateKeyIdentifierError;
 
     fn try_from(s: String) -> Result<Self, Self::Error> {
-        IntermediateKeyIdentifier::try_from_encoded_string(s)
+        IntermediateKeyIdentifier::try_from_encoded_string(&s)
     }
 }
 
@@ -118,12 +120,12 @@ impl TryFrom<&str> for IntermediateKeyIdentifier {
 
     fn try_from(s: &str) -> Result<Self, Self::Error> {
         // Clone the string slice into an owned String for the struct
-        IntermediateKeyIdentifier::try_from_encoded_string(s.to_string())
+        IntermediateKeyIdentifier::try_from_encoded_string(s)
     }
 }
 
 /// Error type for IntermediateKeyIdentifier creation or derivation failures.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum IntermediateKeyIdentifierError {
     /// The provided pre-encoded string representation has an invalid length (must be 12 characters).
     InvalidEncodedLength(usize),

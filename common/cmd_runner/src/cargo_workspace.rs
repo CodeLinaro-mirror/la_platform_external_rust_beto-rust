@@ -85,7 +85,9 @@ impl CargoOptions {
             "cargo clippy --all-targets --workspace {args...} -- --deny warnings"
         )
         .run()?;
-        cmd!(sh, "cargo deny --workspace check").run()?;
+
+        self.run_cargo_deny(sh)?;
+
         // ensure the docs are valid (cross-references to other code, etc)
         cmd!(
             sh,
@@ -95,6 +97,92 @@ impl CargoOptions {
         .env("RUSTDOCFLAGS", "--deny warnings")
         .run()?;
         Ok(())
+    }
+
+    fn run_cargo_deny(&self, sh: &xshell::Shell) -> anyhow::Result<()> {
+        // We use .ignore_status().output() to capture the output even if it fails.
+        let output = cmd!(sh, "cargo deny --workspace check")
+            .ignore_status()
+            .output()?;
+
+        if output.status.success() {
+            return Ok(());
+        }
+
+        let err_str = String::from_utf8_lossy(&output.stderr);
+        let is_network_error =
+            err_str.contains("failed to fetch advisory database") || err_str.contains("IO error");
+
+        if is_network_error {
+            eprintln!("Warning: cargo deny network/IO error. Retrying in offline mode...");
+            cmd!(sh, "cargo deny --workspace check --offline").run()?;
+            return Ok(());
+        }
+
+        Err(anyhow::anyhow!(
+            "cargo deny failed with status {}: {err_str}",
+            output.status
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xshell::Shell;
+
+    #[test]
+    fn test_cargo_deny_offline_fallback() {
+        let sh = Shell::new().unwrap();
+        let temp_dir = sh.create_temp_dir().unwrap();
+        sh.change_dir(temp_dir.path());
+
+        #[cfg(unix)]
+        {
+            let cargo_deny_script = r#"#!/bin/sh
+for arg in "$@"; do
+    if [ "$arg" = "--offline" ]; then
+        touch "offline_called"
+        exit 0
+    fi
+done
+echo "failed to fetch advisory database" >&2
+exit 1
+"#;
+            sh.write_file("cargo-deny", cargo_deny_script).unwrap();
+            cmd!(sh, "chmod +x cargo-deny").run().unwrap();
+        }
+        #[cfg(windows)]
+        {
+            let mock_rs = r#"
+fn main() {
+    if std::env::args().any(|a| a == "--offline") {
+        std::fs::write("offline_called", "").unwrap();
+        std::process::exit(0);
+    } else {
+        eprintln!("failed to fetch advisory database");
+        std::process::exit(1);
+    }
+}
+"#;
+            sh.write_file("mock.rs", mock_rs).unwrap();
+            cmd!(sh, "rustc -o cargo-deny.exe mock.rs").run().unwrap();
+        }
+
+        // Add current dir to PATH so our fake cargo is found
+        let mut paths = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .collect::<Vec<_>>();
+        paths.insert(0, temp_dir.path().to_path_buf());
+        let new_path = std::env::join_paths(paths).unwrap();
+
+        let sh_with_path = Shell::new().unwrap();
+        sh_with_path.change_dir(temp_dir.path());
+        sh_with_path.set_var("PATH", new_path);
+
+        let options = CargoOptions::default();
+        options.run_cargo_deny(&sh_with_path).unwrap();
+
+        assert!(temp_dir.path().join("offline_called").exists());
     }
 }
 

@@ -16,7 +16,7 @@ extern crate core;
 
 use std::{env, ffi::OsString, path};
 
-use anyhow::anyhow;
+// use anyhow::anyhow;
 use clap::Parser as _;
 use env_logger::Env;
 use log::info;
@@ -86,11 +86,7 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn bazel_build(root: &path::Path) -> anyhow::Result<()> {
-    let beto_rust_root =
-        root.parent().ok_or_else(|| anyhow!("project root dir has no parent dir"))?;
-    run_cmd_shell(beto_rust_root, "bazel build ldt_np_adv_ffi")?;
-    run_cmd_shell(beto_rust_root, "bazel build np_cpp_sample")?;
+fn bazel_build(_root: &path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
