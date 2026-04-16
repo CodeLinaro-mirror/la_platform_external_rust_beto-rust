@@ -1,0 +1,83 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+plugins {
+    id 'com.android.library'
+    id 'com.google.protobuf'
+}
+
+android {
+    namespace 'com.goog.android.nearby.bleffi'
+    compileSdk {
+        version = release(36) {
+            minorApiLevel = 1
+        }
+    }
+
+    defaultConfig {
+        minSdk 36
+        targetSdk 36
+        versionCode 1
+        versionName "1.0"
+
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    testOptions {
+        unitTests.all {
+            // Restart the JVM after every test class to make sure JNI_ENV is
+            // initialized once in Rust.
+            forkEvery = 1
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+tasks.withType(Test) {
+    // Path to search the native library built by Rust.
+    systemProperty "java.library.path", "$projectDir/../../../../target/debug"
+    // probably unnecessary to overlap with Android testOptions.
+    forkEvery = 1
+    dependsOn 'buildRust'
+}
+
+task buildRust(type: Exec) {
+    workingDir "$projectDir/src/test/rust"
+    commandLine 'cargo', 'build',  '--features', 'aosp'
+}
+
+dependencies {
+    implementation libs.appcompat
+    implementation libs.material
+    implementation libs.androidx.test
+    testImplementation libs.junit
+    testImplementation libs.ext.junit
+    testImplementation libs.robolectric
+    implementation libs.protobuf.java
+    androidTestImplementation libs.androidx.test.runner
+    androidTestUtil libs.androidx.test.orchestrator
+}
+
+protobuf {
+    generateProtoTasks {
+        all().each { task ->
+            task.builtins {
+                java { }
+            }
+        }
+    }
+}

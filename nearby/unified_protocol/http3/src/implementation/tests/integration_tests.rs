@@ -1165,7 +1165,7 @@ async fn test_client_request_queueing_max_streams() {
     let _ = server_task.await;
 }
 
-#[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 #[tokio::test]
 async fn test_handshake_unauthenticated_exports_tls_keying_material() {
     let server_auth = crate::AuthMode::Unauthenticated;

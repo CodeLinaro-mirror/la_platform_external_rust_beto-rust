@@ -22,7 +22,7 @@
 
 use crate::{AuthMode, Http3Error};
 
-#[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 fn generate_dummy_cert(
     key: &boring::pkey::PKey<boring::pkey::Private>,
 ) -> Result<boring::x509::X509, Http3Error> {
@@ -57,7 +57,7 @@ fn generate_dummy_cert(
     Ok(x509_builder.build())
 }
 
-#[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 pub(crate) fn configure_ssl_builder_for_auth(
     builder: &mut boring::ssl::SslContextBuilder,
     auth_mode: &AuthMode,
@@ -92,7 +92,7 @@ pub(crate) fn configure_ssl_builder_for_auth(
     Ok(())
 }
 
-#[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 pub(crate) fn export_tls_keying_material(
     ssl: &mut boring::ssl::SslRef,
     out_len: usize,

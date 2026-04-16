@@ -20,6 +20,7 @@
 //
 //
 //! Common Data structs defined in unified protocol.
+
 use async_trait::async_trait;
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -28,6 +29,7 @@ use std::path::PathBuf;
 use tokio::net::{TcpListener, UdpSocket};
 pub use up_adv::shared_data::FormFactor;
 use uuid::Uuid;
+
 /// Represents the human-readable name of a device.
 ///
 /// This type handles cases where the device name might be truncated due to
@@ -39,25 +41,30 @@ pub struct DeviceName {
     /// If the name is truncated (due to limited broadcast space).
     is_truncated: bool,
 }
+
 impl DeviceName {
     /// Creates a new `DeviceName`.
     pub fn new(raw: String, is_name_truncated: bool) -> DeviceName {
         DeviceName { raw, is_truncated: is_name_truncated }
     }
+
     /// Returns the raw device name string.
     pub fn raw_device_name(&self) -> &str {
         &self.raw
     }
+
     /// Returns `true` if the device name was truncated in the discovery advertisement.
     pub fn is_truncated(&self) -> bool {
         self.is_truncated
     }
 }
+
 /// Unique identifier for a service.
 ///
 /// Service IDs are used to filter discovery and registration results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ServiceId(u128);
+
 impl ServiceId {
     /// Creates a new registered `ServiceId` from a short numeric identifier.
     ///
@@ -70,20 +77,24 @@ impl ServiceId {
     pub fn new(id: u16) -> Self {
         Self(id.into())
     }
+
     /// Creates a new `ServiceId` from a 128-bit integer.
     pub fn from_u128(id: u128) -> Self {
         Self(id)
     }
+
     /// Returns the ServiceId as a 128-bit integer.
     pub fn as_u128(&self) -> u128 {
         self.0
     }
 }
+
 impl From<Uuid> for ServiceId {
     fn from(value: Uuid) -> Self {
         Self(value.as_u128())
     }
 }
+
 /// Defines the visibility scope of a service or device.
 ///
 /// This determines who can discover the device when it is broadcasting.
@@ -100,7 +111,9 @@ pub enum VisibilityScope {
     /// Visible to all nearby devices.
     Everyone,
 }
+
 use std::sync::OnceLock;
+
 /// Interface for network IO operations to allow decoupling socket creation.
 #[async_trait]
 pub trait NetworkIO: Send + Sync {
@@ -115,13 +128,16 @@ pub trait NetworkIO: Send + Sync {
     /// Binds a TCP listener to the specified address.
     async fn bind_tcp_listener(&self, addr: SocketAddr) -> Result<TcpListener, io::Error>;
 }
+
 /// Default implementation of NetworkIO using standard tokio network types.
 pub struct DefaultNetworkIO {}
+
 #[async_trait]
 impl NetworkIO for DefaultNetworkIO {
     async fn bind_udp_socket(&self, addr: SocketAddr) -> Result<UdpSocket, io::Error> {
         UdpSocket::bind(addr).await
     }
+
     async fn bind_and_connect(
         &self,
         local_addr: SocketAddr,
@@ -131,19 +147,24 @@ impl NetworkIO for DefaultNetworkIO {
         socket.connect(remote_addr).await?;
         Ok(socket)
     }
+
     async fn bind_tcp_listener(&self, addr: SocketAddr) -> Result<TcpListener, io::Error> {
         TcpListener::bind(addr).await
     }
 }
+
 static NETWORK_IO: OnceLock<Box<dyn NetworkIO>> = OnceLock::new();
+
 /// Sets the global NetworkIO implementation. Returns Err if already set.
 pub fn set_network_io(io: Box<dyn NetworkIO>) -> Result<(), Box<dyn NetworkIO>> {
     NETWORK_IO.set(io)
 }
+
 /// Returns the global NetworkIO implementation, initializing it with DefaultNetworkIO if not set.
 pub fn get_network_io() -> &'static dyn NetworkIO {
     NETWORK_IO.get_or_init(|| Box::new(DefaultNetworkIO {})).as_ref()
 }
+
 /// Modes for opening a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileOpenMode {
@@ -156,6 +177,7 @@ pub enum FileOpenMode {
     /// Opens the file for appending.
     Append,
 }
+
 /// Represents a file identifier, which can be either a path or a URI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileId {
@@ -164,13 +186,16 @@ pub enum FileId {
     /// A URI (primarily for Android).
     Uri(String),
 }
+
 /// Interface for file IO operations to allow decoupling file access.
 pub trait FileIO: Send + Sync {
     /// Opens a file at the specified path or URI with the given mode.
     fn open_file(&self, file_id: FileId, mode: FileOpenMode) -> Result<File, io::Error>;
 }
+
 /// Default implementation of FileIO using std::fs::OpenOptions.
 pub struct DefaultFileIO {}
+
 impl FileIO for DefaultFileIO {
     fn open_file(&self, file_id: FileId, mode: FileOpenMode) -> Result<File, io::Error> {
         let path = match file_id {
@@ -200,16 +225,21 @@ impl FileIO for DefaultFileIO {
         options.open(path)
     }
 }
+
 static FILE_IO: OnceLock<Box<dyn FileIO>> = OnceLock::new();
+
 /// Sets the global FileIO implementation. Returns Err if already set.
 pub fn set_file_io(io: Box<dyn FileIO>) -> Result<(), Box<dyn FileIO>> {
     FILE_IO.set(io)
 }
+
 /// Returns the global FileIO implementation, initializing it with DefaultFileIO if not set.
 pub fn get_file_io() -> &'static dyn FileIO {
     FILE_IO.get_or_init(|| Box::new(DefaultFileIO {})).as_ref()
 }
+
 static COMMON_FILE_PATHS: OnceLock<CommonFilePaths> = OnceLock::new();
+
 /// Common file paths.
 #[derive(Debug)]
 pub struct CommonFilePaths {
@@ -218,16 +248,19 @@ pub struct CommonFilePaths {
     /// The application's local data directory.
     local_app_data_dir: PathBuf,
 }
+
 impl CommonFilePaths {
     /// The directory to which files are downloaded.
     pub fn download_directory(&self) -> &PathBuf {
         &self.download_directory
     }
+
     /// The application's local data directory.
     pub fn local_app_data_dir(&self) -> &PathBuf {
         &self.local_app_data_dir
     }
 }
+
 /// Sets up the common file paths.
 ///
 /// This must be called before any other functions in this module, and will panic if called more
@@ -237,6 +270,7 @@ pub fn setup_common_file_paths(download_directory: PathBuf, local_app_data_dir: 
         // Already set, ignore.
     }
 }
+
 /// Gets the common file paths.
 ///
 /// Panics if `setup_common_file_paths` has not yet been called.
@@ -244,4 +278,3 @@ pub fn get_common_file_paths() -> &'static CommonFilePaths {
     #[allow(clippy::expect_used)]
     COMMON_FILE_PATHS.get().expect("Common file paths not initialized")
 }
-

@@ -70,7 +70,7 @@ fn get_conn_id(hdr: &quiche::Header) -> Result<ConnectionID, Http3Error> {
 
 #[allow(unused_variables)]
 fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, Http3Error> {
-    #[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     let mut quiche_config = {
         let mut builder = boring::ssl::SslContextBuilder::new(boring::ssl::SslMethod::tls())
             .map_err(|e| Http3Error::InternalError(e.to_string()))?;

@@ -1,0 +1,31 @@
+[package]
+name = "up_coap"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+coap = { version="0.24", default-features = false, features = [] }
+coap-lite = { version="0.13.3" }
+rand = { workspace = true } # Assuming features like ["std", "std_rng"] are in the workspace definition
+tokio = { workspace = true, features = ["full"] } # Added features to match the example style
+log = { workspace = true } # Added log, as env_logger depends on it
+thiserror.workspace = true
+futures.workspace = true
+bytes.workspace = true
+uuid.workspace = true
+tokio-util = { workspace = true, features = ["full"] }
+
+[dev-dependencies]
+env_logger = { workspace = true }
+
+# Optional: Inherit lint configurations from the workspace
+[lints]
+workspace = true
+
+# Optional: Add feature flags if needed
+[features]
+default = ["use_rfc7252_impl"]
+"use_rfc7252_impl" = []

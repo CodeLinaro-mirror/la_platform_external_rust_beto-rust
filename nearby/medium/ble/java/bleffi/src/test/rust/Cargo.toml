@@ -1,0 +1,21 @@
+[package]
+name = "ble_test"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+# JNI wants a .so or equivalent
+crate-type = ["cdylib"]
+
+[dependencies]
+ble = { workspace = true, features = ["aosp"]}
+jni.workspace = true
+protobuf.workspace = true
+
+[features]
+"aosp" = []

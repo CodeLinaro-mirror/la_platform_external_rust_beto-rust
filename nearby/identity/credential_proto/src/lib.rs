@@ -160,4 +160,3 @@ pub fn device_type_to_proto(value: FormFactor) -> proto::DeviceType {
         FormFactor::Xr => proto::DeviceType::DEVICE_TYPE_UNKNOWN, // Or map to something else
     }
 }
-
