@@ -13,14 +13,97 @@
 // limitations under the License.
 
 package {
-    default_visibility: ["//external/rust/beto-rust:__subpackages__"],
+    default_visibility: ["//visibility:public"],
     default_applicable_licenses: ["external_rust_beto-rust_license"],
 }
 
-rust_protobuf {
+filegroup {
+    name: "credential_proto_protos",
+    srcs: [
+        "broadcast_credential.proto",
+        "credential.proto",
+        "credential_book.proto",
+        "metadata.proto",
+    ],
+}
+
+genrule {
+    name: "credential_proto_generated_srcs",
+    tools: [
+        "aprotoc",
+    ],
+    cmd: "$(location aprotoc) " +
+        "-Iexternal/rust/beto-rust/nearby/identity/credential_proto/proto " +
+        "-Iexternal/protobuf/src " +
+        "--rust_opt=experimental-codegen=enabled,kernel=cpp,crate_mapping=$(location :protobuf_well_known_types_mapping) " +
+        "$(locations :credential_proto_protos) " +
+        "--rust_out=$(genDir)",
+    srcs: [
+        ":credential_proto_protos",
+        ":libprotobuf-internal-protos",
+        ":protobuf_well_known_types_mapping",
+    ],
+    out: [
+        "generated.rs",
+        "broadcast_credential.c.pb.rs",
+        "broadcast_credential.pb.thunks.cc",
+        "credential.c.pb.rs",
+        "credential.pb.thunks.cc",
+        "credential_book.c.pb.rs",
+        "credential_book.pb.thunks.cc",
+        "metadata.c.pb.rs",
+        "metadata.pb.thunks.cc",
+    ],
+}
+
+cc_library_static {
+    name: "libcredential_proto_thunk",
+    static_libs: [
+        "libprotobuf_cpp_api",
+        "libcredential_proto_cpp_proto",
+    ],
+    shared_libs: ["libprotobuf-cpp-full"],
+    srcs: [
+        ":credential_proto_generated_srcs",
+    ],
+    host_supported: false,
+}
+
+cc_library_static {
+    name: "libcredential_proto_cpp_proto",
+    srcs: [
+        ":credential_proto_protos",
+    ],
+    shared_libs: ["libprotobuf-cpp-full"],
+    proto: {
+        export_proto_headers: true,
+        canonical_path_from_root: false,
+        include_dirs: [
+            "external/protobuf/src",
+            "external/rust/beto-rust/nearby/identity/credential_proto/proto",
+        ],
+    },
+    host_supported: false,
+}
+
+rust_library_rlib {
     name: "libcredential_rust_proto",
     crate_name: "credential_rust_proto",
-    protos: ["*.proto"],
-    source_stem: "credential_rust_proto",
-    host_supported: true,
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    srcs: [":credential_proto_generated_srcs"],
+    rustlibs: [
+        "libprotobuf_google",
+        "libprotobuf_well_known_types",
+    ],
+    static_libs: [
+        "libcredential_proto_cpp_proto",
+        "libprotobuf_cpp_api",
+    ],
+    whole_static_libs: [
+        "libcredential_proto_thunk",
+    ],
+    shared_libs: [
+        "libprotobuf-cpp-full",
+    ],
 }

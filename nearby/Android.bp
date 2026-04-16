@@ -382,9 +382,9 @@ rust_library_rlib {
     srcs: ["identity/credential_proto/src/lib.rs"],
     features: ["soong"],
     rustlibs: [
-        "libprotobuf",
-        "libidentity_common",
         "libcredential_rust_proto",
+        "libprotobuf_google",
+        "libidentity_common",
     ],
 }
 

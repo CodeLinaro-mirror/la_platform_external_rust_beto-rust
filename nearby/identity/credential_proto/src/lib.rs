@@ -34,10 +34,7 @@ pub mod proto {
 
 #[cfg(any(feature = "blaze", feature = "soong"))]
 pub mod proto {
-    pub use credential_rust_proto::broadcast_credential::*;
-    pub use credential_rust_proto::credential::*;
-    pub use credential_rust_proto::credential_book::*;
-    pub use credential_rust_proto::metadata::*;
+    pub use credential_rust_proto::*;
 }
 
 use crate::proto::{VisibilityLevel, VisibilityScope as ProtoVisibilityScope};
@@ -48,33 +45,30 @@ pub fn visibility_scope_to_proto(visibility: VisibilityScope) -> ProtoVisibility
     let mut scope = ProtoVisibilityScope::new();
     match visibility {
         VisibilityScope::Public => {
-            scope.level = protobuf::EnumOrUnknown::new(VisibilityLevel::VISIBILITY_LEVEL_PUBLIC);
+            scope.set_level(VisibilityLevel::Public);
         }
         VisibilityScope::SelfScope { provider } => {
-            scope.level = protobuf::EnumOrUnknown::new(VisibilityLevel::VISIBILITY_LEVEL_SELF_GROUP);
+            scope.set_level(VisibilityLevel::SelfGroup);
             if let Some(name) = provider {
-                scope.provider_name = name;
+                scope.set_provider_name(name);
             }
         }
         VisibilityScope::Family { provider } => {
-            scope.level =
-                protobuf::EnumOrUnknown::new(VisibilityLevel::VISIBILITY_LEVEL_FAMILY_GROUP);
+            scope.set_level(VisibilityLevel::FamilyGroup);
             if let Some(name) = provider {
-                scope.provider_name = name;
+                scope.set_provider_name(name);
             }
         }
         VisibilityScope::Managed { provider } => {
-            scope.level =
-                protobuf::EnumOrUnknown::new(VisibilityLevel::VISIBILITY_LEVEL_MANAGED_GROUP);
+            scope.set_level(VisibilityLevel::ManagedGroup);
             if let Some(name) = provider {
-                scope.provider_name = name;
+                scope.set_provider_name(name);
             }
         }
         VisibilityScope::Contact { provider } => {
-            scope.level =
-                protobuf::EnumOrUnknown::new(VisibilityLevel::VISIBILITY_LEVEL_CONTACTS_GROUP);
+            scope.set_level(VisibilityLevel::ContactsGroup);
             if let Some(name) = provider {
-                scope.provider_name = name;
+                scope.set_provider_name(name);
             }
         }
     }
@@ -97,34 +91,34 @@ impl std::error::Error for ParseError {}
 pub fn proto_to_visibility_scope(
     scope: ProtoVisibilityScope,
 ) -> Result<VisibilityScope, ParseError> {
-    match scope.level.enum_value() {
-        Ok(VisibilityLevel::VISIBILITY_LEVEL_PUBLIC) => Ok(VisibilityScope::Public),
-        Ok(VisibilityLevel::VISIBILITY_LEVEL_SELF_GROUP) => Ok(VisibilityScope::SelfScope {
-            provider: if scope.provider_name.is_empty() {
+    match scope.level() {
+        VisibilityLevel::Public => Ok(VisibilityScope::Public),
+        VisibilityLevel::SelfGroup => Ok(VisibilityScope::SelfScope {
+            provider: if scope.provider_name().is_empty() {
                 None
             } else {
-                Some(scope.provider_name.to_string())
+                Some(scope.provider_name().to_string())
             },
         }),
-        Ok(VisibilityLevel::VISIBILITY_LEVEL_FAMILY_GROUP) => Ok(VisibilityScope::Family {
-            provider: if scope.provider_name.is_empty() {
+        VisibilityLevel::FamilyGroup => Ok(VisibilityScope::Family {
+            provider: if scope.provider_name().is_empty() {
                 None
             } else {
-                Some(scope.provider_name.to_string())
+                Some(scope.provider_name().to_string())
             },
         }),
-        Ok(VisibilityLevel::VISIBILITY_LEVEL_MANAGED_GROUP) => Ok(VisibilityScope::Managed {
-            provider: if scope.provider_name.is_empty() {
+        VisibilityLevel::ManagedGroup => Ok(VisibilityScope::Managed {
+            provider: if scope.provider_name().is_empty() {
                 None
             } else {
-                Some(scope.provider_name.to_string())
+                Some(scope.provider_name().to_string())
             },
         }),
-        Ok(VisibilityLevel::VISIBILITY_LEVEL_CONTACTS_GROUP) => Ok(VisibilityScope::Contact {
-            provider: if scope.provider_name.is_empty() {
+        VisibilityLevel::ContactsGroup => Ok(VisibilityScope::Contact {
+            provider: if scope.provider_name().is_empty() {
                 None
             } else {
-                Some(scope.provider_name.to_string())
+                Some(scope.provider_name().to_string())
             },
         }),
         _ => Err(ParseError),
@@ -134,14 +128,14 @@ pub fn proto_to_visibility_scope(
 /// Converts a proto `DeviceType` to a local `DeviceType`.
 pub fn proto_to_device_type(value: proto::DeviceType) -> FormFactor {
     match value {
-        proto::DeviceType::DEVICE_TYPE_UNKNOWN => FormFactor::Unknown,
-        proto::DeviceType::DEVICE_TYPE_PHONE => FormFactor::Phone,
-        proto::DeviceType::DEVICE_TYPE_TABLET => FormFactor::Tablet,
-        proto::DeviceType::DEVICE_TYPE_LAPTOP => FormFactor::Laptop,
-        proto::DeviceType::DEVICE_TYPE_TV => FormFactor::Tv,
-        proto::DeviceType::DEVICE_TYPE_WATCH => FormFactor::Watch,
-        proto::DeviceType::DEVICE_TYPE_AUTOMOTIVE => FormFactor::Automotive,
-        proto::DeviceType::DEVICE_TYPE_CHROMEOS => FormFactor::Laptop,
+        proto::DeviceType::Unknown => FormFactor::Unknown,
+        proto::DeviceType::Phone => FormFactor::Phone,
+        proto::DeviceType::Tablet => FormFactor::Tablet,
+        proto::DeviceType::Laptop => FormFactor::Laptop,
+        proto::DeviceType::Tv => FormFactor::Tv,
+        proto::DeviceType::Watch => FormFactor::Watch,
+        proto::DeviceType::Automotive => FormFactor::Automotive,
+        proto::DeviceType::Chromeos => FormFactor::Laptop,
         _ => FormFactor::Unknown,
     }
 }
@@ -149,14 +143,14 @@ pub fn proto_to_device_type(value: proto::DeviceType) -> FormFactor {
 /// Converts a local `DeviceType` to a proto `DeviceType`.
 pub fn device_type_to_proto(value: FormFactor) -> proto::DeviceType {
     match value {
-        FormFactor::Unknown => proto::DeviceType::DEVICE_TYPE_UNKNOWN,
-        FormFactor::Phone => proto::DeviceType::DEVICE_TYPE_PHONE,
-        FormFactor::Tablet => proto::DeviceType::DEVICE_TYPE_TABLET,
-        FormFactor::Laptop => proto::DeviceType::DEVICE_TYPE_LAPTOP,
-        FormFactor::Desktop => proto::DeviceType::DEVICE_TYPE_LAPTOP,
-        FormFactor::Tv => proto::DeviceType::DEVICE_TYPE_TV,
-        FormFactor::Watch => proto::DeviceType::DEVICE_TYPE_WATCH,
-        FormFactor::Automotive => proto::DeviceType::DEVICE_TYPE_AUTOMOTIVE,
-        FormFactor::Xr => proto::DeviceType::DEVICE_TYPE_UNKNOWN, // Or map to something else
+        FormFactor::Unknown => proto::DeviceType::Unknown,
+        FormFactor::Phone => proto::DeviceType::Phone,
+        FormFactor::Tablet => proto::DeviceType::Tablet,
+        FormFactor::Laptop => proto::DeviceType::Laptop,
+        FormFactor::Desktop => proto::DeviceType::Laptop,
+        FormFactor::Tv => proto::DeviceType::Tv,
+        FormFactor::Watch => proto::DeviceType::Watch,
+        FormFactor::Automotive => proto::DeviceType::Automotive,
+        FormFactor::Xr => proto::DeviceType::Unknown, // Or map to something else
     }
 }
