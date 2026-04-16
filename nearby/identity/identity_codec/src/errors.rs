@@ -189,7 +189,7 @@ pub enum DecodingWithVisibilityError {
     /// Protobuf decode error.
     #[error("Failed to decode metadata with protobuf library")]
     ProtobufDecodeError {
-        /// Error conversion from protobuf::Error.
+        /// Error conversion from protobuf::DecodeError.
         #[from]
         source: protobuf::Error,
     },

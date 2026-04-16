@@ -24,13 +24,14 @@ mod auth;
 mod client;
 mod connection;
 mod server;
-#[cfg(feature = "blaze")]
+#[cfg(any(feature = "blaze", feature = "soong"))]
 mod test_certs;
 
 use crate::{Http3Client, Http3Error, Http3Server, PacketReceiver, PacketSender};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use tokio::net::UdpSocket;
+use unified_protocol_common::get_network_io;
 
 /// Default value for max_idle_timeout transport parameter.
 const QUICHE_IDLE_TIMEOUT_MS: u64 = 300_000;
@@ -95,8 +96,7 @@ pub async fn new_client(
     } else {
         SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0)), 0)
     };
-    let socket = UdpSocket::bind(bind_addr).await?;
-    socket.connect(socket_addr).await?;
+    let socket = get_network_io().bind_and_connect(bind_addr, socket_addr).await?;
     new_client_with_socket(Arc::new(socket), auth_mode)
 }
 
@@ -152,7 +152,7 @@ pub async fn new_server(
     socket_addr: SocketAddr,
     auth_mode: crate::AuthMode,
 ) -> Result<Box<dyn Http3Server>, Http3Error> {
-    let socket = Arc::new(UdpSocket::bind(socket_addr).await?);
+    let socket = Arc::new(get_network_io().bind_udp_socket(socket_addr).await?);
     new_server_with_socket(socket, auth_mode)
 }
 

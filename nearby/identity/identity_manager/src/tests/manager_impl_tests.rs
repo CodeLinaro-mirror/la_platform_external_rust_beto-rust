@@ -21,6 +21,8 @@
 //
 //
 
+#[cfg(feature = "encrypted_identity")]
+use crate::api::Authentication;
 use crate::{
     api::IdentityManager,
     credentials::{
@@ -29,6 +31,7 @@ use crate::{
     identity_storage::{IdentityManagerPreferences, PreferencesManager},
     manager_impl::IdentityManagerImpl,
     tests::{fake_credentials::FakeCredentialsStorage, fake_preferences::FakePreferencesManager},
+    types::IdentityHandle,
 };
 use async_trait::async_trait;
 use credential_proto::proto::{
@@ -182,6 +185,7 @@ async fn register_test_identity_provider(
             captured_creds_clone.lock().unwrap().push(creds);
         },
     );
+    let _ = mock_provider.expect_sign().returning(|_, _| Ok(vec![1, 2, 3]));
 
     let config = IdentityProviderConfig {
         provider_name: provider_name.clone(),
@@ -214,7 +218,7 @@ async fn test_register_default_identity_provider(#[future] mut test_env: TestEnv
     assert!(credential_manager
         .get_v0_broadcast_credential_with_salt(&visibility_scope.level())
         .is_ok());
-    assert!(credential_manager.get_v1_broadcast_credential(&visibility_scope).is_ok());
+    assert!(credential_manager.get_v1_broadcast_credentials(&visibility_scope).is_ok());
 }
 
 #[rstest]
@@ -406,4 +410,26 @@ async fn test_rotate_credentials_non_self_preserves_device_id(#[future] mut test
     assert!(credential_manager
         .get_v0_broadcast_credential_with_salt(&VisibilityLevel::Contact)
         .is_ok());
+}
+
+#[rstest]
+#[tokio::test]
+#[serial]
+#[cfg(feature = "encrypted_identity")]
+async fn test_authenticator_sign_pipes_active_credential(#[future] mut test_env: TestEnv) {
+    let test_env = &mut test_env.await;
+    let provider_name = ProviderName::default();
+
+    // Register the identity provider which will have the mocked expect_sign
+    let (_, _) = register_test_identity_provider(provider_name.clone(), test_env).await;
+
+    let handle = IdentityHandle::new(
+        12345, // credential_id
+        provider_name.clone(),
+        VisibilityLevel::SelfScope,
+    );
+    let data = b"test_data";
+
+    let signature = test_env.identity_manager.sign(&handle, data);
+    assert_eq!(signature.unwrap(), vec![1, 2, 3]);
 }

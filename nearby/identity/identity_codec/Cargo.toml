@@ -9,8 +9,8 @@ license.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
 common.workspace = true
-identity_common.workspace = true
-identity_manager = { path = "../identity_manager" }
+identity_common = { path = "../common" }
+identity_manager.workspace = true
 crypto_provider = { path = "../../crypto/crypto_provider" }
 up_adv = { workspace = true, features = ["std"] }
 device_info.workspace = true
@@ -19,6 +19,7 @@ log.workspace = true
 protobuf.workspace = true
 tokio = { workspace = true, features = ["full"] }
 unified_protocol_common.workspace = true
+uuid = {workspace = true, features = ["v4"], version = "1.16.0" }
 
 # Dependencies behind `encrypted_identity` feature.
 credential_proto = { workspace = true, optional = true }

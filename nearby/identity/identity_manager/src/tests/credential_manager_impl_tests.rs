@@ -310,9 +310,10 @@ async fn test_get_v0_broadcast_credential(test_env: TestEnv) {
 async fn test_get_v1_broadcast_credential(test_env: TestEnv) {
     let visibility_scope: VisibilityScope =
         VisibilityScope::SelfScope { provider: Some(mock_default_provider().clone().0) };
-    let cred = test_env.manager.get_v1_broadcast_credential(&visibility_scope);
-    assert_eq!(cred.as_ref().unwrap().key_seed, self_key_seed());
-    assert_eq!(cred.as_ref().unwrap().identity_token.as_slice(), &[2; V1_IDENTITY_TOKEN_LEN]);
+    let creds = test_env.manager.get_v1_broadcast_credentials(&visibility_scope).unwrap();
+    let cred = creds.first().unwrap();
+    assert_eq!(cred.key_seed, self_key_seed());
+    assert_eq!(cred.identity_token.as_slice(), &[2; V1_IDENTITY_TOKEN_LEN]);
 }
 
 #[rstest]
@@ -604,9 +605,9 @@ async fn test_replenish_credentials_with_existing_not_expired(mut test_env: Test
 async fn test_get_v1_broadcast_credential_contacts_scope(test_env: TestEnv) {
     let visibility_scope =
         VisibilityScope::Contact { provider: Some(mock_default_provider().clone().0) };
-    let cred = test_env.manager.get_v1_broadcast_credential(&visibility_scope);
-    assert!(cred.is_ok());
-    assert_eq!(cred.as_ref().unwrap().key_seed, contacts_key_seed());
+    let creds = test_env.manager.get_v1_broadcast_credentials(&visibility_scope).unwrap();
+    let cred = creds.first().unwrap();
+    assert_eq!(cred.key_seed, contacts_key_seed());
 }
 
 #[rstest]

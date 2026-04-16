@@ -21,7 +21,7 @@
 //
 
 use super::connection::{ConnectionState, QuicheHttp3Connection};
-#[cfg(feature = "blaze")]
+#[cfg(any(feature = "blaze", feature = "soong"))]
 use super::test_certs::{TEST_SERVER_CERT, TEST_SERVER_KEY};
 use super::{
     MAX_CONCURRENT_STREAM_SIZE, QUICHE_IDLE_TIMEOUT_MS, QUICHE_MAX_INCOMING_BUFFER_SIZE,
@@ -37,7 +37,7 @@ use async_trait::async_trait;
 use log::{debug, error, info, trace, warn};
 use std::collections::{hash_map, HashMap, VecDeque};
 use std::future;
-#[cfg(feature = "blaze")]
+#[cfg(any(feature = "blaze", feature = "soong"))]
 use std::io::Write;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -68,8 +68,9 @@ fn get_conn_id(hdr: &quiche::Header) -> Result<ConnectionID, Http3Error> {
     Err(Http3Error::InvalidConnectionID)
 }
 
+#[allow(unused_variables)]
 fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, Http3Error> {
-    #[cfg(not(feature = "blaze"))]
+    #[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
     let mut quiche_config = {
         let mut builder = boring::ssl::SslContextBuilder::new(boring::ssl::SslMethod::tls())
             .map_err(|e| Http3Error::InternalError(e.to_string()))?;
@@ -77,7 +78,7 @@ fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, H
         quiche::Config::with_boring_ssl_ctx_builder(quiche::PROTOCOL_VERSION, builder)?
     };
 
-    #[cfg(feature = "blaze")]
+    #[cfg(any(feature = "blaze", feature = "soong"))]
     let mut quiche_config =
         {
             // TODO: support quiche + 1p boringssl integration
@@ -119,15 +120,11 @@ fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, H
 struct ConnectionManager {
     clients: HashMap<ConnectionID, QuicheHttp3Connection>,
     config: quiche::Config,
-    auth_mode: crate::AuthMode,
 }
 
 impl ConnectionManager {
-    fn new(
-        config: quiche::Config,
-        auth_mode: crate::AuthMode,
-    ) -> Result<ConnectionManager, Http3Error> {
-        Ok(ConnectionManager { clients: HashMap::new(), config, auth_mode })
+    fn new(config: quiche::Config) -> Result<ConnectionManager, Http3Error> {
+        Ok(ConnectionManager { clients: HashMap::new(), config })
     }
 
     fn get_or_create(
@@ -165,7 +162,6 @@ impl ConnectionManager {
                     h3_event_sender.clone(),
                     true,
                     state_tx,
-                    self.auth_mode.clone(),
                 );
                 info!("New client: {client:?}");
                 vacant.insert(client)
@@ -178,11 +174,11 @@ impl ConnectionManager {
         self.clients.get_mut(id)
     }
 
-    fn iter_mut(&mut self) -> hash_map::IterMut<ConnectionID, QuicheHttp3Connection> {
+    fn iter_mut(&mut self) -> hash_map::IterMut<'_, ConnectionID, QuicheHttp3Connection> {
         self.clients.iter_mut()
     }
 
-    fn values(&self) -> hash_map::Values<ConnectionID, QuicheHttp3Connection> {
+    fn values(&self) -> hash_map::Values<'_, ConnectionID, QuicheHttp3Connection> {
         self.clients.values()
     }
 }
@@ -233,6 +229,30 @@ impl PeerConnection for QuichePeerConnection {
             .map_err(|e| {
                 Http3Error::InternalError(format!("Failed to send SendControlMessage command: {e}"))
             })
+    }
+
+    async fn export_tls_keying_material(
+        &self,
+        out_len: usize,
+        label: &str,
+    ) -> Result<Vec<u8>, Http3Error> {
+        let (result_tx, result_rx) = oneshot::channel();
+        self.internal_cmd_tx
+            .send(Command::ExportTlsKeyingMaterial {
+                peer_info: self.peer_info.clone(),
+                out_len,
+                label: label.to_string(),
+                result_tx,
+            })
+            .await
+            .map_err(|e| {
+                Http3Error::InternalError(format!(
+                    "Failed to send ExportTlsKeyingMaterial command: {e}"
+                ))
+            })?;
+        result_rx
+            .await
+            .unwrap_or_else(|_| Err(Http3Error::InternalError("Worker closed".to_string())))
     }
 }
 
@@ -351,6 +371,13 @@ enum Command {
     SendControlMessage { peer_info: PeerInfo, message: Vec<u8> },
     /// Close all connections.
     CloseAll { reason: Option<Vec<u8>> },
+    /// Export TLS keying material.
+    ExportTlsKeyingMaterial {
+        peer_info: PeerInfo,
+        out_len: usize,
+        label: String,
+        result_tx: oneshot::Sender<Result<Vec<u8>, Http3Error>>,
+    },
 }
 
 fn spawn_body_reader_task(
@@ -438,7 +465,7 @@ impl ServerWorker {
         #[cfg(feature = "api_v2")] h3_event_receiver: mpsc::Receiver<Http3ConnectionEvent>,
         #[cfg(feature = "api_v2")] server_event_tx: mpsc::Sender<Http3ServerEvent>,
     ) -> Result<Self, Http3Error> {
-        let clients = ConnectionManager::new(create_quiche_config(&auth_mode)?, auth_mode)?;
+        let clients = ConnectionManager::new(create_quiche_config(&auth_mode)?)?;
 
         Ok(Self {
             packet_sender,
@@ -504,7 +531,7 @@ impl ServerWorker {
     #[cfg(feature = "api_v2")]
     async fn handle_connection_event(&mut self, event: Http3ConnectionEvent) {
         match event {
-            Http3ConnectionEvent::OnConnected { peer_info, tls_keying_material } => {
+            Http3ConnectionEvent::OnConnected { peer_info } => {
                 let (tx, rx) = mpsc::channel(CHANNEL_SIZE);
                 let _ = self.peer_channels.insert(peer_info.connection_id.clone(), tx);
 
@@ -516,7 +543,6 @@ impl ServerWorker {
 
                 let server_event = Http3ServerEvent::OnPeerConnected {
                     peer_connection: Box::new(peer_connection),
-                    tls_keying_material,
                 };
                 let _ = self.server_event_tx.send(server_event).await;
             }
@@ -782,6 +808,14 @@ impl ServerWorker {
                     self.flush_peer_egress(&connection_id).await;
                 }
             }
+            Command::ExportTlsKeyingMaterial { peer_info, out_len, label, result_tx } => {
+                let res = if let Some(client) = self.clients.get_mut(&peer_info.connection_id) {
+                    client.export_tls_keying_material(out_len, &label)
+                } else {
+                    Err(Http3Error::InvalidConnectionID)
+                };
+                let _ = result_tx.send(res);
+            }
         }
     }
 }
@@ -842,6 +876,32 @@ impl Http3Server for QuicheHttp3Server {
             .send(Command::CloseAll { reason: reason.map(|r| r.to_vec()) })
             .await
             .map_err(|e| Http3Error::InternalError(format!("Failed to send CloseAll command: {e}")))
+    }
+
+    #[cfg(feature = "api_v1")]
+    async fn export_tls_keying_material(
+        &self,
+        peer_info: PeerInfo,
+        out_len: usize,
+        label: &str,
+    ) -> Result<Vec<u8>, Http3Error> {
+        let (result_tx, result_rx) = oneshot::channel();
+        self.internal_cmd_tx
+            .send(Command::ExportTlsKeyingMaterial {
+                peer_info,
+                out_len,
+                label: label.to_string(),
+                result_tx,
+            })
+            .await
+            .map_err(|e| {
+                Http3Error::InternalError(format!(
+                    "Failed to send ExportTlsKeyingMaterial command: {e}"
+                ))
+            })?;
+        result_rx
+            .await
+            .unwrap_or_else(|_| Err(Http3Error::InternalError("Worker closed".to_string())))
     }
 
     #[cfg(feature = "api_v2")]

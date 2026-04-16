@@ -26,9 +26,6 @@ pub mod types;
 
 // Internal crate modules:
 
-/// Implementation of Auth trait.
-#[cfg(feature = "encrypted_identity")]
-pub(crate) mod auth;
 /// Credential management module.
 #[cfg(feature = "encrypted_identity")]
 pub mod credentials;
@@ -47,7 +44,7 @@ use crypto_provider::CryptoProvider;
 /// Retrieves an instance of the store that supports a key-value abstraction.
 #[cfg(feature = "encrypted_identity")]
 pub fn get_identity_manager_with_default_storage<C>(
-) -> Result<impl api::IdentityManager + api::Authenticator, IdentityManagerError>
+) -> Result<impl api::IdentityManager, IdentityManagerError>
 where
     C: CryptoProvider + Sync + 'static,
 {
@@ -60,7 +57,7 @@ where
 pub fn get_identity_manager_with_storage<C, S, D>(
     preferences_storage: S,
     credentials_storage: D,
-) -> Result<impl api::IdentityManager + api::Authenticator, IdentityManagerError>
+) -> Result<impl api::IdentityManager, IdentityManagerError>
 where
     C: CryptoProvider + Sync + 'static,
     S: storage::PreferenceKeyValueStorage + 'static,

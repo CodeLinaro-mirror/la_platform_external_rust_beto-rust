@@ -15,7 +15,6 @@
 //
 //
 
-#[cfg(not(feature = "encrypted_identity"))]
 mod impl_v2 {
     use crate::api_v2::{CodecV2, ConnectivityConfig, DecodingResult, SectionEncoding};
     use crate::codec_impl::CodecImpl;

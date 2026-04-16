@@ -143,23 +143,28 @@ where
         visibility_scope: &VisibilityScope,
         data_elements: &[CoreDataElement],
     ) -> Result<(), EncodingWithVisibilityError> {
-        let credential = self.identity_manager.get_v1_broadcast_credential(visibility_scope)?;
+        let credentials = self.identity_manager.get_v1_broadcast_credentials(visibility_scope)?;
 
-        let mut section_builder = adv_builder.mic_encrypted_section_builder::<C>(&credential)?;
+        for credential in credentials {
+            let mut section_builder =
+                adv_builder.mic_encrypted_section_builder::<C>(&credential)?;
 
-        add_data_elements_to_section_builder::<_>(data_elements, &mut section_builder)?;
-        if visibility_scope.level() != identity_common::definitions::VisibilityLevel::SelfScope {
-            // Add broadcast session ID for non-SELF scope encrypted advertisements.
-            let mut broadcast_session_id = ArrayVec::new();
-            broadcast_session_id
-                .extend_from_slice(self.identity_manager.local_broadcast_session_id().as_bytes());
-            let broadcast_session_id_de =
-                up_adv::extended::data_elements::BroadcastSessionIdDataElement::from(
-                    broadcast_session_id,
+            add_data_elements_to_section_builder::<_>(data_elements, &mut section_builder)?;
+            if visibility_scope.level() != identity_common::definitions::VisibilityLevel::SelfScope
+            {
+                // Add broadcast session ID for non-SELF scope encrypted advertisements.
+                let mut broadcast_session_id = ArrayVec::new();
+                broadcast_session_id.extend_from_slice(
+                    self.identity_manager.local_broadcast_session_id().as_bytes(),
                 );
-            section_builder.add_de(&broadcast_session_id_de)?;
+                let broadcast_session_id_de =
+                    up_adv::extended::data_elements::BroadcastSessionIdDataElement::from(
+                        broadcast_session_id,
+                    );
+                section_builder.add_de(&broadcast_session_id_de)?;
+            }
+            section_builder.add_to_advertisement::<C>();
         }
-        section_builder.add_to_advertisement::<C>();
         Ok(())
     }
 }

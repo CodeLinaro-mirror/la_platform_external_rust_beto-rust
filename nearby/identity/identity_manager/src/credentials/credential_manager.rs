@@ -34,11 +34,11 @@ pub(crate) trait CredentialManager: Send + Sync {
         visibility: &VisibilityLevel,
     ) -> Result<(V0BroadcastCredential, V0Salt), CredentialsError>;
 
-    /// Fetch a V1 broadcast credential prepared for `up_adv` V1 serialization.
-    fn get_v1_broadcast_credential(
+    /// Fetch all of the active V1 broadcast credentials prepared for `up_adv` V1 serialization.
+    fn get_v1_broadcast_credentials(
         &self,
         visibility: &VisibilityScope,
-    ) -> Result<V1BroadcastCredential, CredentialsError>;
+    ) -> Result<Vec<V1BroadcastCredential>, CredentialsError>;
 
     /// Fetch the private group discovery credential book (includes self + family scope credentials).
     fn get_private_group_discovery_credential_book(

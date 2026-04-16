@@ -9,6 +9,7 @@ license.workspace = true
 default = ["use_quiche_impl", "api_v1"]
 use_quiche_impl = ["dep:quiche"]
 blaze=[]
+soong=[]
 api_v1 = []
 api_v2 = []
 
@@ -20,6 +21,7 @@ thiserror.workspace = true
 log.workspace = true
 tokio = { workspace = true, features = ["full"] }
 boring.workspace = true
+unified_protocol_common.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

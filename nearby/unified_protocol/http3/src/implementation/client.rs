@@ -21,7 +21,7 @@
 //
 
 use super::connection::{ConnectionState, QuicheHttp3Connection};
-#[cfg(feature = "blaze")]
+#[cfg(any(feature = "blaze", feature = "soong"))]
 use super::test_certs::TEST_SERVER_NAME;
 use super::{
     MAX_CONCURRENT_STREAM_SIZE, QUICHE_IDLE_TIMEOUT_MS, QUICHE_MAX_INCOMING_BUFFER_SIZE,
@@ -65,8 +65,9 @@ fn new_scid() -> [u8; CID_LEN] {
     rand::thread_rng().gen()
 }
 
+#[allow(unused_variables)]
 fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, Http3Error> {
-    #[cfg(not(feature = "blaze"))]
+    #[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
     let mut quiche_config = {
         let mut builder = boring::ssl::SslContextBuilder::new(boring::ssl::SslMethod::tls())
             .map_err(|e| Http3Error::InternalError(e.to_string()))?;
@@ -74,7 +75,7 @@ fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, H
         quiche::Config::with_boring_ssl_ctx_builder(quiche::PROTOCOL_VERSION, builder)?
     };
 
-    #[cfg(feature = "blaze")]
+    #[cfg(any(feature = "blaze", feature = "soong"))]
     let mut quiche_config = {
         // TODO: support quiche + 1p boringssl integration
         let config = quiche::Config::new(quiche::PROTOCOL_VERSION)?;
@@ -131,7 +132,7 @@ pub(crate) struct QuicheHttp3Client {
 
 struct ClientWorker {
     #[cfg(feature = "api_v2")]
-    connect_result_tx: Option<tokio::sync::oneshot::Sender<Result<Vec<u8>, Http3Error>>>,
+    connect_result_tx: Option<tokio::sync::oneshot::Sender<Result<(), Http3Error>>>,
     packet_sender: Box<dyn PacketSender>,
     packet_receiver: Box<dyn PacketReceiver>,
     peer_addr: SocketAddr,
@@ -241,6 +242,12 @@ enum Command {
     SendControlMessage { message: Vec<u8> },
     /// Create a bidirectional stream.
     CreateBidiStream { stream_type: CreateBidiStreamType },
+    /// Export TLS keying material.
+    ExportTlsKeyingMaterial {
+        out_len: usize,
+        label: String,
+        result_tx: oneshot::Sender<Result<Vec<u8>, Http3Error>>,
+    },
 }
 
 enum CreateBidiStreamType {
@@ -356,9 +363,9 @@ impl ClientWorker {
         debug!("ClientWorker: {local_addr:?}, {peer_addr:?}");
 
         let conn = quiche::connect(
-            #[cfg(not(feature = "blaze"))]
+            #[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
             Some("DummyAuthCert"),
-            #[cfg(feature = "blaze")]
+            #[cfg(any(feature = "blaze", feature = "soong"))]
             Some(TEST_SERVER_NAME),
             &quiche::ConnectionId::from_ref(&scid),
             local_addr,
@@ -375,7 +382,6 @@ impl ClientWorker {
             h3_event_sender,
             false,
             state_tx,
-            auth_mode.clone(),
         );
 
         spawn_control_stream_creator(state_rx, internal_cmd_tx.clone());
@@ -464,9 +470,9 @@ impl ClientWorker {
                 }
             }
             // For other events (OnConnected, OnDisconnected, OnControlMessageReceived), we forward to V2 event sender.
-            Http3ConnectionEvent::OnConnected { tls_keying_material, .. } => {
+            Http3ConnectionEvent::OnConnected { .. } => {
                 if let Some(tx) = self.connect_result_tx.take() {
-                    let _ = tx.send(Ok(tls_keying_material));
+                    let _ = tx.send(Ok(()));
                 }
             }
             Http3ConnectionEvent::OnDisconnected { reason, .. } => {
@@ -689,6 +695,10 @@ impl ClientWorker {
                 }
                 self.flush_peer_egress().await;
             }
+            Command::ExportTlsKeyingMaterial { out_len, label, result_tx } => {
+                let res = self.peer.export_tls_keying_material(out_len, &label);
+                let _ = result_tx.send(res);
+            }
         }
     }
 }
@@ -708,7 +718,7 @@ impl Drop for QuicheHttp3Client {
 #[async_trait]
 impl Http3Client for QuicheHttp3Client {
     #[cfg(feature = "api_v2")]
-    async fn connect(&self) -> Result<Vec<u8>, Http3Error> {
+    async fn connect(&self) -> Result<(), Http3Error> {
         let deferred_opt = self.deferred_worker.lock().unwrap().take();
         let Some(deferred) = deferred_opt else {
             return Err(Http3Error::ConnectError(
@@ -741,7 +751,7 @@ impl Http3Client for QuicheHttp3Client {
         *self.task_handle.lock().unwrap() = Some(handle);
 
         match result_rx.await {
-            Ok(Ok(keying_material)) => Ok(keying_material),
+            Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(Http3Error::ConnectError(
                 "Worker panicked or closed during handshake".to_string(),
@@ -882,5 +892,25 @@ impl Http3Client for QuicheHttp3Client {
     async fn next_event(&self) -> Option<Http3ClientEvent> {
         let mut receiver = self.client_event_rx.lock().await;
         receiver.recv().await
+    }
+
+    async fn export_tls_keying_material(
+        &self,
+        out_len: usize,
+        label: &str,
+    ) -> Result<Vec<u8>, Http3Error> {
+        let (result_tx, result_rx) = oneshot::channel();
+        self.internal_cmd_tx
+            .send(Command::ExportTlsKeyingMaterial { out_len, label: label.to_string(), result_tx })
+            .await
+            .map_err(|e| {
+                error!("Failed to send ExportTlsKeyingMaterial command: {e:?}");
+                Http3Error::InternalError(format!(
+                    "Failed to send ExportTlsKeyingMaterial command: {e}"
+                ))
+            })?;
+        result_rx
+            .await
+            .unwrap_or_else(|_| Err(Http3Error::InternalError("Worker closed".to_string())))
     }
 }

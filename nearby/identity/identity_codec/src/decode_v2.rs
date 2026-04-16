@@ -15,7 +15,6 @@
 //
 //
 
-#[cfg(not(feature = "encrypted_identity"))]
 mod decode_v2_impl {
     use crate::api_v2::{
         ConnectivityConfig, DecodedDeviceInfo, DecodingResult, ServiceSpecificInfo,

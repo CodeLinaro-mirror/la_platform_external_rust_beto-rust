@@ -238,7 +238,7 @@ async fn test_v1_multi_provider_encode_decode_roundtrip(#[future] test_env: Test
     // 5. Verify
     assert!(matches!(device_unique_id, DeviceUniqueId::Stable(StableDeviceId(_))));
     assert_eq!(invalid_sections_count, 0);
-    assert_eq!(decoded_info_list.len(), 3);
+    assert_eq!(decoded_info_list.len(), 6);
     for discovered_device_info in decoded_info_list {
         assert_eq!(discovered_device_info.device_name, "test_device".to_string());
         for de in data_elements.clone() {
