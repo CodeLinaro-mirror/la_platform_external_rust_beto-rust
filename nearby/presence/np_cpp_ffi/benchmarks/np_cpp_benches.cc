@@ -12,13 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "nearby_protocol.h"
-#include "shared_test_util.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/include/nearby_protocol.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/shared/shared_test_util.h"
 
 // needed for running directly against the C API (ie: bypassing the C++ wrapper)
-#include "benchmark/benchmark.h"
-#include "np_cpp_ffi_functions.h"
-#include "np_cpp_ffi_types.h"
+#include "third_party/benchmark/include/benchmark/benchmark.h"
+#include "third_party/beto_core/nearby/presence/np_c_ffi/include/cpp/np_cpp_ffi_functions.h"
+#include "third_party/beto_core/nearby/presence/np_c_ffi/include/cpp/np_cpp_ffi_types.h"
 
 nearby_protocol::CredentialBook CreateEmptyCredBook() {
   nearby_protocol::CredentialSlab cred_slab;

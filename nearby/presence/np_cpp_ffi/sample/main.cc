@@ -17,9 +17,9 @@
 #include <string>
 #include <utility>
 
-#include "absl/strings/escaping.h"
-#include "nearby_protocol.h"
-#include "np_cpp_ffi_types.h"
+#include "third_party/absl/strings/escaping.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/include/nearby_protocol.h"
+#include "third_party/beto_core/nearby/presence/np_c_ffi/include/cpp/np_cpp_ffi_types.h"
 
 void SamplePanicHandler(nearby_protocol::PanicReason reason);
 

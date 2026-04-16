@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# 
 
 # This prevents the names of native methods from being obfuscated and prevents
 # UnsatisfiedLinkErrors.
@@ -19,6 +20,7 @@
     native <methods>;
 }
 
+# 
 
 # This file allows configuration of proguard via annotations. Apply them to
 # the elements of your program not only to ensure correct proguard

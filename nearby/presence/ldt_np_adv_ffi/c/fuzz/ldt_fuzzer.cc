@@ -17,8 +17,8 @@
 #include <array>
 #include <vector>
 
-#include "fuzztest/fuzztest.h"
-#include "gtest/gtest.h"
+#include "testing/fuzzing/fuzztest.h"
+#include "testing/base/public/gunit.h"
 #include "np_ldt.h"
 #include "openssl/digest.h"
 #include "openssl/hkdf.h"

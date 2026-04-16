@@ -34,7 +34,7 @@
 #include <cstdlib>
 #include <ostream>
 #include <new>
-#include "np_cpp_ffi_types.h"
+#include "third_party/beto_core/nearby/presence/np_c_ffi/include/cpp/np_cpp_ffi_types.h"
 
 namespace np_ffi {
 namespace internal {

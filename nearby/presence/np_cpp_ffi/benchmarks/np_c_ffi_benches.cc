@@ -17,10 +17,10 @@
 // incurred by going through the C++ wrapper types instead of directly calling
 // the C API.
 
-#include "benchmark/benchmark.h"
-#include "np_cpp_ffi_functions.h"
-#include "np_cpp_ffi_types.h"
-#include "shared_test_util.h"
+#include "third_party/benchmark/include/benchmark/benchmark.h"
+#include "third_party/beto_core/nearby/presence/np_c_ffi/include/cpp/np_cpp_ffi_functions.h"
+#include "third_party/beto_core/nearby/presence/np_c_ffi/include/cpp/np_cpp_ffi_types.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/shared/shared_test_util.h"
 
 void V0PlaintextCApi(benchmark::State &state) {
   auto num_ciphers = state.range(0);

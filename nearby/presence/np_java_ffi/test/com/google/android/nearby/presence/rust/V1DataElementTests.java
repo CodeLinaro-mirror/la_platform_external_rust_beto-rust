@@ -512,4 +512,11 @@ public class V1DataElementTests {
     }
     V1DataElement.Generic unused = requirements.trySerialize();
   }
+
+  @Test(expected = V1DataElement.ActionsMalformedException.class)
+  public void actionsMalformedException() throws Exception {
+    byte[] payload = {(byte) 0xFF};
+    V1DataElement.Generic generic = new V1DataElement.Generic(npAdv, 6, payload);
+    V1DataElement unused = generic.tryDeserialize();
+  }
 }

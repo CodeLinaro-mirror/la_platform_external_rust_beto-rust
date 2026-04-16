@@ -1,0 +1,16 @@
+[package]
+name = "np_discovery_ffi_test"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+ble.workspace = true
+np_discovery.workspace = true
+tokio.workspace = true
+libc = "0.2"
+
+[build-dependencies]
+cc = "1.0"

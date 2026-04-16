@@ -20,11 +20,10 @@
 #include <vector>
 
 
-#include "fuzztest/domain_core.h"
-#include "fuzztest/fuzztest.h"
-#include "gtest/gtest.h"
-#include "nearby_protocol.h"
-#include "shared_test_util.h"
+#include "testing/fuzzing/fuzztest.h"
+#include "testing/base/public/gunit.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/include/nearby_protocol.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/shared/shared_test_util.h"
 
 // redefine test data as std::vector types since fuzztest does not support
 // template class use in its input domains (ie: std::array<T, N>), and we want

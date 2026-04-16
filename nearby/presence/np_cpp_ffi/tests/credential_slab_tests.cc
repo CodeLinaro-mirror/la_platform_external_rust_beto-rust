@@ -17,10 +17,10 @@
 #include <span>
 #include <utility>
 
-#include "absl/status/status.h"
-#include "gtest/gtest.h"
-#include "nearby_protocol.h"
-#include "np_cpp_test.h"
+#include "third_party/absl/status/status.h"
+#include "testing/base/public/gunit.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/include/nearby_protocol.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/tests/np_cpp_test.h"
 
 // NOLINTBEGIN(readability-magic-numbers)
 TEST_F(NpCppTest, TestSlabMoveConstructor) {

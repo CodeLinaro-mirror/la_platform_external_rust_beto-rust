@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "shared_test_util.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/shared/shared_test_util.h"
 
 #include <cstdlib>
 
-#include "nearby_protocol.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/include/nearby_protocol.h"
 
 using nearby_protocol::KEY_SEED_SIZE;
 using nearby_protocol::HMAC_TAG_SIZE;
