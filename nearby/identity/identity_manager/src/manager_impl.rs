@@ -13,12 +13,12 @@
 // limitations under the License.
 
 use crate::{
-    api::IdentityManager,
+    api::{Authentication, IdentityManager},
     credentials::{
         credential_manager::{CredentialManager, LocalDiscoveryCredentials},
         credential_manager_impl::CredentialManagerImpl,
     },
-    errors::IdentityManagerError,
+    errors::{AuthenticationError, IdentityManagerError},
     identity_storage::{
         create_preferences_manager, create_preferences_storage,
         credentials_database::{
@@ -527,12 +527,12 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManager for IdentityMana
         self.credential_manager.get_v0_broadcast_credential_with_salt(visibility)
     }
 
-    fn get_v1_broadcast_credential(
+    fn get_v1_broadcast_credentials(
         &self,
         visibility: &identity_common::definitions::VisibilityScope,
-    ) -> Result<up_adv::credential::v1::V1BroadcastCredential, crate::errors::CredentialsError>
+    ) -> Result<Vec<up_adv::credential::v1::V1BroadcastCredential>, crate::errors::CredentialsError>
     {
-        self.credential_manager.get_v1_broadcast_credential(visibility)
+        self.credential_manager.get_v1_broadcast_credentials(visibility)
     }
 
     fn get_private_group_discovery_credential_book(
@@ -588,5 +588,22 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManager for IdentityMana
         receiver.changed().await.map_err(|_| IdentityManagerError::ChannelDropped)?;
         let _ = receiver.borrow_and_update();
         Ok(())
+    }
+}
+
+#[async_trait]
+#[cfg(feature = "encrypted_identity")]
+impl<C: CryptoProvider + Send + Sync + 'static> Authentication for IdentityManagerImpl<C> {
+    fn sign(&self, handle: &IdentityHandle, data: &[u8]) -> Result<Vec<u8>, AuthenticationError> {
+        let providers_lock = self
+            .providers
+            .read()
+            .map_err(|_| AuthenticationError::AuthenticationSystemInternalError)?;
+
+        let provider = providers_lock
+            .get(&handle.provider_name)
+            .ok_or(AuthenticationError::ProviderNotFound)?;
+
+        provider.sign(handle.credential_id, data).map_err(|_| AuthenticationError::SignatureFailure)
     }
 }

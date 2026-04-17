@@ -303,13 +303,19 @@ rust_library_rlib {
     defaults: ["beto_rust_defaults"],
     host_supported: false,
     srcs: ["unified_protocol/http3/src/lib.rs"],
+    features: [
+        "use_quiche_impl",
+        "api_v1",
+        "soong",
+    ],
     rustlibs: [
         "libquiche_static",
-        "librand",
+        "librand-0.8",
         "libthiserror",
         "liblog_rust",
         "libtokio",
         "libtempfile",
+        "libunified_protocol_common",
     ],
     proc_macros: ["libasync_trait"],
 }
@@ -348,11 +354,13 @@ rust_library_rlib {
     crate_name: "unified_protocol_common",
     defaults: ["beto_rust_defaults"],
     host_supported: false,
-    srcs: ["unified_protocol/common/lib.rs"],
+    srcs: ["unified_protocol/common/src/lib.rs"],
     rustlibs: [
         "libup_adv",
         "libuuid",
+        "libtokio",
     ],
+    proc_macros: ["libasync_trait"],
 }
 
 rust_library_rlib {

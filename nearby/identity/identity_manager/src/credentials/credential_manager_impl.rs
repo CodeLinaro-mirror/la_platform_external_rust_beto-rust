@@ -626,65 +626,77 @@ where
         Err(CredentialsError::CredentialNotFound)
     }
 
-    fn get_v1_broadcast_credential(
+    fn get_v1_broadcast_credentials(
         &self,
         visibility_scope: &VisibilityScope,
-    ) -> Result<V1BroadcastCredential, CredentialsError> {
-        let provider_name = match visibility_scope {
-            VisibilityScope::SelfScope { provider } | VisibilityScope::Contact { provider } => {
-                Self::extract_v1_provider_name(provider)?
-            }
-            _ => return Err(CredentialsError::InvalidVisibilityScope),
-        };
-
+    ) -> Result<Vec<V1BroadcastCredential>, CredentialsError> {
         let visibility_key = visibility_scope.level() as i32;
+        let mut results = Vec::new();
+        let inner = self.inner.load();
+        for provider_name in inner.provider_names.clone() {
+            let found = {
+                inner
+                    .broadcast_credentials
+                    .get(&provider_name)
+                    .and_then(|provider_creds| provider_creds.get(&visibility_key))
+                    .and_then(|scoped_creds| credentials::find_active_credential(scoped_creds))
+                    .cloned()
+            };
 
-        if let Some(active_cred) = self
-            .inner
-            .load()
-            .broadcast_credentials
-            .get(&provider_name)
-            .and_then(|provider_creds| provider_creds.get(&visibility_key))
-            .and_then(|scoped_creds| credentials::find_active_credential(scoped_creds))
-        {
-            return Self::local_to_v1_broadcast(active_cred);
+            if let Some(active_cred) = found {
+                if let Ok(v1_cred) = Self::local_to_v1_broadcast(&active_cred) {
+                    results.push(v1_cred);
+                    continue;
+                }
+            }
+
+            // If not found in cache, load from storage and replenish cache.
+            if let Ok(local_credential_book) =
+                self.credentials_storage.get_local_credentials(&provider_name)
+            {
+                if self.verify_credential_validity(&local_credential_book, &provider_name).is_ok() {
+                    let _ = self.inner.rcu(|inner| {
+                        let mut new_inner = inner.as_ref().clone();
+                        let _ = new_inner.broadcast_credentials.insert(
+                            provider_name.clone(),
+                            local_credential_book
+                                .local_credentials()
+                                .into_iter()
+                                .map(|(k, v)| {
+                                    let creds: Vec<_> = v
+                                        .broadcast_credentials()
+                                        .into_iter()
+                                        .map(|c| c.to_owned())
+                                        .collect();
+                                    (k, creds)
+                                })
+                                .collect(),
+                        );
+                        new_inner
+                    });
+
+                    // Try again from replenished cache.
+                    if let Some(active_cred) = self
+                        .inner
+                        .load()
+                        .broadcast_credentials
+                        .get(&provider_name)
+                        .and_then(|provider_creds| provider_creds.get(&visibility_key))
+                        .and_then(|scoped_creds| credentials::find_active_credential(scoped_creds))
+                    {
+                        if let Ok(v1_cred) = Self::local_to_v1_broadcast(active_cred) {
+                            results.push(v1_cred);
+                        }
+                    }
+                }
+            }
         }
 
-        // If not found, load from storage and replenish cache.
-        let local_credential_book =
-            self.credentials_storage.get_local_credentials(&provider_name)?;
-        self.verify_credential_validity(&local_credential_book, &provider_name)?;
-
-        let _ = self.inner.rcu(|inner| {
-            let mut new_inner = inner.as_ref().clone();
-            let _ = new_inner.broadcast_credentials.insert(
-                provider_name.clone(),
-                local_credential_book
-                    .local_credentials()
-                    .into_iter()
-                    .map(|(k, v)| {
-                        let creds: Vec<_> =
-                            v.broadcast_credentials().into_iter().map(|c| c.to_owned()).collect();
-                        (k, creds)
-                    })
-                    .collect(),
-            );
-            new_inner
-        });
-
-        // Try again from replenished cache.
-        if let Some(active_cred) = self
-            .inner
-            .load()
-            .broadcast_credentials
-            .get(&provider_name)
-            .and_then(|provider_creds| provider_creds.get(&visibility_key))
-            .and_then(|scoped_creds| credentials::find_active_credential(scoped_creds))
-        {
-            return Self::local_to_v1_broadcast(active_cred);
+        if results.is_empty() {
+            return Err(CredentialsError::CredentialNotFound);
         }
 
-        Err(CredentialsError::CredentialNotFound)
+        Ok(results)
     }
 
     fn get_private_group_discovery_credential_book(

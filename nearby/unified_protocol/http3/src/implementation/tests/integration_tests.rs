@@ -1165,7 +1165,7 @@ async fn test_client_request_queueing_max_streams() {
     let _ = server_task.await;
 }
 
-#[cfg(not(feature = "blaze"))]
+#[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
 #[tokio::test]
 async fn test_handshake_unauthenticated_exports_tls_keying_material() {
     let server_auth = crate::AuthMode::Unauthenticated;
@@ -1173,23 +1173,22 @@ async fn test_handshake_unauthenticated_exports_tls_keying_material() {
 
     let (server, client) = setup_server_and_client_with_auth(server_auth, client_auth);
 
-    let Some(Http3ConnectionEvent::OnConnected {
-        peer_info: _,
-        tls_keying_material: server_keying_material,
-    }) =
+    let Some(Http3ConnectionEvent::OnConnected { peer_info: server_peer_info }) =
         assert_and_get_http3_event!(server.event(), Http3ConnectionEvent::OnConnected { .. }).await
     else {
         panic!("Server did not receive OnConnected");
     };
 
-    let Some(Http3ConnectionEvent::OnConnected {
-        peer_info: _,
-        tls_keying_material: client_keying_material,
-    }) =
+    let Some(Http3ConnectionEvent::OnConnected { peer_info: _ }) =
         assert_and_get_http3_event!(client.event(), Http3ConnectionEvent::OnConnected { .. }).await
     else {
         panic!("Client did not receive OnConnected");
     };
+
+    let server_keying_material =
+        server.export_tls_keying_material(server_peer_info, 32, "DDP_PinBinder").await.unwrap();
+    let client_keying_material =
+        client.export_tls_keying_material(32, "DDP_PinBinder").await.unwrap();
 
     assert!(!server_keying_material.is_empty(), "Server keying material is empty");
     assert!(!client_keying_material.is_empty(), "Client keying material is empty");

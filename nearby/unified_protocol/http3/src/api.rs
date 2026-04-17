@@ -159,10 +159,8 @@ pub trait Http3Client: Send + Sync {
     /// * `reason` - An optional human-readable reason for the closure.
     async fn close(&self, reason: Option<&[u8]>) -> Result<(), Http3Error>;
     /// Connects to the server.
-    ///
-    /// Returns the derived keying material from the SSL session on success.
     #[cfg(feature = "api_v2")]
-    async fn connect(&self) -> Result<Vec<u8>, Http3Error>;
+    async fn connect(&self) -> Result<(), Http3Error>;
     /// Sends a request.
     ///
     /// If the returned `Future` is dropped before completion, the underlying stream is
@@ -178,6 +176,12 @@ pub trait Http3Client: Send + Sync {
     /// operations (like processing incoming responses or new requests).
     #[cfg(feature = "api_v2")]
     async fn next_event(&self) -> Option<Http3ClientEvent>;
+    /// Exports TLS keying material.
+    async fn export_tls_keying_material(
+        &self,
+        out_len: usize,
+        label: &str,
+    ) -> Result<Vec<u8>, Http3Error>;
 }
 
 /// A trait for an HTTP/3 server.
@@ -226,6 +230,15 @@ pub trait Http3Server: Send + Sync {
     /// concurrently to avoid deadlocks in the server's connection worker.
     #[cfg(feature = "api_v2")]
     async fn next_event(&self) -> Option<Http3ServerEvent>;
+
+    /// Exports TLS keying material.
+    #[cfg(feature = "api_v1")]
+    async fn export_tls_keying_material(
+        &self,
+        peer_info: PeerInfo,
+        out_len: usize,
+        label: &str,
+    ) -> Result<Vec<u8>, Http3Error>;
 }
 
 /// Events reported from HTTP/3 server and client.
@@ -235,8 +248,6 @@ pub enum Http3ConnectionEvent {
     OnConnected {
         /// Information about the peer.
         peer_info: PeerInfo,
-        /// Derived keying material from the SSL session.
-        tls_keying_material: Vec<u8>,
     },
     /// A HTTP3 request is received.
     ///
@@ -307,8 +318,6 @@ pub enum Http3ServerEvent {
     OnPeerConnected {
         /// Similar to ServerSession, for a connection to a HTTP3 client.
         peer_connection: Box<dyn PeerConnection>,
-        /// Derived keying material from the SSL session.
-        tls_keying_material: Vec<u8>,
     },
     /// The QUIC connection is closed.
     OnPeerDisconnected {
@@ -333,6 +342,12 @@ pub trait PeerConnection: Send + Sync {
     async fn next_event(&self) -> Option<PeerConnectionEvent>;
     /// Sends a control message.
     async fn send_control_message(&self, message: &[u8]) -> Result<(), Http3Error>;
+    /// Exports TLS keying material.
+    async fn export_tls_keying_material(
+        &self,
+        out_len: usize,
+        label: &str,
+    ) -> Result<Vec<u8>, Http3Error>;
 }
 
 /// An event for the peer connection.

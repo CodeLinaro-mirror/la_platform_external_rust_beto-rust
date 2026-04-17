@@ -6,7 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-identity_common.workspace = true
+identity_common = { path = "../common" }
 protobuf.workspace = true
 protobuf-well-known-types.workspace = true
 

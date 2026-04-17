@@ -1512,8 +1512,8 @@ async fn test_handshake_unauthenticated_exports_tls_keying_material_v2() {
 
     let server_task = tokio::spawn(async move {
         match server_clone.next_event().await {
-            Some(Http3ServerEvent::OnPeerConnected { peer_connection: _, tls_keying_material }) => {
-                tls_keying_material
+            Some(Http3ServerEvent::OnPeerConnected { peer_connection }) => {
+                peer_connection.export_tls_keying_material(32, "DDP_PinBinder").await.unwrap()
             }
             _ => panic!("Expected OnPeerConnected"),
         }
@@ -1522,7 +1522,10 @@ async fn test_handshake_unauthenticated_exports_tls_keying_material_v2() {
     let client = Arc::new(client);
     let client_clone = client.clone();
 
-    let client_task = tokio::spawn(async move { client_clone.connect().await.unwrap() });
+    let client_task = tokio::spawn(async move {
+        client_clone.connect().await.unwrap();
+        client_clone.export_tls_keying_material(32, "DDP_PinBinder").await.unwrap()
+    });
 
     let server_keying_material = server_task.await.unwrap();
     let client_keying_material = client_task.await.unwrap();

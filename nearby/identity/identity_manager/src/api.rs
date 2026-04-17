@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+#[cfg(feature = "encrypted_identity")]
 use crate::errors::AuthenticationError;
 use crate::errors::IdentityManagerError;
 #[cfg(feature = "encrypted_identity")]
@@ -78,12 +79,12 @@ pub trait IdentityManager: Send + Sync {
         crate::errors::CredentialsError,
     >;
 
-    /// Fetch a V1 broadcast credential prepared for `up_adv` V1 serialization.
+    /// Fetch all of the active V1 broadcast credentials prepared for `up_adv` V1 serialization.
     #[cfg(feature = "encrypted_identity")]
-    fn get_v1_broadcast_credential(
+    fn get_v1_broadcast_credentials(
         &self,
         visibility: &VisibilityScope,
-    ) -> Result<up_adv::credential::v1::V1BroadcastCredential, crate::errors::CredentialsError>;
+    ) -> Result<Vec<up_adv::credential::v1::V1BroadcastCredential>, crate::errors::CredentialsError>;
 
     /// Fetch the private group discovery credential book (includes self + family scope credentials).
     #[cfg(feature = "encrypted_identity")]
@@ -135,23 +136,21 @@ pub trait IdentityManager: Send + Sync {
     async fn discovery_credentials_changed(&self) -> Result<(), IdentityManagerError>;
 }
 
-/// Authenticator for use by connection authentication handshake layer in Nearby.
+/// Trait providing authentication services, such as signing data with identity-linked keys.
+#[cfg(feature = "encrypted_identity")]
 #[cfg_attr(feature = "test-utils", automock)]
-pub trait Authenticator: Send + Sync {
-    /// Sign {context + data} bytes with the broadcast credential hash auth token.
-    fn sign(
-        &self,
-        token: &[u8],
-        context: &[u8],
-        data: &[u8],
-    ) -> Result<Vec<u8>, AuthenticationError>;
-
-    /// Verify incoming signature against {context + data} bytes with the discovery credential hash auth token.
-    fn verify(
-        &self,
-        token: &[u8],
-        context: &[u8],
-        data: &[u8],
-        signature: &[u8],
-    ) -> Result<bool, AuthenticationError>;
+#[async_trait]
+pub trait Authentication: Send + Sync {
+    /// Provides sign functions for D2DI authentication use cases.
+    ///
+    /// # Arguments
+    ///
+    /// * `handle`: The [`IdentityHandle`] used to find the `BroadcastCredential` with the private key material
+    ///   needed for signing.
+    /// * `data`: The data to be signed.
+    ///
+    /// # Returns
+    ///
+    /// The signature of the `data` bytes.
+    fn sign(&self, handle: &IdentityHandle, data: &[u8]) -> Result<Vec<u8>, AuthenticationError>;
 }

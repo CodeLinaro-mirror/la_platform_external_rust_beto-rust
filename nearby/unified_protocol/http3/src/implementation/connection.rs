@@ -37,9 +37,9 @@ pub(crate) struct QuicheConnection(pub(crate) quiche::Connection);
 // SAFETY: QuicheConnection wraps quiche::Connection which contains raw pointers to
 // BoringSSL structs on internal system. These are !Send and !Sync. However, we ensure that
 // QuicheConnection is never accessed from other threads in current codebase.
-#[cfg(feature = "blaze")]
+#[cfg(any(feature = "blaze", feature = "soong"))]
 unsafe impl Send for QuicheConnection {}
-#[cfg(feature = "blaze")]
+#[cfg(any(feature = "blaze", feature = "soong"))]
 unsafe impl Sync for QuicheConnection {}
 
 impl std::ops::Deref for QuicheConnection {
@@ -62,7 +62,7 @@ const HEADER_PATH: &[u8] = b":path";
 const HEADER_SCHEME: &[u8] = b":scheme";
 const HEADER_STATUS: &[u8] = b":status";
 
-pub(crate) const CONTROL_STREAM_URI: &str = "/up_http3_ctrl_channel";
+pub(crate) const CONTROL_STREAM_URI: &str = "/control";
 
 #[derive(Debug)]
 struct OutgoingDataChunk {
@@ -142,7 +142,6 @@ struct ConnectionInner {
     stream_manager: StreamManager,
     is_server: bool,
     control_stream_id: Option<u64>,
-    auth_mode: crate::AuthMode,
 }
 
 impl ConnectionInner {
@@ -152,7 +151,6 @@ impl ConnectionInner {
         id: ConnectionID,
         h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
         is_server: bool,
-        auth_mode: crate::AuthMode,
     ) -> Self {
         Self {
             local_addr,
@@ -162,7 +160,6 @@ impl ConnectionInner {
             stream_manager: StreamManager::default(),
             is_server,
             control_stream_id: None,
-            auth_mode,
         }
     }
 
@@ -465,19 +462,11 @@ impl QuicheHttp3Connection {
         h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
         is_server: bool,
         state_notifier: watch::Sender<ConnectionState>,
-        auth_mode: crate::AuthMode,
     ) -> QuicheHttp3Connection {
         QuicheHttp3Connection {
             quiche_conn: QuicheConnection(quiche_conn),
             h3_conn: None,
-            inner: ConnectionInner::new(
-                local_addr,
-                remote_addr,
-                id,
-                h3_event_sender,
-                is_server,
-                auth_mode,
-            ),
+            inner: ConnectionInner::new(local_addr, remote_addr, id, h3_event_sender, is_server),
             state_notifier,
         }
     }
@@ -583,19 +572,36 @@ impl QuicheHttp3Connection {
         loop {
             match h3_conn.poll(quiche_conn) {
                 Ok((stream_id, event)) => match event {
-                    quiche::h3::Event::Headers { list, more_frames } => {
+                    #[cfg(not(feature = "soong"))]
+                    quiche::h3::Event::Headers { list, more_frames: has_body } => {
                         if inner.is_server {
                             inner
                                 .handle_request_headers(
                                     stream_id,
                                     list,
-                                    more_frames,
+                                    has_body,
                                     h3_conn,
                                     quiche_conn,
                                 )
                                 .await?;
                         } else {
-                            inner.handle_response_headers(stream_id, list, more_frames).await?;
+                            inner.handle_response_headers(stream_id, list, has_body).await?;
+                        }
+                    }
+                    #[cfg(feature = "soong")]
+                    quiche::h3::Event::Headers { list, has_body } => {
+                        if inner.is_server {
+                            inner
+                                .handle_request_headers(
+                                    stream_id,
+                                    list,
+                                    has_body,
+                                    h3_conn,
+                                    quiche_conn,
+                                )
+                                .await?;
+                        } else {
+                            inner.handle_response_headers(stream_id, list, has_body).await?;
                         }
                     }
                     quiche::h3::Event::Data => {
@@ -649,22 +655,6 @@ impl QuicheHttp3Connection {
             self.create_http3_connection()?;
             debug!("HTTP/3 connection created");
 
-            #[cfg(not(feature = "blaze"))]
-            let tls_keying_material = {
-                let ssl: &mut boring::ssl::SslRef = self.quiche_conn.0.as_mut();
-                crate::implementation::auth::generate_tls_keying_material(
-                    ssl,
-                    &self.inner.auth_mode,
-                )
-                .unwrap_or_else(|e| {
-                    log::warn!("Failed to export keying material: {e}");
-                    vec![]
-                })
-            };
-
-            #[cfg(feature = "blaze")]
-            let tls_keying_material = vec![];
-
             self.inner
                 .h3_event_sender
                 .send(Http3ConnectionEvent::OnConnected {
@@ -672,7 +662,6 @@ impl QuicheHttp3Connection {
                         connection_id: self.inner.id.clone(),
                         addr: self.inner.remote_addr,
                     },
-                    tls_keying_material,
                 })
                 .await?;
             let _ = self.state_notifier.send(ConnectionState::Connected);
@@ -792,6 +781,22 @@ impl QuicheHttp3Connection {
 
     pub(crate) fn is_closed(&self) -> bool {
         self.quiche_conn.is_closed()
+    }
+
+    pub(crate) fn export_tls_keying_material(
+        &mut self,
+        out_len: usize,
+        label: &str,
+    ) -> Result<Vec<u8>, Http3Error> {
+        #[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
+        {
+            let ssl: &mut boring::ssl::SslRef = self.quiche_conn.0.as_mut();
+            crate::implementation::auth::export_tls_keying_material(ssl, out_len, label)
+        }
+        #[cfg(any(feature = "blaze", feature = "soong"))]
+        {
+            Ok(vec![])
+        }
     }
 
     #[cfg(feature = "api_v2")]

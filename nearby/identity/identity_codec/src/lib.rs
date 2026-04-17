@@ -58,7 +58,6 @@ where
 }
 
 /// Retrieves an instance of the CodecV2.
-#[cfg(not(feature = "encrypted_identity"))]
 pub fn get_codec_v2<C>(identity_manager: Arc<dyn IdentityManager>) -> impl api_v2::CodecV2
 where
     C: CryptoProvider + Sync + Send + 'static,

@@ -15,7 +15,6 @@
 //
 //
 
-#[cfg(not(feature = "encrypted_identity"))]
 mod encode_v2_impl {
     use crate::api_v2::{
         ConnectivityConfig, SectionEncoding, ServiceSpecificInfo, SHORT_FORMAT_SERVICE_ID_LIMIT,

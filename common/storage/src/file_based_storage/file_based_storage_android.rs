@@ -18,7 +18,7 @@
 use crate::file_based_storage::FileBasedStorageError;
 use crate::raw_fd_provider::{DefaultRawFdProvider, OpenMode, RawFdProvider};
 use crate::{
-    Key, PreferenceKeyValueStorage, StorageError, ValueType, value_variant::values::Token,
+    value_variant::values::Token, Key, PreferenceKeyValueStorage, StorageError, ValueType,
 };
 use std::{
     collections::HashMap,
@@ -37,10 +37,7 @@ pub struct FileBasedStorageImpl {
 
 impl PreferenceKeyValueStorage for FileBasedStorageImpl {
     fn set<K: Key>(&self, value: K::Value) -> Result<(), StorageError> {
-        let mut cache_write = self
-            .cache
-            .write()
-            .expect("Cache RwLock should not be poisoned");
+        let mut cache_write = self.cache.write().expect("Cache RwLock should not be poisoned");
         let mut map = if let Some(map) = cache_write.as_ref() {
             map.clone()
         } else {
@@ -76,14 +73,9 @@ impl PreferenceKeyValueStorage for FileBasedStorageImpl {
     }
 
     fn get<K: Key>(&self) -> Option<K::Value> {
-        let cache_read = self
-            .cache
-            .read()
-            .expect("Cache RwLock should not be poisoned");
+        let cache_read = self.cache.read().expect("Cache RwLock should not be poisoned");
         if let Some(map) = cache_read.as_ref() {
-            return map
-                .get(K::KEY)
-                .and_then(|v| K::Value::try_from_value(v.clone(), Token).ok());
+            return map.get(K::KEY).and_then(|v| K::Value::try_from_value(v.clone(), Token).ok());
         }
         drop(cache_read);
 
@@ -94,8 +86,7 @@ impl PreferenceKeyValueStorage for FileBasedStorageImpl {
         let mut cache_write = self.cache.write().ok()?;
         *cache_write = Some(map.clone());
 
-        map.get(K::KEY)
-            .and_then(|v| K::Value::try_from_value(v.clone(), Token).ok())
+        map.get(K::KEY).and_then(|v| K::Value::try_from_value(v.clone(), Token).ok())
     }
 }
 
@@ -112,11 +103,7 @@ impl FileBasedStorageImpl {
 
     /// Creates a new file-based storage implementation with a RawFdProvider.
     pub fn new_with_adapter(file_path: PathBuf, raw_fd_provider: Arc<dyn RawFdProvider>) -> Self {
-        Self {
-            file_path,
-            raw_fd_provider,
-            cache: RwLock::new(None),
-        }
+        Self { file_path, raw_fd_provider, cache: RwLock::new(None) }
     }
 
     fn set_bytes_atomic(&self, data: Vec<u8>) -> Result<(), FileBasedStorageError> {
@@ -130,15 +117,15 @@ impl FileBasedStorageImpl {
             log::error!("Failed to obtain FD for temp data file: {err}");
             FileBasedStorageError::from(err)
         })?;
-        // SAFETY: fd is a valid file descriptor.
+        // SAFETY: `fd` is a valid, open file descriptor uniquely provided by `raw_fd_provider`.
+        // `File::from_raw_fd` safely takes ownership of this descriptor. No other part of
+        // the code retains or uses the raw descriptor after this point.
         let mut temp_writer = unsafe { File::from_raw_fd(fd) };
         temp_writer.write_all(&data).map_err(|err| {
             log::error!("Failed to write to temp data file: {err}");
             FileBasedStorageError::from(err)
         })?;
-        temp_writer
-            .sync_all()
-            .map_err(FileBasedStorageError::from)?;
+        temp_writer.sync_all().map_err(FileBasedStorageError::from)?;
 
         // 2. Rename temp file to primary file
         std::fs::rename(&temp_path, &self.file_path).map_err(|err| {
@@ -161,10 +148,11 @@ impl FileBasedStorageImpl {
 
         let mut file_bytes = Vec::new();
         if let Ok(fd) = futures::executor::block_on(
-            self.raw_fd_provider
-                .get_raw_fd(&self.file_path, OpenMode::Read),
+            self.raw_fd_provider.get_raw_fd(&self.file_path, OpenMode::Read),
         ) {
-            // SAFETY: fd is a valid file descriptor.
+            // SAFETY: `fd` is a valid, open file descriptor uniquely provided by `raw_fd_provider`.
+            // `File::from_raw_fd` safely takes ownership of this descriptor, ensuring it is
+            // properly closed when `reader` is dropped at the end of this block.
             let mut reader = unsafe { File::from_raw_fd(fd) };
             use std::io::Read;
             match reader.read_to_end(&mut file_bytes) {
@@ -187,24 +175,21 @@ impl FileBasedStorageImpl {
         log::info!("Attempting to read from backup data.");
         let mut backup_bytes = Vec::new();
         let fd = futures::executor::block_on(
-            self.raw_fd_provider
-                .get_raw_fd(&backup_path, OpenMode::Read),
+            self.raw_fd_provider.get_raw_fd(&backup_path, OpenMode::Read),
         )
         .map_err(|_| FileBasedStorageError::FileDoesNotExist)?;
-        // SAFETY: fd is a valid file descriptor.
+        // SAFETY: `fd` is a valid, open file descriptor uniquely provided by `raw_fd_provider`.
+        // `File::from_raw_fd` safely takes ownership of this descriptor. The resulting
+        // `File` object will correctly close the descriptor when it goes out of scope.
         let mut backup_reader = unsafe { File::from_raw_fd(fd) };
         use std::io::Read;
-        let _ = backup_reader
-            .read_to_end(&mut backup_bytes)
-            .map_err(FileBasedStorageError::from)?;
+        let _ =
+            backup_reader.read_to_end(&mut backup_bytes).map_err(FileBasedStorageError::from)?;
         Ok(backup_bytes)
     }
 
     fn get_backup_path(&self) -> Result<PathBuf, FileBasedStorageError> {
-        let parent_dir = self
-            .file_path
-            .parent()
-            .ok_or(FileBasedStorageError::InvalidFilePath)?;
+        let parent_dir = self.file_path.parent().ok_or(FileBasedStorageError::InvalidFilePath)?;
         let file_stem = self
             .file_path
             .file_stem()
@@ -220,10 +205,7 @@ impl FileBasedStorageImpl {
     }
 
     fn get_temp_path(&self) -> Result<PathBuf, FileBasedStorageError> {
-        let parent_dir = self
-            .file_path
-            .parent()
-            .ok_or(FileBasedStorageError::InvalidFilePath)?;
+        let parent_dir = self.file_path.parent().ok_or(FileBasedStorageError::InvalidFilePath)?;
         let file_stem = self
             .file_path
             .file_stem()

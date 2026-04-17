@@ -8,7 +8,7 @@ license.workspace = true
 [dependencies]
 thiserror.workspace = true
 async-trait = "0.1.77"
-identity_common.workspace = true
+identity_common = { path = "../common" }
 crypto_provider = { path = "../../crypto/crypto_provider", features = ["raw_private_key_permit", "std"] }
 up_adv = { workspace = true, features = ["std"] }
 np_hkdf.workspace = true

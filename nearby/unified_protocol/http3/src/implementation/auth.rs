@@ -22,7 +22,7 @@
 
 use crate::{AuthMode, Http3Error};
 
-#[cfg(not(feature = "blaze"))]
+#[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
 fn generate_dummy_cert(
     key: &boring::pkey::PKey<boring::pkey::Private>,
 ) -> Result<boring::x509::X509, Http3Error> {
@@ -57,7 +57,7 @@ fn generate_dummy_cert(
     Ok(x509_builder.build())
 }
 
-#[cfg(not(feature = "blaze"))]
+#[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
 pub(crate) fn configure_ssl_builder_for_auth(
     builder: &mut boring::ssl::SslContextBuilder,
     auth_mode: &AuthMode,
@@ -92,23 +92,14 @@ pub(crate) fn configure_ssl_builder_for_auth(
     Ok(())
 }
 
-#[cfg(not(feature = "blaze"))]
-pub(crate) fn generate_tls_keying_material(
+#[cfg(all(not(feature = "blaze"), not(feature = "soong")))]
+pub(crate) fn export_tls_keying_material(
     ssl: &mut boring::ssl::SslRef,
-    auth_mode: &AuthMode,
+    out_len: usize,
+    label: &str,
 ) -> Result<Vec<u8>, Http3Error> {
-    match auth_mode {
-        AuthMode::Unauthenticated => {
-            let mut tls_keying_material = vec![0u8; 32];
-            ssl.export_keying_material(&mut tls_keying_material, "DDP_PinBinder", None)
-                .map_err(|e| Http3Error::InternalError(e.to_string()))?;
-            Ok(tls_keying_material)
-        }
-        AuthMode::RawPublicKey { .. } => {
-            todo!()
-        }
-        AuthMode::PreSharedKey { .. } => {
-            todo!()
-        }
-    }
+    let mut tls_keying_material = vec![0u8; out_len];
+    ssl.export_keying_material(&mut tls_keying_material, label, None)
+        .map_err(|e| Http3Error::InternalError(e.to_string()))?;
+    Ok(tls_keying_material)
 }

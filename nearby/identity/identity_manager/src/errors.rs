@@ -52,6 +52,15 @@ pub enum IdentityManagerError {
 /// Authentication error type for identity manager.
 #[derive(Error, Debug)]
 pub enum AuthenticationError {
+    /// Provider not found.
+    #[error("Provider not found.")]
+    ProviderNotFound,
+    /// Authentication system internal error.
+    #[error("Authentication system internal error.")]
+    AuthenticationSystemInternalError,
+    /// Signature failure.
+    #[error("Signature failure.")]
+    SignatureFailure,
     /// Signing key not found in credential.
     #[error("Signing key not found in credential.")]
     SigningKeyNotFound,

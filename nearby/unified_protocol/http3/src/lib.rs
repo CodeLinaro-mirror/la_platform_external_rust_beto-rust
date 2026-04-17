@@ -24,7 +24,7 @@
 //!
 //! # Reserved URI
 //!
-//! The URI `/up_http3_ctrl_channel` is reserved for internal control messages.
+//! The URI `/control` is reserved for internal control messages.
 //! Users should not use this URI for their requests.
 
 #[cfg(all(feature = "api_v1", feature = "api_v2"))]
