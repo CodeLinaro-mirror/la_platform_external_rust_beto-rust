@@ -572,36 +572,19 @@ impl QuicheHttp3Connection {
         loop {
             match h3_conn.poll(quiche_conn) {
                 Ok((stream_id, event)) => match event {
-                    #[cfg(not(feature = "soong"))]
-                    quiche::h3::Event::Headers { list, more_frames: has_body } => {
+                    quiche::h3::Event::Headers { list, more_frames } => {
                         if inner.is_server {
                             inner
                                 .handle_request_headers(
                                     stream_id,
                                     list,
-                                    has_body,
+                                    more_frames,
                                     h3_conn,
                                     quiche_conn,
                                 )
                                 .await?;
                         } else {
-                            inner.handle_response_headers(stream_id, list, has_body).await?;
-                        }
-                    }
-                    #[cfg(feature = "soong")]
-                    quiche::h3::Event::Headers { list, has_body } => {
-                        if inner.is_server {
-                            inner
-                                .handle_request_headers(
-                                    stream_id,
-                                    list,
-                                    has_body,
-                                    h3_conn,
-                                    quiche_conn,
-                                )
-                                .await?;
-                        } else {
-                            inner.handle_response_headers(stream_id, list, has_body).await?;
+                            inner.handle_response_headers(stream_id, list, more_frames).await?;
                         }
                     }
                     quiche::h3::Event::Data => {
