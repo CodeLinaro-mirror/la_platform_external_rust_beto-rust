@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::types::DeviceInfo;
 use crate::{
     api::IdentityManager,
     errors::IdentityManagerError,
@@ -26,13 +27,13 @@ use crate::{
 };
 use async_trait::async_trait;
 use crypto_provider::{hkdf::Hkdf, CryptoProvider, CryptoRng};
-use identity_common::definitions::{DeviceInfo, FormFactor, VisibilityScope};
 use std::{
     marker::PhantomData,
     sync::{Arc, RwLock},
 };
 use storage::PreferenceKeyValueStorage;
 use tokio::sync::{watch, Mutex};
+use unified_protocol_common::{FormFactor, VisibilityScope};
 
 pub struct IdentityManagerImpl<C: CryptoProvider> {
     preferences: Arc<Mutex<dyn PreferencesManager>>,

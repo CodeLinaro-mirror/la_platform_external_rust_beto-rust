@@ -132,11 +132,7 @@ fn convert<C: CryptoProvider>(
             &hkdf,
             &identity_token_v1,
         );
-    if !metadata.has_visibility_scope() {
-        log::warn!("Device metadata must contain a visibility scope for credential generation!");
-        return Err(CredentialsError::InvalidCredentialMaterial);
-    }
-    let visibility_scope = metadata.visibility_scope().to_owned();
+    let visibility_scope = metadata.visibility_scope();
 
     let mut cred = DiscoveryCredential::new();
     cred.set_id(local.id());
@@ -273,8 +269,7 @@ mod tests {
     use super::*;
     use chrono::Utc;
     use credential_proto::proto::{
-        DeviceIdentityMetaData, DiscoveryCredential, VisibilityLevel,
-        VisibilityScope as ProtoVisibilityScope,
+        DeviceIdentityMetaData, DiscoveryCredential, VisibilityScope as ProtoVisibilityScope,
     };
     use crypto_provider_default::CryptoProviderImpl;
 
@@ -283,7 +278,7 @@ mod tests {
     fn test_create_credential_pair() {
         let start_time = Utc::now();
         let mut metadata = DeviceIdentityMetaData::new();
-        metadata.set_visibility_scope(ProtoVisibilityScope::new());
+        metadata.set_visibility_scope(ProtoVisibilityScope::SelfGroup);
         let result = create_credential_pair::<CryptoProviderImpl>(start_time, &metadata);
         assert!(result.is_ok());
         let (local, shared) = result.unwrap();
@@ -298,7 +293,7 @@ mod tests {
     fn test_convert() {
         let start_time = Utc::now();
         let mut metadata = DeviceIdentityMetaData::new();
-        metadata.set_visibility_scope(ProtoVisibilityScope::new());
+        metadata.set_visibility_scope(ProtoVisibilityScope::SelfGroup);
         let result = create_credential_pair::<CryptoProviderImpl>(start_time, &metadata);
         assert!(result.is_ok());
         let (local, _) = result.unwrap();
@@ -317,18 +312,14 @@ mod tests {
         // 1. Create an initial credential pair.
         let start_time = Utc::now();
         let mut initial_metadata = DeviceIdentityMetaData::new();
-        let mut scope = ProtoVisibilityScope::new();
-        scope.set_level(VisibilityLevel::SelfGroup);
-        initial_metadata.set_visibility_scope(scope);
+        initial_metadata.set_visibility_scope(ProtoVisibilityScope::SelfGroup);
 
         let (broadcast_cred, shared_cred) =
             create_credential_pair::<CryptoProviderImpl>(start_time, &initial_metadata).unwrap();
 
         // 2. Create new metadata.
         let mut new_metadata = DeviceIdentityMetaData::new();
-        let mut scope = ProtoVisibilityScope::new();
-        scope.set_level(VisibilityLevel::ContactsGroup);
-        new_metadata.set_visibility_scope(scope);
+        new_metadata.set_visibility_scope(ProtoVisibilityScope::ContactsGroup);
 
         // 3. Call the function to re-encrypt metadata.
         let updated_shared_cred = replace_credential_encrypted_metadata::<CryptoProviderImpl>(
@@ -369,9 +360,6 @@ mod tests {
             shared_cred.identity_token_extended_salt_adv_hmac_key_v1()
         );
         assert_eq!(updated_shared_cred.credential_version(), shared_cred.credential_version());
-        assert_eq!(
-            updated_shared_cred.visibility_scope().level(),
-            shared_cred.visibility_scope().level()
-        );
+        assert_eq!(updated_shared_cred.visibility_scope(), shared_cred.visibility_scope());
     }
 }

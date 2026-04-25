@@ -29,11 +29,11 @@ use identity_codec::api::Codec;
 use identity_codec::types::{
     AdvertisementFormat, ContentTypeHint, DecodedDeviceInfo, DecodedResult,
 };
-use identity_common::definitions::VisibilityScope;
 use log::info;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::watch;
+use unified_protocol_common::VisibilityScope;
 
 /// Tracks and aggregates advertisements from multiple sources into a unified, observable state
 /// of discovered devices.
@@ -193,13 +193,13 @@ impl DeviceStateTracker {
                 id: device_unique_id.clone(),
                 medium: scan_result.medium,
                 advertisement_format: AdvertisementFormat::V0,
-                visibility_scopes: HashSet::from([decoded_info.visibility_scope.clone()]),
+                visibility_scopes: HashSet::from([decoded_info.visibility_scope]),
             }),
             DecodedResult::DctIos { device_unique_id, decoded_info } => Some(UniqueAdvIdentifier {
                 id: device_unique_id.clone(),
                 medium: scan_result.medium,
                 advertisement_format: AdvertisementFormat::DctIos,
-                visibility_scopes: HashSet::from([decoded_info.visibility_scope.clone()]),
+                visibility_scopes: HashSet::from([decoded_info.visibility_scope]),
             }),
             DecodedResult::V1 { device_unique_id, decoded_info_list, .. } => {
                 Some(UniqueAdvIdentifier {
@@ -208,7 +208,7 @@ impl DeviceStateTracker {
                     advertisement_format: AdvertisementFormat::V1,
                     visibility_scopes: decoded_info_list
                         .iter()
-                        .map(|info| info.visibility_scope.clone())
+                        .map(|info| info.visibility_scope)
                         .collect(),
                 })
             }
@@ -437,7 +437,7 @@ impl DeviceStateTracker {
                 properties
                     .identity_handle_map
                     .keys()
-                    .any(|visibility| *visibility != VisibilityScope::Public)
+                    .any(|visibility| *visibility != VisibilityScope::Everyone)
             })
             .cloned();
 
@@ -520,10 +520,8 @@ impl DeviceStateTracker {
             .iter()
             .map(|service_id| (*service_id, (data_elements.clone(), capabilities.clone())))
             .collect();
-        let identity_handle_map = HashMap::from([(
-            decoded_info.visibility_scope.clone(),
-            decoded_info.identity_handle.clone(),
-        )]);
+        let identity_handle_map =
+            HashMap::from([(decoded_info.visibility_scope, decoded_info.identity_handle.clone())]);
 
         Some(DeviceProperties {
             device_name: decoded_info.device_name.clone(),

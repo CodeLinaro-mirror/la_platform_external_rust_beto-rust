@@ -23,7 +23,7 @@
 use super::super::instant_on_lost::InstantOnLostManager;
 use crate::broadcast::engine::scheme_encoder::EncodingScheme;
 use crate::medium::BroadcastMedium;
-use crate::{VisibilityLevel, VisibilityScope};
+use crate::VisibilityScope;
 use common::data_elements::{CoreDataElement, ServiceId};
 use identity_codec::types::EncodingRequest;
 use std::collections::{HashMap, HashSet};
@@ -120,7 +120,7 @@ fn test_lose_multiple_sections() {
     let encoding_scheme = EncodingScheme {
         legacy_public: Some(vec![CoreDataElement::ServiceIds(vec![ServiceId::from(1)])]),
         legacy_identity_based: Some((
-            VisibilityLevel::Contact,
+            VisibilityScope::Contacts,
             vec![CoreDataElement::ServiceIds(vec![ServiceId::from(2)])],
         )),
         ..Default::default()
@@ -210,10 +210,10 @@ fn test_stop_instant_on_lost_adv() {
 #[test]
 fn test_v1_merging_of_lost_sections() {
     let mut manager = InstantOnLostManager::default();
-    let contact_scope = VisibilityScope::new(VisibilityLevel::Contact, None);
+    let contact_scope = VisibilityScope::Contacts;
     let initial_scheme = EncodingScheme {
         extended_identity_based: HashMap::from([(
-            contact_scope.clone(),
+            contact_scope,
             vec![CoreDataElement::ServiceIds(vec![ServiceId::from(1)])],
         )]),
         ..Default::default()

@@ -21,9 +21,9 @@
 //
 
 use common::data_elements::CoreDataElement;
-use identity_common::definitions::{FormFactor, VisibilityLevel, VisibilityScope};
 use identity_manager::types::{BroadcastSessionId, IdentityHandle, StableDeviceId};
 use std::collections::HashMap;
+use unified_protocol_common::{FormFactor, VisibilityScope};
 
 /// Nearby advertisement format.
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]
@@ -42,7 +42,7 @@ pub enum EncodingRequest {
     /// V0 encoding request.
     V0 {
         /// Visibility Level of the request.
-        visibility: VisibilityLevel,
+        visibility: VisibilityScope,
         /// Data elements.
         data_elements: Vec<CoreDataElement>,
     },
@@ -150,7 +150,7 @@ pub struct DecodedDeviceInfo {
     /// Optional identity handle for connection authentication handshake.
     /// Identity handles are not available for non-authenticated connections.
     pub identity_handle: Option<IdentityHandle>,
-    /// Visibility scope.
+    /// The visibility scope of the discovered device.
     pub visibility_scope: VisibilityScope,
     /// Associated data elements for the discovered device.
     pub data_elements: Vec<CoreDataElement>,

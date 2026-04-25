@@ -28,6 +28,7 @@ use crate::service_registration::server_config::ConnectionServerConfigV2;
 use crate::service_registration::ServiceInfo;
 use crate::system_state::ScreenState;
 use identity_codec::api_v2::{CodecV2, ConnectivityConfig};
+use identity_codec::errors::EncodingWithVisibilityError;
 use identity_codec::types::{AdvertisementFormat, ContentTypeHint};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -89,7 +90,7 @@ impl StateManagerV2 {
             let server_action = if self.screen_state == ScreenState::Off
                 || self.screen_state == ScreenState::Locked
             {
-                if max_visibility == Some(VisibilityScope::Private) {
+                if max_visibility == Some(VisibilityScope::SelfScope) {
                     self.server_config.calculate_server_action(&self.requests)
                 } else {
                     self.server_config.calculate_server_action(&HashMap::new())
@@ -109,7 +110,14 @@ impl StateManagerV2 {
 
         let mut wakeup_medium_to_adv_data = HashMap::new();
         for (sid, scope) in &self.wakeup_requests {
-            let adv_datas = self.identity_codec.encode_wakeup(*scope, *sid)?;
+            let adv_datas = match self.identity_codec.encode_wakeup(*scope, *sid) {
+                Ok(data) => data,
+                Err(EncodingWithVisibilityError::UnsupportedApiRequest) => {
+                    log::debug!("Skipping wakeup advertisement for {sid:?} with scope {scope:?} as it's not supported by the codec");
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            };
             for adv_data in adv_datas {
                 // Wakeup advertisements are limited to BLE legacy medium.
                 if supported_mediums.contains(&BroadcastMedium::BleLegacy) {
@@ -175,11 +183,18 @@ impl StateManagerV2 {
                     for (scope, encoding) in sections {
                         let mut single_section = HashMap::new();
                         let _ = single_section.insert(scope, encoding);
-                        let adv_data = self.identity_codec.encode(
+                        let adv_data = match self.identity_codec.encode(
                             single_section,
                             true,
                             connectivity_config,
-                        )?;
+                        ) {
+                            Ok(data) => data,
+                            Err(EncodingWithVisibilityError::UnsupportedApiRequest) => {
+                                log::debug!("Skipping advertisement for scope {scope:?} on medium {medium:?} as it's not supported by the codec");
+                                continue;
+                            }
+                            Err(e) => return Err(e.into()),
+                        };
                         medium_requests.push(BroadcastMediumRequest {
                             medium,
                             content: adv_data.data,
@@ -189,8 +204,18 @@ impl StateManagerV2 {
                     }
                 }
                 AdvertisementFormat::V1 => {
-                    let adv_data =
-                        self.identity_codec.encode(sections, false, connectivity_config)?;
+                    let adv_data = match self.identity_codec.encode(
+                        sections,
+                        false,
+                        connectivity_config,
+                    ) {
+                        Ok(data) => data,
+                        Err(EncodingWithVisibilityError::UnsupportedApiRequest) => {
+                            log::debug!("Skipping V1 advertisement on medium {medium:?} as it's not supported by the codec");
+                            continue;
+                        }
+                        Err(e) => return Err(e.into()),
+                    };
                     medium_requests.push(BroadcastMediumRequest {
                         medium,
                         content: adv_data.data,
@@ -212,14 +237,14 @@ impl StateManagerV2 {
         if self.screen_state == ScreenState::Off || self.screen_state == ScreenState::Locked {
             let has_self_wakeup =
                 self.wake_up_state.service_id_visibility_mapping.iter().any(|(sid, scope)| {
-                    *scope == VisibilityScope::Private
+                    *scope == VisibilityScope::SelfScope
                         && self
                             .requests
                             .values()
                             .any(|services| services.iter().any(|si| si.service_id == *sid))
                 });
             if has_self_wakeup {
-                Some(VisibilityScope::Private)
+                Some(VisibilityScope::SelfScope)
             } else {
                 None
             }

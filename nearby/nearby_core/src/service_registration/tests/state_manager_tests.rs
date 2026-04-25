@@ -202,7 +202,7 @@ fn test_private_wakeup_detected_during_screen_off() {
     let sid = ServiceId::from_u128(1);
     let mut requests = HashMap::new();
     let _ = requests.insert(
-        VisibilityScope::Private,
+        VisibilityScope::SelfScope,
         vec![ServiceInfo { service_id: sid, service_specific_info: None }],
     );
 
@@ -221,7 +221,7 @@ fn test_private_wakeup_detected_during_screen_off() {
 
     // Detect wakeup for that service at Private scope
     let mut wakeup_state = WakeupScanState::default();
-    let _ = wakeup_state.service_id_visibility_mapping.insert(sid, VisibilityScope::Private);
+    let _ = wakeup_state.service_id_visibility_mapping.insert(sid, VisibilityScope::SelfScope);
 
     // Should request connection servers again because max_visibility is now Some(Private)
     let action = sm.on_wake_up_state_changed(wakeup_state).unwrap().unwrap();

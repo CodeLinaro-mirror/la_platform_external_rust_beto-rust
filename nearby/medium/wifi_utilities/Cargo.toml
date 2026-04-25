@@ -15,6 +15,10 @@ cfg-if = "1.0.0"
 [lints]
 workspace = true
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+serial_test = { workspace = true }
+
 [build-dependencies]
 uniffi = { workspace = true, features = ["build"] }
 

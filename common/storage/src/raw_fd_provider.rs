@@ -71,11 +71,7 @@ impl RawFdProvider for DefaultRawFdProvider {
                 if let Some(parent) = path.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
-                Ok(std::fs::OpenOptions::new()
-                    .append(true)
-                    .create(true)
-                    .open(path)?
-                    .into_raw_fd())
+                Ok(std::fs::OpenOptions::new().append(true).create(true).open(path)?.into_raw_fd())
             }
         }
     }

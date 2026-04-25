@@ -244,6 +244,8 @@ pub struct AdvertiseRequest {
     pub data: HashMap<BleUuid, Vec<u8>>,
     /// Encoding type.
     pub encoding_type: EncodingType,
+    /// Whether the advertisement should be connectable.
+    pub is_connectable: bool,
 }
 
 /// Represents the advertising priority for a Bluetooth Low Energy (BLE) peripheral.

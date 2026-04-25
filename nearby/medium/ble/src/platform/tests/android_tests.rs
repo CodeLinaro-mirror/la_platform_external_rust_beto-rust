@@ -98,3 +98,44 @@ async fn test_start_scan_discover_and_stop() {
 
     assert!(scan_event_receiver.is_stopped());
 }
+
+#[tokio::test(start_paused = true)]
+async fn test_start_advertising() {
+    let _lock = GLOBAL_LOCK.lock().await;
+    FAKE_BLE.reset();
+    let advertising_handle =
+        Arc::new(crate::platform::tests::android_fakes::FakeAdvertisingHandleFfi::new());
+    FAKE_BLE.set_start_advertising_result(Ok(advertising_handle.clone()));
+    let ble_uuid = BleUuid::Uuid16([0x12, 0x23]);
+    let ble_api = crate::get(Duration::from_millis(10000)).unwrap();
+
+    let request = AdvertiseRequest {
+        priority: crate::api::AdvertisePriority::Balanced,
+        is_extended_adv: true,
+        data: HashMap::from([(ble_uuid, vec![1, 2, 3])]),
+        encoding_type: crate::api::EncodingType::Base64,
+        is_connectable: true,
+    };
+
+    advertising_handle
+        .send_result(crate::platform::android::ffi::AdvertisingEventFfi::StartSuccess);
+
+    let handle = ble_api.start_advertise(request).await.unwrap();
+
+    let last_func_call = FAKE_BLE.last_func_call().unwrap();
+    if let FuncCall::StartAdvertising { request: ffi_request } = last_func_call {
+        assert_eq!(ffi_request.service_uuid, vec![0x12, 0x23]);
+        assert_eq!(ffi_request.data, vec![1, 2, 3]);
+        assert_eq!(
+            ffi_request.priority,
+            crate::platform::android::ffi::AdvertisePriorityFfi::Balanced
+        );
+        assert!(!ffi_request.legacy);
+        assert!(ffi_request.is_connectable);
+    } else {
+        panic!("Expected StartAdvertising call");
+    }
+
+    handle.stop_advertising().await.unwrap();
+    assert!(advertising_handle.is_stopped());
+}

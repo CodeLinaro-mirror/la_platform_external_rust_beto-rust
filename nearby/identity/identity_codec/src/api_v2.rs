@@ -155,9 +155,7 @@ pub trait CodecV2: Send + Sync {
     ) -> bool;
 
     /// Listens for changes in local broadcast credentials.
-    async fn broadcast_credentials_changed(
-        &self,
-    ) -> Result<identity_common::definitions::VisibilityScope, IdentityManagerError>;
+    async fn broadcast_credentials_changed(&self) -> Result<VisibilityScope, IdentityManagerError>;
 
     /// Listens for changes in peer discovery credentials.
     async fn discovery_credentials_changed(&self) -> Result<(), IdentityManagerError>;

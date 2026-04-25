@@ -117,7 +117,7 @@ fn nearby_device() -> NearbyDevice {
             image_url: None,
             device_type: DeviceType::Unknown,
             data_elements: Default::default(),
-            visibility_scope: VisibilityScope::Public,
+            visibility_scope: VisibilityScope::Everyone,
         },
     )
 }

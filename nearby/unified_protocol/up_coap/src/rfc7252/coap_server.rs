@@ -89,7 +89,7 @@ impl Listener for OscoreLayer {
 
 impl OscoreLayer {
     /// Server receive loop
-    pub async fn receive_loop(self, sender: TransportRequestSender) -> std::io::Result<()> {
+    pub async fn receive_loop(mut self, sender: TransportRequestSender) -> std::io::Result<()> {
         // dtls authentication
         if !self.is_authenticated_or_not_required() {
             match self.do_auth().await {
@@ -101,7 +101,9 @@ impl OscoreLayer {
                 }
             }
         }
-        let _ = self.event_sender.send(CoapEvent::OnConnected { id: self.uuid }).await;
+        if let Some(tx) = self.on_connected.take() {
+            let _ = tx.send(());
+        }
         let security_context = self.get_security_context().await;
         let (response_sender, mut response_receiver) = unbounded_channel::<(Vec<u8>, SocketAddr)>();
         loop {
@@ -154,8 +156,8 @@ impl OscoreLayer {
 pub struct UpCoapServer {
     task_tracker: TaskTracker,
     cancellation_token: CancellationToken,
-    event_sender: Sender<CoapEvent>,
-    event_receiver: Arc<AsyncMutex<Receiver<CoapEvent>>>,
+    event_sender: Sender<CoapServerEvent>,
+    event_receiver: Arc<AsyncMutex<Receiver<CoapServerEvent>>>,
     udp_transport_map: Option<Arc<AsyncMutex<HashMap<SocketAddr, UdpPacketSender>>>>,
     udp_socket: Option<Arc<UdpSocket>>,
     /// This is for resource observing.
@@ -186,7 +188,7 @@ impl UpCoapServer {
 
         let task_tracker = TaskTracker::new();
         let cancellation_token = CancellationToken::new();
-        let (event_sender, event_receiver) = mpsc::channel::<CoapEvent>(MAX_PENDING_EVENT);
+        let (event_sender, event_receiver) = mpsc::channel::<CoapServerEvent>(MAX_PENDING_EVENT);
         let mut server = Self {
             task_tracker,
             cancellation_token,
@@ -213,21 +215,28 @@ impl UpCoapServer {
         task_tracker: TaskTracker,
         cancellation_token: CancellationToken,
         transport: Box<dyn Transport>,
-        event_sender: Sender<CoapEvent>,
+        server_event_sender: Sender<CoapServerEvent>,
         role: Role,
         id_req_sender_map: Arc<AsyncMutex<HashMap<Uuid, TransportRequestSender>>>,
     ) -> Result<(), String> {
+        let (peer_event_sender, peer_event_receiver) =
+            mpsc::channel::<PeerConnectionEvent>(MAX_PENDING_EVENT);
         let request_handler =
-            CoapServerRequestHandler { event_sender: event_sender.clone(), uuid: Uuid::new_v4() };
+            CoapServerRequestHandler { event_sender: peer_event_sender, uuid: Uuid::new_v4() };
         let mut listeners: Vec<Box<dyn Listener>> = vec![];
-        let oscore = OscoreLayer::new(
-            transport,
-            role,
-            event_sender,
-            request_handler.uuid,
-            Some(id_req_sender_map),
-        );
+        let uuid = request_handler.uuid;
+        let (connected_tx, connected_rx) = tokio::sync::oneshot::channel();
+        let mut oscore = OscoreLayer::new(transport, role, uuid, Some(id_req_sender_map.clone()));
+        oscore.on_connected = Some(connected_tx);
         listeners.push(Box::new(oscore));
+
+        let peer_connection = UpPeerConnection {
+            uuid,
+            event_receiver: Arc::new(AsyncMutex::new(peer_event_receiver)),
+            id_req_sender_map,
+        };
+
+        let cancellation_token_clone = cancellation_token.clone();
         let _handle = task_tracker.spawn(async move {
             let server = Server::from_listeners(listeners);
             match server
@@ -239,6 +248,18 @@ impl UpCoapServer {
                 None => info!("coap server task is canceled."),
             }
         });
+
+        let _peer_handle =
+            task_tracker.spawn(cancellation_token_clone.run_until_cancelled_owned(async move {
+                if connected_rx.await.is_ok() {
+                    let _ = server_event_sender
+                        .send(CoapServerEvent::OnPeerConnected {
+                            peer_connection: Box::new(peer_connection),
+                        })
+                        .await;
+                }
+            }));
+
         Ok(())
     }
 
@@ -331,6 +352,7 @@ impl UpCoapServer {
                                 }
                                 None => {
                                     info!("L2cap channel closed");
+                                    l2cap_rx = None;
                                 }
                             }
                         },
@@ -391,16 +413,29 @@ impl UpCoapServer {
 
 #[async_trait]
 impl CoapServer for UpCoapServer {
-    async fn event(&self) -> Option<CoapEvent> {
+    async fn next_event(&self) -> Option<CoapServerEvent> {
+        self.event_receiver.lock().await.recv().await
+    }
+}
+
+pub struct UpPeerConnection {
+    uuid: Uuid,
+    event_receiver: Arc<AsyncMutex<Receiver<PeerConnectionEvent>>>,
+    id_req_sender_map: Arc<AsyncMutex<HashMap<Uuid, TransportRequestSender>>>,
+}
+
+#[async_trait]
+impl PeerConnection for UpPeerConnection {
+    async fn next_event(&self) -> Option<PeerConnectionEvent> {
         self.event_receiver.lock().await.recv().await
     }
 
-    async fn send_control_message(&self, uuid: Uuid, message: &[u8]) -> Result<(), String> {
+    async fn send_control_message(&self, message: &[u8]) -> Result<(), String> {
         let req_sender = self
             .id_req_sender_map
             .lock()
             .await
-            .get(&uuid)
+            .get(&self.uuid)
             .ok_or("no sender found".to_string())?
             .clone();
         let payload = Some(message.to_vec());
@@ -417,6 +452,15 @@ impl CoapServer for UpCoapServer {
             }
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    async fn export_tls_keying_material(
+        &self,
+        _out_len: usize,
+        _label: &str,
+    ) -> Result<Vec<u8>, String> {
+        // TODO: implement export_tls_keying_material
+        Ok(vec![])
     }
 }
 
@@ -455,7 +499,7 @@ impl CoapRequestHandler for UpCoapRequestHandler {
 }
 
 pub struct CoapServerRequestHandler {
-    event_sender: Sender<CoapEvent>,
+    event_sender: Sender<PeerConnectionEvent>,
     uuid: Uuid,
 }
 
@@ -472,10 +516,7 @@ impl RequestHandler for CoapServerRequestHandler {
                 debug!("control message received {request:?}");
                 let event_sender = self.event_sender.clone();
                 let _ = event_sender
-                    .send(CoapEvent::OnControlMessage {
-                        id: self.uuid,
-                        message: request.message.payload.clone(),
-                    })
+                    .send(PeerConnectionEvent::OnControlMessage(request.message.payload.clone()))
                     .await;
             }
             Some(COAP_CONTROL_OBSERVE_PATH) => {}
@@ -489,7 +530,8 @@ impl RequestHandler for CoapServerRequestHandler {
                     CoapRequest::new(CoapCode::from(request.message.header.code), path, payload);
                 let request_handler = Box::new(UpCoapRequestHandler::new(coap_request, tx));
                 let event_sender = self.event_sender.clone();
-                let _ = event_sender.send(CoapEvent::OnCoapRequest(request_handler)).await;
+                let _ =
+                    event_sender.send(PeerConnectionEvent::OnCoapRequest(request_handler)).await;
                 if let Some(response) = &mut request.response {
                     match timeout(Duration::from_secs(RESPONSE_TIMEOUT_SEC), rx.recv()).await {
                         Ok(Some(coap_response)) => {

@@ -24,10 +24,7 @@ mod file_based_storage;
 pub mod raw_fd_provider;
 
 /// User default based storage API.
-#[cfg(all(
-    any(target_os = "macos", target_os = "ios"),
-    not(feature = "test-fake")
-))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(feature = "test-fake")))]
 mod user_default_storage;
 
 // --- Fake Storage Implementation (Only included when test-fake feature is on) ---
@@ -76,14 +73,11 @@ pub use fake_storage::FakeStorage as PlatformStorageImpl;
 
 #[cfg(not(any(target_os = "macos", target_os = "ios", feature = "test-fake")))]
 pub use file_based_storage::{
-    FileBasedStorageError, file_based_storage_impl::FileBasedStorageImpl as PlatformStorageImpl,
+    file_based_storage_impl::FileBasedStorageImpl as PlatformStorageImpl, FileBasedStorageError,
 };
 #[cfg(target_os = "android")]
 pub use raw_fd_provider::RawFdProvider;
-#[cfg(all(
-    any(target_os = "macos", target_os = "ios"),
-    not(feature = "test-fake")
-))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(feature = "test-fake")))]
 pub use user_default_storage::UserDefaultStorage as PlatformStorageImpl;
 pub use value_variant::*;
 
@@ -161,10 +155,7 @@ static LOCAL_APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Platform-agnostic API for retrieving the local app data directory of the host OS.
 #[cfg(target_os = "android")]
 pub fn get_local_app_data_dir() -> Result<PathBuf, StorageError> {
-    LOCAL_APP_DATA_DIR
-        .get()
-        .cloned()
-        .ok_or(StorageError::InvalidHomeDirectory)
+    LOCAL_APP_DATA_DIR.get().cloned().ok_or(StorageError::InvalidHomeDirectory)
 }
 
 /// Sets the local app data directory of the Android App.

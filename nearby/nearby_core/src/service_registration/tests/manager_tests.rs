@@ -42,17 +42,20 @@ async fn test_register_service_unsolicited() {
         watch::channel(WakeupScanState { service_id_visibility_mapping: HashMap::new() });
 
     mock_wake_up_scan.expect_wakeup_scan_state().return_const(wake_up_rx);
+    mock_wake_up_scan.expect_enable_wakeup_scan().returning(|| ());
 
     mock_broadcast_engine.expect_on_wake_up_state_changed().returning(|_| ());
     mock_broadcast_engine.expect_set_requests().returning(|_| Ok(()));
 
     let (active_service_config_sender, mut active_service_config_receiver) =
         watch::channel(HashMap::new());
+    let (registered_discovery_protocol_sender, _) = watch::channel(Default::default());
 
     let manager = ServiceRegistrationManagerV2Impl::new(
         Arc::new(mock_broadcast_engine),
         Arc::new(mock_wake_up_scan),
         active_service_config_sender,
+        registered_discovery_protocol_sender,
     );
 
     let service_id = ServiceId::new(100);
@@ -80,16 +83,19 @@ async fn test_register_service_not_unsolicited() {
         watch::channel(WakeupScanState { service_id_visibility_mapping: HashMap::new() });
 
     mock_wake_up_scan.expect_wakeup_scan_state().return_const(wake_up_rx);
+    mock_wake_up_scan.expect_enable_wakeup_scan().returning(|| ());
     mock_broadcast_engine.expect_on_wake_up_state_changed().returning(|_| ());
     mock_broadcast_engine.expect_set_requests().returning(|_| Ok(()));
 
     let (active_service_config_sender, mut active_service_config_receiver) =
         watch::channel(HashMap::new());
+    let (registered_discovery_protocol_sender, _) = watch::channel(Default::default());
 
     let manager = ServiceRegistrationManagerV2Impl::new(
         Arc::new(mock_broadcast_engine),
         Arc::new(mock_wake_up_scan),
         active_service_config_sender,
+        registered_discovery_protocol_sender,
     );
 
     let service_id = ServiceId::new(100);
@@ -110,16 +116,19 @@ async fn test_unregister_service() {
         watch::channel(WakeupScanState { service_id_visibility_mapping: HashMap::new() });
 
     mock_wake_up_scan.expect_wakeup_scan_state().return_const(wake_up_rx);
+    mock_wake_up_scan.expect_enable_wakeup_scan().returning(|| ());
     mock_broadcast_engine.expect_on_wake_up_state_changed().returning(|_| ());
     mock_broadcast_engine.expect_set_requests().returning(|_| Ok(()));
 
     let (active_service_config_sender, mut active_service_config_receiver) =
         watch::channel(HashMap::new());
+    let (registered_discovery_protocol_sender, _) = watch::channel(Default::default());
 
     let manager = ServiceRegistrationManagerV2Impl::new(
         Arc::new(mock_broadcast_engine),
         Arc::new(mock_wake_up_scan),
         active_service_config_sender,
+        registered_discovery_protocol_sender,
     );
 
     let service_id = ServiceId::new(100);
@@ -141,16 +150,19 @@ async fn test_temporary_public_visibility() {
         watch::channel(WakeupScanState { service_id_visibility_mapping: HashMap::new() });
 
     mock_wake_up_scan.expect_wakeup_scan_state().return_const(wake_up_rx);
+    mock_wake_up_scan.expect_enable_wakeup_scan().returning(|| ());
     mock_broadcast_engine.expect_on_wake_up_state_changed().returning(|_| ());
     mock_broadcast_engine.expect_set_requests().returning(|_| Ok(()));
 
     let (active_service_config_sender, mut active_service_config_receiver) =
         watch::channel(HashMap::new());
+    let (registered_discovery_protocol_sender, _) = watch::channel(Default::default());
 
     let manager = ServiceRegistrationManagerV2Impl::new(
         Arc::new(mock_broadcast_engine),
         Arc::new(mock_wake_up_scan),
         active_service_config_sender,
+        registered_discovery_protocol_sender,
     );
 
     let service_id = ServiceId::new(100);
@@ -188,15 +200,18 @@ async fn test_on_wakeup_observed() {
         watch::channel(WakeupScanState { service_id_visibility_mapping: HashMap::new() });
 
     mock_wake_up_scan.expect_wakeup_scan_state().return_const(wake_up_rx);
+    mock_wake_up_scan.expect_enable_wakeup_scan().returning(|| ());
     mock_broadcast_engine.expect_on_wake_up_state_changed().returning(|_| ());
     mock_broadcast_engine.expect_set_requests().returning(|_| Ok(()));
 
     let (active_service_config_sender, _) = watch::channel(HashMap::new());
+    let (registered_discovery_protocol_sender, _) = watch::channel(Default::default());
 
     let manager = ServiceRegistrationManagerV2Impl::new(
         Arc::new(mock_broadcast_engine),
         Arc::new(mock_wake_up_scan),
         active_service_config_sender,
+        registered_discovery_protocol_sender,
     );
 
     let mut wakeup_rx = manager.on_wakeup_observed();
@@ -223,16 +238,19 @@ async fn test_set_unsecured_metadata() {
         watch::channel(WakeupScanState { service_id_visibility_mapping: HashMap::new() });
 
     mock_wake_up_scan.expect_wakeup_scan_state().return_const(wake_up_rx);
+    mock_wake_up_scan.expect_enable_wakeup_scan().returning(|| ());
     mock_broadcast_engine.expect_on_wake_up_state_changed().returning(|_| ());
     mock_broadcast_engine.expect_set_requests().returning(|_| Ok(()));
 
     let (active_service_config_sender, mut active_service_config_receiver) =
         watch::channel(HashMap::new());
+    let (registered_discovery_protocol_sender, _) = watch::channel(Default::default());
 
     let manager = ServiceRegistrationManagerV2Impl::new(
         Arc::new(mock_broadcast_engine),
         Arc::new(mock_wake_up_scan),
         active_service_config_sender,
+        registered_discovery_protocol_sender,
     );
 
     let service_id = ServiceId::new(100);
@@ -261,16 +279,19 @@ async fn test_wakeup_triggers_active_service() {
         watch::channel(WakeupScanState { service_id_visibility_mapping: HashMap::new() });
 
     mock_wake_up_scan.expect_wakeup_scan_state().return_const(wake_up_rx);
+    mock_wake_up_scan.expect_enable_wakeup_scan().returning(|| ());
     mock_broadcast_engine.expect_on_wake_up_state_changed().returning(|_| ());
     mock_broadcast_engine.expect_set_requests().returning(|_| Ok(()));
 
     let (active_service_config_sender, mut active_service_config_receiver) =
         watch::channel(HashMap::new());
+    let (registered_discovery_protocol_sender, _) = watch::channel(Default::default());
 
     let manager = ServiceRegistrationManagerV2Impl::new(
         Arc::new(mock_broadcast_engine),
         Arc::new(mock_wake_up_scan),
         active_service_config_sender,
+        registered_discovery_protocol_sender,
     );
 
     let service_id = ServiceId::new(100);
@@ -300,15 +321,18 @@ async fn test_get_qr_code_payload() {
         watch::channel(WakeupScanState { service_id_visibility_mapping: HashMap::new() });
 
     mock_wake_up_scan.expect_wakeup_scan_state().return_const(wake_up_rx);
+    mock_wake_up_scan.expect_enable_wakeup_scan().returning(|| ());
     mock_broadcast_engine.expect_on_wake_up_state_changed().returning(|_| ());
     mock_broadcast_engine.expect_set_requests().returning(|_| Ok(()));
 
     let (active_service_config_sender, _) = watch::channel(HashMap::new());
+    let (registered_discovery_protocol_sender, _) = watch::channel(Default::default());
 
     let manager = ServiceRegistrationManagerV2Impl::new(
         Arc::new(mock_broadcast_engine),
         Arc::new(mock_wake_up_scan),
         active_service_config_sender,
+        registered_discovery_protocol_sender,
     );
 
     let service_id = ServiceId::new(100);

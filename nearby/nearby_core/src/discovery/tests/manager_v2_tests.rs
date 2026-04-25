@@ -108,9 +108,9 @@ async fn test_match_device_visibility() {
 
     let device_id = DeviceUniqueId::Stable(StableDeviceId::new([0u8; 16]));
 
-    // Case 1: Device visibility matches (Private <= Contacts)
+    // Case 1: Device visibility matches (SelfScope <= Contacts)
     let mut identity_handle_map = HashMap::new();
-    let _ = identity_handle_map.insert(VisibilityScope::Private, None);
+    let _ = identity_handle_map.insert(VisibilityScope::SelfScope, None);
 
     let mut service_id_specific_info_mapping = HashMap::new();
     let _ = service_id_specific_info_mapping.insert(service_id, Some(vec![1, 2, 3]));

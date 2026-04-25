@@ -38,11 +38,11 @@
 
 use crate::broadcast::engine::scheme_encoder::EncodingScheme;
 use crate::medium::BroadcastMedium;
-use crate::VisibilityLevel;
+
 use identity_codec::types::{AdvertisementFormat, EncodingRequest};
-use identity_common::definitions::VisibilityScope;
 use std::collections::{HashMap, HashSet};
 use std::mem;
+use unified_protocol_common::VisibilityScope;
 
 /// Manages the state and logic for the "Instant On-Lost" feature.
 ///
@@ -164,7 +164,7 @@ impl InstantOnLostManager {
         // Add active V0 advertisements.
         if let Some(public) = &encoding_scheme.legacy_public {
             requests.push(EncodingRequest::V0 {
-                visibility: VisibilityLevel::Public,
+                visibility: VisibilityScope::Everyone,
                 data_elements: public.clone(),
             });
         }
@@ -180,7 +180,7 @@ impl InstantOnLostManager {
         for section in self.instant_on_lost_sections.keys() {
             if section.medium == medium {
                 requests.push(EncodingRequest::V0 {
-                    visibility: section.visibility_scope.level(),
+                    visibility: section.visibility_scope,
                     data_elements: vec![],
                 });
             }
@@ -202,7 +202,7 @@ impl InstantOnLostManager {
         // Add active V1 public advertisements.
         if let Some(public) = &encoding_scheme.extended_public {
             requests.push(EncodingRequest::V1 {
-                data_elements: HashMap::from([(VisibilityScope::Public, public.clone())]),
+                data_elements: HashMap::from([(VisibilityScope::Everyone, public.clone())]),
             });
         }
 
@@ -216,14 +216,14 @@ impl InstantOnLostManager {
         // same advertisement payload where possible.
         for section in self.instant_on_lost_sections.keys() {
             if section.medium == medium {
-                if section.visibility_scope == VisibilityScope::Public {
+                if section.visibility_scope == VisibilityScope::Everyone {
                     // Public on-lost needs its own request.
                     requests.push(EncodingRequest::V1 {
-                        data_elements: HashMap::from([(VisibilityScope::Public, vec![])]),
+                        data_elements: HashMap::from([(VisibilityScope::Everyone, vec![])]),
                     });
                 } else {
                     // Identity-based on-lost can be merged.
-                    let _ = data_elements.insert(section.visibility_scope.clone(), vec![]);
+                    let _ = data_elements.insert(section.visibility_scope, vec![]);
                 }
             }
         }
@@ -265,13 +265,13 @@ impl InstantOnLostManager {
                 AdvertisementFormat::V0 => {
                     if encoding_scheme.legacy_public.is_some() {
                         updated_sections.extend([AdvertisementSection {
-                            visibility_scope: VisibilityScope::Public,
+                            visibility_scope: VisibilityScope::Everyone,
                             medium,
                         }]);
                     }
                     if let Some((visibility_level, _)) = &encoding_scheme.legacy_identity_based {
                         updated_sections.extend([AdvertisementSection {
-                            visibility_scope: VisibilityScope::new(*visibility_level, None),
+                            visibility_scope: *visibility_level,
                             medium,
                         }]);
                     }
@@ -279,13 +279,13 @@ impl InstantOnLostManager {
                 AdvertisementFormat::V1 => {
                     if encoding_scheme.extended_public.is_some() {
                         updated_sections.extend([AdvertisementSection {
-                            visibility_scope: VisibilityScope::Public,
+                            visibility_scope: VisibilityScope::Everyone,
                             medium,
                         }]);
                     }
                     updated_sections.extend(encoding_scheme.extended_identity_based.keys().map(
                         |visibility_scope| AdvertisementSection {
-                            visibility_scope: visibility_scope.clone(),
+                            visibility_scope: *visibility_scope,
                             medium,
                         },
                     ));
@@ -293,7 +293,7 @@ impl InstantOnLostManager {
                 AdvertisementFormat::DctIos => {
                     if encoding_scheme.legacy_public.is_some() {
                         updated_sections.extend([AdvertisementSection {
-                            visibility_scope: VisibilityScope::Public,
+                            visibility_scope: VisibilityScope::Everyone,
                             medium,
                         }])
                     }

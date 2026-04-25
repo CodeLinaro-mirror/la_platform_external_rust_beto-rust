@@ -20,6 +20,8 @@
 //
 #[allow(clippy::unwrap_used)]
 #[cfg(all(test, feature = "encrypted_identity"))]
+mod auth_impl_tests;
+#[cfg(all(test, feature = "encrypted_identity"))]
 mod credential_database_impl_tests;
 #[cfg(all(test, feature = "encrypted_identity"))]
 mod credential_manager_impl_tests;

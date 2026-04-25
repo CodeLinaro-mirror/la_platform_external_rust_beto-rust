@@ -56,7 +56,7 @@ impl WifiMediumApi {
         Self { wifi_direct_api, wifi_utilities_api }
     }
 
-    #[cfg_attr(not(any(test, feature = "testing")), allow(dead_code))]
+    #[cfg_attr(not(any(test, feature = "test-util")), allow(dead_code))]
     pub fn validate_ssid_and_passphrase(ssid: &str, passphrase: &str) -> bool {
         !ssid.is_empty() && !passphrase.is_empty()
     }

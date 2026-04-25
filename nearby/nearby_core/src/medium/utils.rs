@@ -22,6 +22,7 @@
 
 use std::cmp::min;
 use std::future::Future;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::io::{Read, Write};
 use std::pin::Pin;
@@ -384,20 +385,14 @@ const PORT_RANGE: u32 = MAX_PORT - MIN_PORT + 1;
 
 /// Generates a deterministic ephemeral port number from an input string.
 ///
-/// This uses SHA-256 to hash the input and maps the result to the IANA
-/// dynamic/private port range (49152-65535).
+/// This uses the standard library's DefaultHasher to hash the input and maps
+/// the result to the IANA dynamic/private port range (49152-65535).
 #[allow(dead_code)]
 pub(crate) fn generate_port(input: &str) -> u16 {
-    use sha2::{Digest, Sha256};
+    let mut hasher = DefaultHasher::new();
+    input.hash(&mut hasher);
+    let val = hasher.finish();
 
-    let mut hasher = Sha256::new();
-    hasher.update(input.as_bytes());
-    let result = hasher.finalize();
-
-    // Take the first 4 bytes to form a u32
-    #[allow(clippy::expect_used, clippy::indexing_slicing)]
-    let bytes: [u8; 4] = result[0..4].try_into().expect("Sha256 output is 32 bytes");
-    let val = u32::from_be_bytes(bytes);
-
-    (MIN_PORT + (val % PORT_RANGE)) as u16
+    // Map the u64 hash result to the ephemeral port range
+    (MIN_PORT as u64 + (val % PORT_RANGE as u64)) as u16
 }

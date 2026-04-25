@@ -10,7 +10,6 @@ mockall = { workspace = true, optional = true }
 anyhow.workspace = true
 common.workspace = true
 unified_protocol_common.workspace = true
-identity_common = { path = "../identity/common" }
 identity_provider.workspace = true
 identity_manager.workspace = true
 storage.workspace = true
@@ -26,7 +25,6 @@ ip_network.workspace = true
 wifi_direct.workspace = true
 wifi_utilities.workspace = true
 log.workspace = true
-sha2.workspace = true
 crypto_provider = { workspace = true, features = ["std", "alloc"] }
 crypto_provider_rustcrypto = { workspace = true, features = ["std"] }
 analytics_logger = { path = "../../common/1p_internal/clearcut/analytics_logger", optional = true }
@@ -54,6 +52,8 @@ identity_provider = { workspace = true, features = ["test-utils"] }
 ble = {workspace = true, features = ["testing"]}
 serial_test.workspace = true
 tokio = {workspace = true, features = ["full", "test-util"]}
+system_features = { path = "../unified_protocol/system_features" }
+
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 uuid = { version = "1.11.0", features = ["v4"] }
@@ -65,11 +65,17 @@ apple = []
 encrypted_identity = ["identity_codec/encrypted_identity"]
 blaze=[]
 soong=[]
-testing = ["mockall", "identity_codec/test-utils"]
+testing = ["test-util"]
+test-util = ["mockall", "identity_codec/test-utils", "identity_manager/test-utils"]
 
 [lints]
 workspace = true
 
 [[test]]
+name = "connection_integration_tests"
+path = "tests/connection_integration_tests.rs"
+required-features = ["test-util"]
+
+[[test]]
 name = "one_to_many_tests"
-required-features = ["testing"]
+required-features = ["test-util"]

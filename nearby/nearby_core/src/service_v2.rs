@@ -41,6 +41,7 @@ use async_trait::async_trait;
 use std::sync::Arc;
 
 /// The central service for the new Device-to-Device API (V2).
+#[derive(Clone)]
 pub struct BetoCoreServiceV2 {
     discovery_manager: Arc<dyn DiscoveryManagerV2>,
     registration_manager: Arc<dyn ServiceRegistrationManagerV2>,

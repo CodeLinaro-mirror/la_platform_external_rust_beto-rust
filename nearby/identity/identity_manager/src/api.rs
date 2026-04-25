@@ -14,14 +14,14 @@
 #[cfg(feature = "encrypted_identity")]
 use crate::errors::AuthenticationError;
 use crate::errors::IdentityManagerError;
+use crate::types::{BroadcastSessionId, DeviceInfo, StableDeviceId};
 #[cfg(feature = "encrypted_identity")]
-use crate::types::IdentityHandle;
-use crate::types::{BroadcastSessionId, StableDeviceId};
+use crate::types::{IdentityHandle, IdentityProviderConfig};
 
 use async_trait::async_trait;
-use identity_common::definitions::{DeviceInfo, FormFactor, VisibilityScope};
 #[cfg(feature = "test-utils")]
 use mockall::automock;
+use unified_protocol_common::{FormFactor, VisibilityScope};
 
 /// Identity management trait for registering external identity providers and syncing multidevice settings.
 #[cfg_attr(feature = "test-utils", automock)]
@@ -34,7 +34,7 @@ pub trait IdentityManager: Send + Sync {
     fn register_identity_provider(
         &self,
         provider: Box<dyn identity_provider::api::IdentityProvider>,
-        config: identity_common::definitions::IdentityProviderConfig,
+        config: IdentityProviderConfig,
     );
 
     /// Update the device information for metadata generation.
@@ -73,7 +73,7 @@ pub trait IdentityManager: Send + Sync {
     #[cfg(feature = "encrypted_identity")]
     fn get_v0_broadcast_credential_with_salt(
         &self,
-        visibility: &identity_common::definitions::VisibilityLevel,
+        visibility: VisibilityScope,
     ) -> Result<
         (up_adv::credential::v0::V0BroadcastCredential, ldt_np_adv::V0Salt),
         crate::errors::CredentialsError,
@@ -153,4 +153,20 @@ pub trait Authentication: Send + Sync {
     ///
     /// The signature of the `data` bytes.
     fn sign(&self, handle: &IdentityHandle, data: &[u8]) -> Result<Vec<u8>, AuthenticationError>;
+
+    /// Generates identity data for the TLS handshake initiation, where the passed identity handle represents the discovered peer identity.
+    /// TODO: replace stubs with real binary fuse filter implementation.
+    fn get_identity_proof(
+        &self,
+        peer_identity_handle: &IdentityHandle,
+    ) -> Result<crate::types::IdentityProof, AuthenticationError>;
+
+    /// Reconstructs the filter and performs key hashing to match identities (Stub version).
+    /// TODO: Select binary fuse filter implementation in google3 to replace stub impl.
+    fn match_identities_against_filter(
+        &self,
+        salt: [u8; 4],
+        chosen_peer_identity: u64,
+        filter_bytes: &[u8],
+    ) -> Result<crate::types::MatchResult, AuthenticationError>;
 }

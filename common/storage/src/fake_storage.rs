@@ -39,9 +39,7 @@ impl PreferenceKeyValueStorage for FakeStorage {
 
     fn get<K: Key>(&self) -> Option<K::Value> {
         let map = self.map.lock().unwrap();
-        map.get(K::KEY)
-            .and_then(|v| v.downcast_ref::<K::Value>())
-            .cloned()
+        map.get(K::KEY).and_then(|v| v.downcast_ref::<K::Value>()).cloned()
     }
 }
 

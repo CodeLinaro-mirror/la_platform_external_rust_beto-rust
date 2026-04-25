@@ -20,7 +20,7 @@
 //
 //
 mod provider;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "test-util"))]
 use mockall::automock;
 use tokio::sync::watch;
 pub(crate) type SystemStateProviderImpl = provider::SystemStateProviderImpl;
@@ -95,7 +95,7 @@ impl NetworkState {
 ///
 /// This abstraction allows the core logic to react to changes in the device's state,
 /// such as the screen turning on or off, or the network connection changing.
-#[cfg_attr(any(test, feature = "testing"), automock)]
+#[cfg_attr(any(test, feature = "test-util"), automock)]
 pub trait SystemStateProvider: Send + Sync {
     /// Returns a `watch::Receiver` that emits updates whenever the screen state changes.
     fn observe_screen_state(&self) -> watch::Receiver<ScreenState>;

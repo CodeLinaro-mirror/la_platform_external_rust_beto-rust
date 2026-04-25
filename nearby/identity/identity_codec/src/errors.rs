@@ -191,7 +191,7 @@ pub enum DecodingWithVisibilityError {
     ProtobufDecodeError {
         /// Error conversion from protobuf::DecodeError.
         #[from]
-        source: protobuf::Error,
+        source: protobuf::ParseError,
     },
     /// Credentials error.
     #[error("Credentials error")]

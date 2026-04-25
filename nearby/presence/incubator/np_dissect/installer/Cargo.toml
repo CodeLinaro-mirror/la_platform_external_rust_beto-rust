@@ -1,0 +1,16 @@
+[package]
+name = "np_dissect_installer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+np_dissect = { path = "..", artifact = "cdylib" }
+anyhow = "1.0.72"
+dirs = "5.0.0"
+clap = { version = "4.5.13", features = ["derive"] }
+env_logger = "0.11.7"
+log = "0.4.19"
+
+[workspace]
+# The artifact dependency on np_dissect requires -Z bindeps and nightly cargo

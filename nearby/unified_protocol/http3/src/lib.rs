@@ -27,9 +27,6 @@
 //! The URI `/control` is reserved for internal control messages.
 //! Users should not use this URI for their requests.
 
-#[cfg(all(feature = "api_v1", feature = "api_v2"))]
-compile_error!("Features 'api_v1' and 'api_v2' cannot be enabled at the same time.");
-
 mod api;
 pub use api::*;
 
@@ -43,7 +40,14 @@ mod stub;
 #[cfg(not(feature = "use_quiche_impl"))]
 use stub as backend;
 
-pub use backend::{
-    new_client, new_client_with_packet_io, new_client_with_socket, new_server,
-    new_server_with_packet_io, new_server_with_socket,
-};
+/// V1 API
+pub mod v1 {
+    pub use crate::api::v1::*;
+    pub use crate::backend::v1::*;
+}
+
+/// V2 API
+pub mod v2 {
+    pub use crate::api::v2::*;
+    pub use crate::backend::v2::*;
+}

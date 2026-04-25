@@ -17,8 +17,8 @@ use std::{fs, sync::Arc};
 use credential_proto::proto::BroadcastCredential;
 use credential_proto::proto::DiscoveryCredential;
 use credential_proto::proto::{ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook};
-use identity_common::definitions::ProviderName;
 use storage::{DatabaseStorage, PlatformDatabaseImpl, StorageError};
+use unified_protocol_common::ProviderName;
 
 pub(crate) mod credentials_database_impl;
 

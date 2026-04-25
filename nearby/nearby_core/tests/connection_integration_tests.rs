@@ -13,7 +13,7 @@
 // limitations under the License.
 
 #![allow(missing_docs, unused_imports, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-#![cfg(feature = "testing")]
+#![cfg(any(test, feature = "test-util"))]
 
 use identity_codec::types::DeviceUniqueId;
 use nearby_core::connection::{
@@ -37,11 +37,12 @@ use tokio::time::{timeout, Duration};
 
 // A global lock to ensure that tests relying on the GLOBAL_MOCK_STATE do not run in parallel
 // and overwrite each other's mock states.
-static SERIALIZE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SERIALIZE_TESTS: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 #[tokio::test]
 async fn test_simulator_basic_connection() {
-    let _guard = SERIALIZE_TESTS.lock().unwrap();
+    let _guard = SERIALIZE_TESTS.lock().await;
     let _ = env_logger::builder().is_test(true).try_init();
 
     let _responder = DeviceSimulator::new("Responder");
@@ -52,18 +53,14 @@ async fn test_simulator_basic_connection() {
         .start_discovery(DiscoveryRequest::new(
             DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
             nearby_core::DiscoveryPriority::Active,
-            VisibilityScope::Public,
+            VisibilityScope::Everyone,
             None,
             HashSet::new(),
         ))
         .await
         .unwrap();
     let mut discovery_events = discovery_handle.events().unwrap();
-    let addr = [1, 2, 3, 4, 5, 6];
-    let ble_id = ble::api::identifier::Identifier::new(ble::api::identifier::BleAddress::new(
-        addr,
-        ble::api::identifier::BleAddressType::Random,
-    ));
+    let ble_id = nearby_core::fakes::ble_identifier();
     initiator.fake_medium.inject_scan_event(ScanEvent::Discovered {
         id: ScanId(1),
         result: ScanResult {
@@ -104,17 +101,13 @@ async fn test_simulator_basic_connection() {
 
 #[tokio::test]
 async fn test_bwm_survives_reconnect() {
-    let _guard = SERIALIZE_TESTS.lock().unwrap();
+    let _guard = SERIALIZE_TESTS.lock().await;
     let _ = env_logger::builder().is_test(true).try_init();
 
     let initiator = DeviceSimulator::new("Initiator");
     initiator.set_wifi_direct_enabled(true);
 
-    let addr = [1, 1, 1, 1, 1, 1];
-    let ble_id = ble::api::identifier::Identifier::new(ble::api::identifier::BleAddress::new(
-        addr,
-        ble::api::identifier::BleAddressType::Random,
-    ));
+    let ble_id = nearby_core::fakes::ble_identifier();
 
     initiator.fake_medium.inject_scan_event(ScanEvent::Discovered {
         id: ScanId(1),
@@ -131,7 +124,7 @@ async fn test_bwm_survives_reconnect() {
         .start_discovery(DiscoveryRequest::new(
             DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
             nearby_core::DiscoveryPriority::Active,
-            VisibilityScope::Public,
+            VisibilityScope::Everyone,
             None,
             HashSet::new(),
         ))
@@ -195,7 +188,7 @@ async fn test_bwm_survives_reconnect() {
                 // Constantly drain events so the ConnectionManager doesn't block on a full channel
                 ev = conn_handle.event() => {
                     if let Some(e) = ev {
-                        println!("[TEST] Drained event: {:?}", e);
+                        println!("[TEST] Drained event: {e:?}");
                     } else {
                         println!("[TEST] Event stream closed.");
                         break;
@@ -203,7 +196,7 @@ async fn test_bwm_survives_reconnect() {
                 }
                 // Periodically check if the UpgradeRequest has been issued
                 _ = tokio::time::sleep(Duration::from_millis(50)) => {
-                    if requests.lock().unwrap().len() >= 1 {
+                    if !requests.lock().unwrap().is_empty() {
                         success = true;
                         break;
                     }

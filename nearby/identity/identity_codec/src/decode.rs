@@ -26,9 +26,9 @@ use crate::{
 };
 use common::data_elements::{CoreDataElement, ServiceId};
 use crypto_provider::CryptoProvider;
-use identity_common::definitions::{FormFactor, VisibilityScope};
 use identity_manager::types::{BroadcastSessionId, BROADCAST_SESSION_ID_SIZE};
 use std::net::IpAddr;
+use unified_protocol_common::{FormFactor, VisibilityScope};
 use up_adv::extended::data_elements::{BroadcastSessionIdMalformed, DeviceInformationDataElement};
 use up_adv::{
     buffer::VecBuffer,
@@ -138,7 +138,7 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                         device_image_url: None,
                         form_factor: device_type,
                         identity_handle: None,
-                        visibility_scope: VisibilityScope::Public,
+                        visibility_scope: VisibilityScope::Everyone,
                     };
                     decoded_info_list.push(decoded_info);
                     if broadcast_session_id.is_none() {
@@ -220,7 +220,6 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
         >,
     ) -> Result<DecodedResult, DecodingWithVisibilityError> {
         use credential_proto::proto::DeviceIdentityMetaData;
-        use identity_common::definitions::VisibilityLevel;
         use identity_manager::errors::CredentialsError;
         use protobuf::Parse;
         if let DecodedDataElements::UP { data_elements, .. } =
@@ -231,11 +230,7 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                 .identity_manager
                 .get_identity_handle_from_id(id)
                 .ok_or(CredentialsError::CredentialNotFound)?;
-            let visibility_scope = VisibilityScope::new(
-                handle.visibility_level,
-                Some(handle.provider_name.0.as_str()),
-            );
-            if VisibilityLevel::Contact == visibility_scope.level() {
+            if handle.visibility_scope == VisibilityScope::Contacts {
                 self.identity_manager.notify_contact_credential_used(id);
             }
             let decrypted_metadata =
@@ -260,8 +255,8 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                 is_name_truncated: false,
                 device_image_url: None,
                 form_factor: device_type,
-                identity_handle: Some(handle),
-                visibility_scope,
+                identity_handle: Some(handle.clone()),
+                visibility_scope: handle.visibility_scope,
                 data_elements,
             };
             Ok(DecodedResult::V0 { device_unique_id, decoded_info })
@@ -296,7 +291,7 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                                 device_image_url: None,
                                 form_factor: device_type,
                                 identity_handle: None,
-                                visibility_scope: VisibilityScope::Public,
+                                visibility_scope: VisibilityScope::Everyone,
                             };
                             decoded_info_list.push(decoded_info);
                             if device_unique_id.is_none() {
@@ -341,7 +336,6 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
         >,
     ) -> Result<(DeviceUniqueId, DecodedDeviceInfo), DecodingWithVisibilityError> {
         use credential_proto::proto::DeviceIdentityMetaData;
-        use identity_common::definitions::VisibilityLevel;
         use identity_manager::errors::CredentialsError;
         use protobuf::Parse;
         use up_adv::extended::deserialize::Section as _;
@@ -354,11 +348,7 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                 .identity_manager
                 .get_identity_handle_from_id(id)
                 .ok_or(CredentialsError::CredentialNotFound)?;
-            let visibility_scope = VisibilityScope::new(
-                handle.visibility_level,
-                Some(handle.provider_name.0.as_str()),
-            );
-            if VisibilityLevel::Contact == visibility_scope.level() {
+            if handle.visibility_scope == VisibilityScope::Contacts {
                 self.identity_manager.notify_contact_credential_used(id);
             }
             let decrypted_metadata =
@@ -378,7 +368,7 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                 credential_proto::proto_to_device_type(decoded_metadata.device_type());
             // NOTE: Only SELF scope credentials contain a stable device ID, else we
             // expect to see a broadcast session ID.
-            let unique_id = if VisibilityLevel::SelfScope == visibility_scope.level() {
+            let unique_id = if VisibilityScope::SelfScope == handle.visibility_scope {
                 DeviceUniqueId::Stable(decoded_metadata.device_id().try_into()?)
             } else if let Some(session_id) = broadcast_session_id {
                 DeviceUniqueId::Public(session_id)
@@ -393,8 +383,8 @@ impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C> {
                     is_name_truncated: false,
                     device_image_url: None,
                     form_factor: device_type,
-                    identity_handle: Some(handle),
-                    visibility_scope,
+                    identity_handle: Some(handle.clone()),
+                    visibility_scope: handle.visibility_scope,
                     data_elements,
                 },
             ))
@@ -426,7 +416,7 @@ fn decode_v0_plaintext(
                 device_image_url: None,
                 form_factor: device_type,
                 identity_handle: None,
-                visibility_scope: VisibilityScope::Public,
+                visibility_scope: VisibilityScope::Everyone,
                 data_elements,
             };
 

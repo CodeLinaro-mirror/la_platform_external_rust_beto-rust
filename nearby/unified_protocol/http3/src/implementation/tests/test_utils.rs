@@ -25,10 +25,8 @@
 #![allow(unused_imports, dead_code, unused_macros)]
 
 use crate::{
-    new_client, new_client_with_packet_io, new_client_with_socket, new_server,
-    new_server_with_packet_io, new_server_with_socket, BodyReader, Content, Headers, Http3Client,
-    Http3ConnectionEvent, Http3Error, Http3Server, HttpRequest, HttpResponse, Method,
-    PacketReceiver, PacketSender, ProgressReader,
+    BodyReader, Content, Headers, Http3ConnectionEvent, Http3Error, HttpRequest, HttpResponse,
+    Method, PacketReceiver, PacketSender, ProgressReader,
 };
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -83,58 +81,55 @@ impl PacketReceiver for MockPacketReceiver {
     }
 }
 
-pub(crate) struct TestClient {
-    inner: Box<dyn Http3Client>,
+pub(crate) struct TestClientV1 {
+    inner: Box<dyn crate::v1::Http3Client>,
     pub(crate) addr: SocketAddr,
 }
 
-/// Allows calling `Http3Client` methods directly on `TestClient`.
-impl std::ops::Deref for TestClient {
-    type Target = dyn Http3Client;
+impl std::ops::Deref for TestClientV1 {
+    type Target = dyn crate::v1::Http3Client;
 
     fn deref(&self) -> &Self::Target {
         &*self.inner
     }
 }
 
-impl std::ops::DerefMut for TestClient {
+impl std::ops::DerefMut for TestClientV1 {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut *self.inner
     }
 }
 
-pub(crate) struct TestServer {
-    pub(crate) inner: Box<dyn Http3Server>,
+pub(crate) struct TestServerV1 {
+    pub(crate) inner: Box<dyn crate::v1::Http3Server>,
     pub(crate) addr: SocketAddr,
 }
 
-/// Allows calling `Http3Server` methods directly on `TestServer`.
-impl std::ops::Deref for TestServer {
-    type Target = dyn Http3Server;
+impl std::ops::Deref for TestServerV1 {
+    type Target = dyn crate::v1::Http3Server;
 
     fn deref(&self) -> &Self::Target {
         &*self.inner
     }
 }
 
-impl std::ops::DerefMut for TestServer {
+impl std::ops::DerefMut for TestServerV1 {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut *self.inner
     }
 }
 
-/// Sets up a mock server and a single client with packet I/O channels.
-pub(crate) fn setup_server_and_client() -> (TestServer, TestClient) {
-    setup_server_and_client_with_auth(
+pub(crate) fn setup_server_and_client_v1() -> (TestServerV1, TestClientV1) {
+    setup_server_and_client_with_auth_v1(
         crate::AuthMode::Unauthenticated,
         crate::AuthMode::Unauthenticated,
     )
 }
 
-pub(crate) fn setup_server_and_client_with_auth(
+pub(crate) fn setup_server_and_client_with_auth_v1(
     server_auth: crate::AuthMode,
     client_auth: crate::AuthMode,
-) -> (TestServer, TestClient) {
+) -> (TestServerV1, TestClientV1) {
     let client_addr: SocketAddr = "127.0.0.1:2345".parse().unwrap();
     let server_addr: SocketAddr = "127.0.0.1:6789".parse().unwrap();
 
@@ -153,10 +148,14 @@ pub(crate) fn setup_server_and_client_with_auth(
     });
     let server_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(server_rx) });
 
-    let server =
-        new_server_with_packet_io(server_sender, server_receiver, server_addr, server_auth)
-            .unwrap();
-    let client = new_client_with_packet_io(
+    let server = crate::v1::new_server_with_packet_io(
+        server_sender,
+        server_receiver,
+        server_addr,
+        server_auth,
+    )
+    .unwrap();
+    let client = crate::v1::new_client_with_packet_io(
         client_sender,
         client_receiver,
         client_addr,
@@ -166,22 +165,18 @@ pub(crate) fn setup_server_and_client_with_auth(
     .unwrap();
 
     (
-        TestServer { inner: server, addr: server_addr },
-        TestClient { inner: client, addr: client_addr },
+        TestServerV1 { inner: server, addr: server_addr },
+        TestClientV1 { inner: client, addr: client_addr },
     )
 }
 
-/// Sets up a mock server and two clients with packet I/O channels.
-pub(crate) fn setup_server_and_two_clients() -> (TestServer, TestClient, TestClient) {
+pub(crate) fn setup_server_and_two_clients_v1() -> (TestServerV1, TestClientV1, TestClientV1) {
     let client1_addr: SocketAddr = "127.0.0.1:10009".parse().unwrap();
     let client2_addr: SocketAddr = "127.0.0.1:10010".parse().unwrap();
     let server_addr: SocketAddr = "127.0.0.1:10011".parse().unwrap();
 
-    // Channels for Clients -> Server communication
     let (clients_to_server_tx, server_rx) = mpsc::channel(100);
-    // Channels for Server -> Client 1 communication
     let (server_to_client1_tx, client1_rx) = mpsc::channel(100);
-    // Channels for Server -> Client 2 communication
     let (server_to_client2_tx, client2_rx) = mpsc::channel(100);
 
     let server_sender = Box::new(MockPacketSender {
@@ -205,14 +200,14 @@ pub(crate) fn setup_server_and_two_clients() -> (TestServer, TestClient, TestCli
     });
     let client2_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(client2_rx) });
 
-    let server = new_server_with_packet_io(
+    let server = crate::v1::new_server_with_packet_io(
         server_sender,
         server_receiver,
         server_addr,
         crate::AuthMode::Unauthenticated,
     )
     .unwrap();
-    let client1 = new_client_with_packet_io(
+    let client1 = crate::v1::new_client_with_packet_io(
         client1_sender,
         client1_receiver,
         client1_addr,
@@ -220,7 +215,7 @@ pub(crate) fn setup_server_and_two_clients() -> (TestServer, TestClient, TestCli
         crate::AuthMode::Unauthenticated,
     )
     .unwrap();
-    let client2 = new_client_with_packet_io(
+    let client2 = crate::v1::new_client_with_packet_io(
         client2_sender,
         client2_receiver,
         client2_addr,
@@ -230,8 +225,158 @@ pub(crate) fn setup_server_and_two_clients() -> (TestServer, TestClient, TestCli
     .unwrap();
 
     (
-        TestServer { inner: server, addr: server_addr },
-        TestClient { inner: client1, addr: client1_addr },
-        TestClient { inner: client2, addr: client2_addr },
+        TestServerV1 { inner: server, addr: server_addr },
+        TestClientV1 { inner: client1, addr: client1_addr },
+        TestClientV1 { inner: client2, addr: client2_addr },
+    )
+}
+
+pub(crate) struct TestClientV2 {
+    inner: Box<dyn crate::v2::Http3Client>,
+    pub(crate) addr: SocketAddr,
+}
+
+impl std::ops::Deref for TestClientV2 {
+    type Target = dyn crate::v2::Http3Client;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.inner
+    }
+}
+
+impl std::ops::DerefMut for TestClientV2 {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut *self.inner
+    }
+}
+
+pub(crate) struct TestServerV2 {
+    pub(crate) inner: Box<dyn crate::v2::Http3Server>,
+    pub(crate) addr: SocketAddr,
+}
+
+impl std::ops::Deref for TestServerV2 {
+    type Target = dyn crate::v2::Http3Server;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.inner
+    }
+}
+
+impl std::ops::DerefMut for TestServerV2 {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut *self.inner
+    }
+}
+
+pub(crate) fn setup_server_and_client_v2() -> (TestServerV2, TestClientV2) {
+    setup_server_and_client_with_auth_v2(
+        crate::AuthMode::Unauthenticated,
+        crate::AuthMode::Unauthenticated,
+    )
+}
+
+pub(crate) fn setup_server_and_client_with_auth_v2(
+    server_auth: crate::AuthMode,
+    client_auth: crate::AuthMode,
+) -> (TestServerV2, TestClientV2) {
+    let client_addr: SocketAddr = "127.0.0.1:2345".parse().unwrap();
+    let server_addr: SocketAddr = "127.0.0.1:6789".parse().unwrap();
+
+    let (client_tx, server_rx) = mpsc::channel(100);
+    let (server_tx, client_rx) = mpsc::channel(100);
+
+    let client_sender = Box::new(MockPacketSender {
+        peers: HashMap::from([(server_addr, client_tx)]),
+        source_addr: client_addr,
+    });
+    let client_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(client_rx) });
+
+    let server_sender = Box::new(MockPacketSender {
+        peers: HashMap::from([(client_addr, server_tx)]),
+        source_addr: server_addr,
+    });
+    let server_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(server_rx) });
+
+    let server = crate::v2::new_server_with_packet_io(
+        server_sender,
+        server_receiver,
+        server_addr,
+        server_auth,
+    )
+    .unwrap();
+    let client = crate::v2::new_client_with_packet_io(
+        client_sender,
+        client_receiver,
+        client_addr,
+        server_addr,
+        client_auth,
+    )
+    .unwrap();
+
+    (
+        TestServerV2 { inner: server, addr: server_addr },
+        TestClientV2 { inner: client, addr: client_addr },
+    )
+}
+
+pub(crate) fn setup_server_and_two_clients_v2() -> (TestServerV2, TestClientV2, TestClientV2) {
+    let client1_addr: SocketAddr = "127.0.0.1:10009".parse().unwrap();
+    let client2_addr: SocketAddr = "127.0.0.1:10010".parse().unwrap();
+    let server_addr: SocketAddr = "127.0.0.1:10011".parse().unwrap();
+
+    let (clients_to_server_tx, server_rx) = mpsc::channel(100);
+    let (server_to_client1_tx, client1_rx) = mpsc::channel(100);
+    let (server_to_client2_tx, client2_rx) = mpsc::channel(100);
+
+    let server_sender = Box::new(MockPacketSender {
+        peers: HashMap::from([
+            (client1_addr, server_to_client1_tx),
+            (client2_addr, server_to_client2_tx),
+        ]),
+        source_addr: server_addr,
+    });
+    let server_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(server_rx) });
+
+    let client1_sender = Box::new(MockPacketSender {
+        peers: HashMap::from([(server_addr, clients_to_server_tx.clone())]),
+        source_addr: client1_addr,
+    });
+    let client1_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(client1_rx) });
+
+    let client2_sender = Box::new(MockPacketSender {
+        peers: HashMap::from([(server_addr, clients_to_server_tx.clone())]),
+        source_addr: client2_addr,
+    });
+    let client2_receiver = Box::new(MockPacketReceiver { rx: Mutex::new(client2_rx) });
+
+    let server = crate::v2::new_server_with_packet_io(
+        server_sender,
+        server_receiver,
+        server_addr,
+        crate::AuthMode::Unauthenticated,
+    )
+    .unwrap();
+    let client1 = crate::v2::new_client_with_packet_io(
+        client1_sender,
+        client1_receiver,
+        client1_addr,
+        server_addr,
+        crate::AuthMode::Unauthenticated,
+    )
+    .unwrap();
+    let client2 = crate::v2::new_client_with_packet_io(
+        client2_sender,
+        client2_receiver,
+        client2_addr,
+        server_addr,
+        crate::AuthMode::Unauthenticated,
+    )
+    .unwrap();
+
+    (
+        TestServerV2 { inner: server, addr: server_addr },
+        TestClientV2 { inner: client1, addr: client1_addr },
+        TestClientV2 { inner: client2, addr: client2_addr },
     )
 }

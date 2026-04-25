@@ -22,8 +22,8 @@ use ble::api::BleResult as BleApiResult;
 use common::data_elements::{CoreDataElement, ServiceId};
 use identity_codec::api::MockCodec;
 use identity_codec::types::{DecodedDeviceInfo, DecodedResult, DeviceUniqueId};
-use identity_common::definitions::{FormFactor, ProviderName, VisibilityLevel, VisibilityScope};
 use identity_manager::types::{BroadcastSessionId, IdentityHandle, StableDeviceId};
+use unified_protocol_common::{FormFactor, ProviderName, VisibilityScope};
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -40,18 +40,19 @@ fn new_scan_result(medium: ScanMedium, scanned_info: Option<ScannedConnectionInf
 
 // Test factory for DecodedDeviceInfo
 fn new_decoded_info(
-    visibility: VisibilityScope,
     identity_handle: Option<IdentityHandle>,
     device_name: String,
     service_ids: Vec<ServiceId>,
 ) -> DecodedDeviceInfo {
+    let visibility_scope =
+        identity_handle.as_ref().map(|h| h.visibility_scope).unwrap_or(VisibilityScope::Everyone);
     DecodedDeviceInfo {
-        visibility_scope: visibility,
         identity_handle,
         device_name,
         is_name_truncated: false,
         device_image_url: None,
         form_factor: FormFactor::Phone,
+        visibility_scope,
         data_elements: vec![CoreDataElement::ServiceIds(service_ids.to_vec())],
     }
 }
@@ -80,13 +81,12 @@ fn test_new_tracker_is_empty() {
 async fn test_discover_single_device() {
     // ARRANGE
     let test_identity_handle_1 =
-        IdentityHandle::new(1, ProviderName::default(), VisibilityLevel::SelfScope);
+        IdentityHandle::new(1, ProviderName::default(), VisibilityScope::SelfScope);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
 
     let mut scan_result = new_scan_result(ScanMedium::Ble, None);
     scan_result.advertising_content = vec![1].into(); // Unique content for mocking
     let decoded_info = new_decoded_info(
-        VisibilityScope::SelfScope { provider: Some("test".to_string()) },
         Some(test_identity_handle_1),
         "test_device".to_string(),
         vec![ServiceId::from(8)],
@@ -157,13 +157,12 @@ fn test_discover_control_advertisement() {
 async fn test_lose_discovered_device() {
     // ARRANGE
     let test_identity_handle_1 =
-        IdentityHandle::new(1, ProviderName::default(), VisibilityLevel::SelfScope);
+        IdentityHandle::new(1, ProviderName::default(), VisibilityScope::SelfScope);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
 
     let mut scan_result = new_scan_result(ScanMedium::Ble, None);
     scan_result.advertising_content = vec![1].into();
     let decoded_info = new_decoded_info(
-        VisibilityScope::SelfScope { provider: Some("test".to_string()) },
         Some(test_identity_handle_1),
         "test_device".to_string(),
         vec![ServiceId::from(8)],
@@ -202,19 +201,13 @@ async fn test_instant_on_lost_for_same_advertisement_source() {
     // Public advertisement 1
     let mut public_scan_result = new_scan_result(ScanMedium::Ble, None);
     public_scan_result.advertising_content = vec![1].into();
-    let public_info = new_decoded_info(
-        VisibilityScope::Public,
-        None,
-        "public 1".to_string(),
-        vec![ServiceId::from(9)],
-    );
+    let public_info = new_decoded_info(None, "public 1".to_string(), vec![ServiceId::from(9)]);
     let public_decoded_result = new_decoded_result_v1(device_id.clone(), vec![public_info]);
 
     // Public advertisement 2
     let mut instant_on_lost_scan_result = new_scan_result(ScanMedium::Ble, None);
     instant_on_lost_scan_result.advertising_content = vec![2].into();
-    let instant_on_lost_info =
-        new_decoded_info(VisibilityScope::Public, None, "public 1".to_string(), vec![]);
+    let instant_on_lost_info = new_decoded_info(None, "public 1".to_string(), vec![]);
     let instant_on_lost_decoded_result =
         new_decoded_result_v1(device_id.clone(), vec![instant_on_lost_info]);
 
@@ -255,7 +248,7 @@ async fn test_instant_on_lost_for_same_advertisement_source() {
 async fn test_dedupe_links_public_and_private_advertisements() {
     // ARRANGE
     let test_identity_handle_1 =
-        IdentityHandle::new(1, ProviderName::default(), VisibilityLevel::SelfScope);
+        IdentityHandle::new(1, ProviderName::default(), VisibilityScope::SelfScope);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let test_broadcast_session_id = BroadcastSessionId::new([1; 5]);
 
@@ -263,7 +256,6 @@ async fn test_dedupe_links_public_and_private_advertisements() {
     let mut private_scan = new_scan_result(ScanMedium::Ble, None);
     private_scan.advertising_content = vec![1].into();
     let private_info = new_decoded_info(
-        VisibilityScope::SelfScope { provider: Some("test".to_string()) },
         Some(test_identity_handle_1),
         "private_name".to_string(),
         vec![ServiceId::from(8)],
@@ -274,12 +266,7 @@ async fn test_dedupe_links_public_and_private_advertisements() {
     // Public advertisement
     let mut public_scan = new_scan_result(ScanMedium::Ble, None);
     public_scan.advertising_content = vec![2].into();
-    let public_info = new_decoded_info(
-        VisibilityScope::Public,
-        None,
-        "public_name".to_string(),
-        vec![ServiceId::from(9)],
-    );
+    let public_info = new_decoded_info(None, "public_name".to_string(), vec![ServiceId::from(9)]);
     let public_id = DeviceUniqueId::Public(test_broadcast_session_id);
     let public_decoded = new_decoded_result_v1(public_id, vec![public_info]);
 
@@ -333,9 +320,9 @@ async fn test_dedupe_links_public_and_private_advertisements() {
 async fn test_merge_properties_from_multiple_advertisements() {
     // ARRANGE
     let test_identity_handle_1 =
-        IdentityHandle::new(1, ProviderName::default(), VisibilityLevel::SelfScope);
+        IdentityHandle::new(1, ProviderName::default(), VisibilityScope::SelfScope);
     let test_identity_handle_2 =
-        IdentityHandle::new(2, ProviderName::default(), VisibilityLevel::SelfScope);
+        IdentityHandle::new(2, ProviderName::default(), VisibilityScope::Contacts);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
 
@@ -347,7 +334,6 @@ async fn test_merge_properties_from_multiple_advertisements() {
     );
     scan_1.advertising_content = vec![1].into();
     let info_1 = new_decoded_info(
-        VisibilityScope::SelfScope { provider: Some("test".to_string()) },
         Some(test_identity_handle_1),
         "device".to_string(),
         vec![ServiceId::from(8)],
@@ -364,7 +350,6 @@ async fn test_merge_properties_from_multiple_advertisements() {
     );
     scan_2.advertising_content = vec![2].into();
     let info_2 = new_decoded_info(
-        VisibilityScope::SelfScope { provider: Some("test2".to_string()) },
         Some(test_identity_handle_2),
         "device".to_string(),
         vec![ServiceId::from(9)],
@@ -421,13 +406,12 @@ async fn test_merge_properties_from_multiple_advertisements() {
 async fn test_credential_refresh_removes_invalid_advertisements() {
     // ARRANGE
     let test_identity_handle_1 =
-        IdentityHandle::new(1, ProviderName::default(), VisibilityLevel::SelfScope);
+        IdentityHandle::new(1, ProviderName::default(), VisibilityScope::SelfScope);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
 
     let mut scan_result = new_scan_result(ScanMedium::Ble, None);
     scan_result.advertising_content = vec![1].into();
     let decoded_info = new_decoded_info(
-        VisibilityScope::SelfScope { provider: Some("test".to_string()) },
         Some(test_identity_handle_1.clone()),
         "test_device".to_string(),
         vec![ServiceId::from(8)],
@@ -464,7 +448,7 @@ async fn test_credential_refresh_removes_invalid_advertisements() {
 async fn test_credential_refresh_keeps_valid_and_public_advertisements() {
     // ARRANGE
     let test_identity_handle_1 =
-        IdentityHandle::new(1, ProviderName::default(), VisibilityLevel::SelfScope);
+        IdentityHandle::new(1, ProviderName::default(), VisibilityScope::SelfScope);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let test_stable_id_2 = StableDeviceId::new(2u128.to_be_bytes());
 
@@ -472,7 +456,6 @@ async fn test_credential_refresh_keeps_valid_and_public_advertisements() {
     let mut scan_1 = new_scan_result(ScanMedium::Ble, None);
     scan_1.advertising_content = vec![1].into();
     let info_1 = new_decoded_info(
-        VisibilityScope::SelfScope { provider: Some("test".to_string()) },
         Some(test_identity_handle_1.clone()),
         "private_device".to_string(),
         vec![ServiceId::from(8)],
@@ -483,12 +466,7 @@ async fn test_credential_refresh_keeps_valid_and_public_advertisements() {
     // Public advertisement
     let mut scan_2 = new_scan_result(ScanMedium::Ble, None);
     scan_2.advertising_content = vec![2].into();
-    let info_2 = new_decoded_info(
-        VisibilityScope::Public,
-        None,
-        "public_device".to_string(),
-        vec![ServiceId::from(9)],
-    );
+    let info_2 = new_decoded_info(None, "public_device".to_string(), vec![ServiceId::from(9)]);
     let id_2 = DeviceUniqueId::Stable(test_stable_id_2);
     let decoded_2 = new_decoded_result_v1(id_2.clone(), vec![info_2]);
 

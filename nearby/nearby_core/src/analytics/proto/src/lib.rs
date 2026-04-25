@@ -36,20 +36,20 @@
     unused,
     variant_size_differences
 )]
-#[cfg(not(feature = "blaze"))]
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 mod proto {
     include!(concat!(env!("OUT_DIR"), "/protobuf_generated/generated.rs"));
 }
 
-#[cfg(feature = "blaze")]
+#[cfg(any(feature = "blaze", feature = "soong"))]
 mod proto {
     pub use core_analytics_rust_proto::*;
 }
 
 pub use proto::*;
 
-use identity_common::definitions::{FormFactor as DeviceTypeEnum, VisibilityScope};
 use std::convert::From;
+use unified_protocol_common::{FormFactor as DeviceTypeEnum, VisibilityScope};
 
 // Defines local traits to avoid the Orphan Rule when converting external types.
 pub trait VisibilityScopeConverter {
@@ -59,15 +59,11 @@ pub trait VisibilityScopeConverter {
 impl VisibilityScopeConverter for VisibilityScope {
     fn to_analytics_visibility_scope(self) -> AnalyticsVisibilityScope {
         match self {
-            VisibilityScope::Public => AnalyticsVisibilityScope::VisibilityScopePublic,
-            VisibilityScope::SelfScope { .. } => AnalyticsVisibilityScope::VisibilityScopeSelfGroup,
-            VisibilityScope::Family { .. } => AnalyticsVisibilityScope::VisibilityScopeFamilyGroup,
-            VisibilityScope::Managed { .. } => {
-                AnalyticsVisibilityScope::VisibilityScopeManagedGroup
-            }
-            VisibilityScope::Contact { .. } => {
-                AnalyticsVisibilityScope::VisibilityScopeContactsGroup
-            }
+            VisibilityScope::Everyone => AnalyticsVisibilityScope::VisibilityScopePublic,
+            VisibilityScope::SelfScope => AnalyticsVisibilityScope::VisibilityScopeSelfGroup,
+            VisibilityScope::Family => AnalyticsVisibilityScope::VisibilityScopeFamilyGroup,
+            VisibilityScope::Organization => AnalyticsVisibilityScope::VisibilityScopeManagedGroup,
+            VisibilityScope::Contacts => AnalyticsVisibilityScope::VisibilityScopeContactsGroup,
         }
     }
 }

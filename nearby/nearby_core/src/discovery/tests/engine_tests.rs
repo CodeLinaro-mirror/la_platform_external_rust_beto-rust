@@ -35,8 +35,6 @@ use identity_codec::{
     api::MockCodec,
     types::{DecodedDeviceInfo, DecodedResult},
 };
-use identity_common::definitions::{FormFactor, VisibilityScope};
-use identity_common::definitions::{ProviderName, VisibilityLevel};
 use identity_manager::types::{IdentityHandle, StableDeviceId};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -45,6 +43,7 @@ use std::time::Duration;
 use std::vec;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::{mpsc, watch, Notify};
+use unified_protocol_common::{FormFactor, ProviderName, VisibilityScope};
 fn init_logging() {
     let _ = env_logger::builder().is_test(true).try_init();
 }
@@ -83,8 +82,8 @@ fn setup_engine_with_mocks(supported_mediums: Vec<ScanMedium>) -> TestHarness {
                 is_name_truncated: false,
                 device_image_url: None,
                 form_factor: FormFactor::Phone,
-                visibility_scope: VisibilityScope::SelfScope { provider: None },
                 identity_handle: None,
+                visibility_scope: VisibilityScope::Everyone,
                 data_elements: vec![CoreDataElement::ServiceIds(vec![ServiceId::from(8)])],
             }],
             invalid_sections_count: 0,
@@ -589,8 +588,8 @@ async fn test_credential_change_redecodes_cached_result() {
                     is_name_truncated: false,
                     device_image_url: None,
                     form_factor: FormFactor::Phone,
-                    visibility_scope: VisibilityScope::SelfScope { provider: None },
                     identity_handle: None,
+                    visibility_scope: VisibilityScope::Everyone,
                     data_elements: vec![CoreDataElement::ServiceIds(vec![ServiceId::from(8)])],
                 }],
                 invalid_sections_count: 0,
@@ -643,7 +642,7 @@ async fn test_credential_change_removes_stale_device() {
     let device_id = DeviceUniqueId::Stable(StableDeviceId::new(12345u128.to_be_bytes()));
     let cloned_device_id = device_id.clone();
     let identity_handle =
-        IdentityHandle::new(42, ProviderName::default(), VisibilityLevel::SelfScope);
+        IdentityHandle::new(42, ProviderName::default(), VisibilityScope::SelfScope);
     mock_medium_manager.expect_supported_discovery_mediums().return_const(vec![ScanMedium::Ble]);
     let rx = Arc::new(AsyncMutex::new(scan_event_rx));
     mock_medium_manager.expect_scan_event().returning(move || {
@@ -672,8 +671,8 @@ async fn test_credential_change_removes_stale_device() {
                 is_name_truncated: false,
                 device_image_url: None,
                 form_factor: FormFactor::Phone,
-                visibility_scope: VisibilityScope::SelfScope { provider: None },
                 identity_handle: Some(identity_handle_clone.clone()),
+                visibility_scope: identity_handle_clone.visibility_scope,
                 data_elements: vec![CoreDataElement::ServiceIds(vec![ServiceId::from(8)])],
             }],
             invalid_sections_count: 0,
@@ -751,8 +750,8 @@ async fn test_merge_advs_picks_untruncated_name() {
                     is_name_truncated: true,
                     device_image_url: None,
                     form_factor: FormFactor::Phone,
-                    visibility_scope: VisibilityScope::Public,
                     identity_handle: None,
+                    visibility_scope: VisibilityScope::Everyone,
                     data_elements: vec![CoreDataElement::ServiceIds(vec![ServiceId::from(8)])],
                 }],
                 invalid_sections_count: 0,
@@ -765,8 +764,8 @@ async fn test_merge_advs_picks_untruncated_name() {
                     is_name_truncated: false,
                     device_image_url: None,
                     form_factor: FormFactor::Phone,
-                    visibility_scope: VisibilityScope::Public,
                     identity_handle: None,
+                    visibility_scope: VisibilityScope::Everyone,
                     data_elements: vec![CoreDataElement::ServiceIds(vec![ServiceId::from(8)])],
                 }],
                 invalid_sections_count: 0,

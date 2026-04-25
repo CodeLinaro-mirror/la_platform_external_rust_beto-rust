@@ -20,10 +20,10 @@ use clap::Parser as _;
 use crypto_provider_rustcrypto::RustCrypto;
 use ldt::{LdtCipher, LdtDecryptCipher, LdtEncryptCipher, LdtKey, Mix, Swap, XorPadder};
 
+use crypto_provider::sha2::Sha256 as _;
 use crypto_provider::{CryptoProvider, CryptoRng};
 use ldt_tbc::TweakableBlockCipher;
 use rand::{distributions, seq::SliceRandom, Rng as _, SeedableRng as _};
-use sha2::digest::{generic_array, Digest as _};
 use std::time;
 use subtle::ConstantTimeEq as _;
 
@@ -58,9 +58,6 @@ fn main() {
     let mut histogram = hdrhistogram::Histogram::<u64>::new(3).unwrap();
     let mut buf = Vec::new();
 
-    let mut hasher = sha2::Sha256::new();
-    let mut hash_output = generic_array::GenericArray::default();
-
     let mut rc_rng = rand::rngs::StdRng::from_entropy();
     let found = (0..args.trials)
         .map(|_| {
@@ -73,17 +70,13 @@ fn main() {
             let start = time::Instant::now();
 
             let found = scenarios.iter().any(|scenario| {
-                hasher.reset();
-
                 buf.clear();
                 buf.extend_from_slice(ciphertext.as_slice());
                 scenario.ldt_dec.decrypt(&mut buf, &padder).unwrap();
 
-                hasher.update(&buf[..MATCH_LEN]);
-                hasher.finalize_into_reset(&mut hash_output);
+                let hash_output = <RustCrypto as CryptoProvider>::Sha256::sha256(&buf[..MATCH_LEN]);
 
-                let arr_ref: &[u8; 32] = hash_output.as_ref();
-                arr_ref.ct_eq(&scenario.plaintext_prefix_hash).into()
+                hash_output.ct_eq(&scenario.plaintext_prefix_hash).into()
             });
 
             histogram.record((start.elapsed().as_micros()) as u64).unwrap();
@@ -146,10 +139,7 @@ fn random_ldt_scenario<const B: usize, T: TweakableBlockCipher<B>, M: Mix, C: Cr
     let ldt_dec = LdtDecryptCipher::new(&ldt_key);
     let plaintext = random_vec::<C>(rng, plaintext_len);
 
-    let mut hasher = sha2::Sha256::new();
-    let mut plaintext_prefix_hash = generic_array::GenericArray::default();
-    hasher.update(&plaintext[..MATCH_LEN]);
-    hasher.finalize_into_reset(&mut plaintext_prefix_hash);
+    let plaintext_prefix_hash = C::Sha256::sha256(&plaintext[..MATCH_LEN]);
 
-    LdtScenario { ldt_enc, ldt_dec, plaintext, plaintext_prefix_hash: plaintext_prefix_hash.into() }
+    LdtScenario { ldt_enc, ldt_dec, plaintext, plaintext_prefix_hash }
 }

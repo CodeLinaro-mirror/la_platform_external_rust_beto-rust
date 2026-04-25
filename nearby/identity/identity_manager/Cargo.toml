@@ -8,7 +8,6 @@ license.workspace = true
 [dependencies]
 thiserror.workspace = true
 async-trait = "0.1.77"
-identity_common = { path = "../common" }
 crypto_provider = { path = "../../crypto/crypto_provider", features = ["raw_private_key_permit", "std"] }
 up_adv = { workspace = true, features = ["std"] }
 np_hkdf.workspace = true
@@ -20,6 +19,7 @@ protobuf.workspace = true
 tokio = { workspace = true, features = ["full"] }
 storage.workspace = true
 identity_provider = { workspace = true }
+unified_protocol_common.workspace = true
 
 # Dependencies behind `encrypted_identity` feature.
 credential_proto = { workspace = true, optional = true }

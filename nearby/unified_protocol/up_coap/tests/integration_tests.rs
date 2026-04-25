@@ -19,7 +19,6 @@
 use std::net::SocketAddr;
 use tokio::time::{timeout, Duration};
 use up_coap::*;
-use uuid::Uuid;
 
 /// Asserts that an event future resolves to an event that matches the given pattern,
 /// and returns the event.
@@ -54,23 +53,10 @@ macro_rules! assert_and_get_coap_event {
     };
 }
 
-macro_rules! assert_coap_event {
-    ($event_future:expr, $pattern:pat) => {
-        async {
-            let _ = assert_and_get_coap_event!($event_future, $pattern).await;
-        }
-    };
-    ($event_future:expr, $pattern:pat if $guard:expr) => {
-        async {
-            let _ = assert_and_get_coap_event!($event_future, $pattern if $guard).await;
-        }
-    };
-}
-
 async fn setup(server_port: u16) -> (Box<dyn CoapClient>, Box<dyn CoapServer>) {
     let server_addr = format!("127.0.0.1:{server_port}").parse::<SocketAddr>().unwrap();
-    let server = new_server(server_addr, None).await.unwrap();
-    let client = new_udp_client(server_addr).await.unwrap();
+    let server = new_server(server_addr, None, AuthMode::Unauthenticated).await.unwrap();
+    let client = new_udp_client(server_addr, AuthMode::Unauthenticated).await.unwrap();
     (client, server)
 }
 
@@ -82,7 +68,14 @@ async fn test_single_get_request() {
     let uri_path = "uri/path";
     let response_payload = "ok";
 
-    assert_coap_event!(server.event(), CoapEvent::OnConnected { .. }).await;
+    let peer_conn = if let Some(CoapServerEvent::OnPeerConnected { peer_connection }) =
+        assert_and_get_coap_event!(server.next_event(), CoapServerEvent::OnPeerConnected { .. })
+            .await
+    {
+        peer_connection
+    } else {
+        panic!("expected connected");
+    };
 
     let _handle = tokio::spawn(async move {
         let request =
@@ -92,8 +85,9 @@ async fn test_single_get_request() {
         assert_eq!(response.payload(), Some(response_payload.as_bytes()));
     });
 
-    if let Some(CoapEvent::OnCoapRequest(handler)) =
-        assert_and_get_coap_event!(server.event(), CoapEvent::OnCoapRequest(..)).await
+    if let Some(PeerConnectionEvent::OnCoapRequest(handler)) =
+        assert_and_get_coap_event!(peer_conn.next_event(), PeerConnectionEvent::OnCoapRequest(..))
+            .await
     {
         println!("request received.");
         let req = handler.request();
@@ -122,7 +116,14 @@ async fn test_multiple_concurrent_get_requests() {
     let response_payload = "ok";
     let iterations = 5;
 
-    assert_coap_event!(server.event(), CoapEvent::OnConnected { .. }).await;
+    let peer_conn = if let Some(CoapServerEvent::OnPeerConnected { peer_connection }) =
+        assert_and_get_coap_event!(server.next_event(), CoapServerEvent::OnPeerConnected { .. })
+            .await
+    {
+        peer_connection
+    } else {
+        panic!("expected connected");
+    };
 
     let mut client_handles = vec![];
     for _ in 0..iterations {
@@ -138,8 +139,11 @@ async fn test_multiple_concurrent_get_requests() {
     }
 
     for _ in 0..iterations {
-        if let Some(CoapEvent::OnCoapRequest(handler)) =
-            assert_and_get_coap_event!(server.event(), CoapEvent::OnCoapRequest(..)).await
+        if let Some(PeerConnectionEvent::OnCoapRequest(handler)) = assert_and_get_coap_event!(
+            peer_conn.next_event(),
+            PeerConnectionEvent::OnCoapRequest(..)
+        )
+        .await
         {
             let req = handler.request();
             assert_eq!(Some(request_payload.as_slice()), req.payload());
@@ -165,7 +169,14 @@ async fn test_multiple_concurrent_get_requests_large_payload() {
     let response_payload = "ok";
     let iterations = 5;
 
-    assert_coap_event!(server.event(), CoapEvent::OnConnected { .. }).await;
+    let peer_conn = if let Some(CoapServerEvent::OnPeerConnected { peer_connection }) =
+        assert_and_get_coap_event!(server.next_event(), CoapServerEvent::OnPeerConnected { .. })
+            .await
+    {
+        peer_connection
+    } else {
+        panic!("expected connected");
+    };
 
     let mut client_handles = vec![];
     for _ in 0..iterations {
@@ -181,8 +192,11 @@ async fn test_multiple_concurrent_get_requests_large_payload() {
     }
 
     for _ in 0..iterations {
-        if let Some(CoapEvent::OnCoapRequest(handler)) =
-            assert_and_get_coap_event!(server.event(), CoapEvent::OnCoapRequest(..)).await
+        if let Some(PeerConnectionEvent::OnCoapRequest(handler)) = assert_and_get_coap_event!(
+            peer_conn.next_event(),
+            PeerConnectionEvent::OnCoapRequest(..)
+        )
+        .await
         {
             let req = handler.request();
             let received_payload = req.payload().unwrap_or(&[]);
@@ -206,25 +220,26 @@ async fn test_multiple_concurrent_get_requests_large_payload() {
 async fn test_client_control_message() {
     let (client, server) = setup(5001).await;
 
-    let mut uuid = Uuid::new_v4();
     let control_message = "a control message";
 
     // Server receives the request and sends response.
-    if let Some(CoapEvent::OnConnected { id }) =
-        assert_and_get_coap_event!(server.event(), CoapEvent::OnConnected { .. }).await
+    let peer_conn = if let Some(CoapServerEvent::OnPeerConnected { peer_connection }) =
+        assert_and_get_coap_event!(server.next_event(), CoapServerEvent::OnPeerConnected { .. })
+            .await
     {
-        uuid = id;
-    }
+        peer_connection
+    } else {
+        panic!("expected connected");
+    };
 
     let _ = client.send_control_message(control_message.as_bytes()).await;
 
-    if let Some(CoapEvent::OnControlMessage { id, message }) = assert_and_get_coap_event! {
-        server.event(),
-        CoapEvent::OnControlMessage { .. }
+    if let Some(PeerConnectionEvent::OnControlMessage(message)) = assert_and_get_coap_event! {
+        peer_conn.next_event(),
+        PeerConnectionEvent::OnControlMessage(..)
     }
     .await
     {
-        assert_eq!(uuid, id);
         assert_eq!(message, control_message.as_bytes());
     }
 }
@@ -233,21 +248,23 @@ async fn test_client_control_message() {
 async fn test_server_control_message() {
     let (client, server) = setup(5002).await;
 
-    let mut uuid = Uuid::new_v4();
     let control_message = "a control message";
 
     // Server receives the request and sends response.
-    if let Some(CoapEvent::OnConnected { id }) =
-        assert_and_get_coap_event!(server.event(), CoapEvent::OnConnected { .. }).await
+    let peer_conn = if let Some(CoapServerEvent::OnPeerConnected { peer_connection }) =
+        assert_and_get_coap_event!(server.next_event(), CoapServerEvent::OnPeerConnected { .. })
+            .await
     {
-        uuid = id;
-    }
+        peer_connection
+    } else {
+        panic!("expected connected");
+    };
 
-    let _ = server.send_control_message(uuid, control_message.as_bytes()).await;
+    let _ = peer_conn.send_control_message(control_message.as_bytes()).await;
 
-    if let Some(CoapEvent::OnControlMessage { message, .. }) = assert_and_get_coap_event! {
-        client.event(),
-        CoapEvent::OnControlMessage { .. }
+    if let Some(CoapClientEvent::OnControlMessage(message)) = assert_and_get_coap_event! {
+        client.next_event(),
+        CoapClientEvent::OnControlMessage(..)
     }
     .await
     {

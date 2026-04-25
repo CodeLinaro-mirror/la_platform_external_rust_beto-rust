@@ -113,7 +113,7 @@ async fn new_handle_succeeds_and_updates_engine() {
         BroadcastProtocol::Presence {
             service_id: ServiceId::from(1),
             data_elements: Default::default(),
-            visibility_scope: VisibilityScope::Public,
+            visibility_scope: VisibilityScope::Everyone,
             device_capabilities: None,
         },
         None,
@@ -150,7 +150,7 @@ async fn new_handle_fails_for_existing_protocol() {
         BroadcastProtocol::Presence {
             service_id: ServiceId::from(1),
             data_elements: Default::default(),
-            visibility_scope: VisibilityScope::Public,
+            visibility_scope: VisibilityScope::Everyone,
             device_capabilities: None,
         },
         None,
@@ -200,7 +200,7 @@ async fn close_handle_succeeds_and_updates_engine() {
         BroadcastProtocol::Presence {
             service_id: ServiceId::from(1),
             data_elements: Default::default(),
-            visibility_scope: VisibilityScope::Public,
+            visibility_scope: VisibilityScope::Everyone,
             device_capabilities: None,
         },
         None,
@@ -246,7 +246,7 @@ async fn fast_init_scan_event_is_reported() {
         BroadcastProtocol::Presence {
             service_id: ServiceId::from(9),
             data_elements: Default::default(),
-            visibility_scope: VisibilityScope::Public,
+            visibility_scope: VisibilityScope::Everyone,
             device_capabilities: Some(HashSet::from([
                 DeviceCapability::Camera,
                 DeviceCapability::Speaker,
@@ -309,7 +309,7 @@ async fn incoming_virtual_connection_is_handled() {
     let broadcast_protocol = BroadcastProtocol::Presence {
         service_id: ServiceId::from(1),
         data_elements: Default::default(),
-        visibility_scope: VisibilityScope::Public,
+        visibility_scope: VisibilityScope::Everyone,
         device_capabilities: None,
     };
     // The discovery protocol that the connection manager will report for the incoming connection.
@@ -367,7 +367,7 @@ async fn new_handle_fails_for_second_handle_on_apple() {
         BroadcastProtocol::Presence {
             service_id: ServiceId::from(1),
             data_elements: Default::default(),
-            visibility_scope: VisibilityScope::Public,
+            visibility_scope: VisibilityScope::Everyone,
             device_capabilities: None,
         },
         None,
@@ -380,7 +380,7 @@ async fn new_handle_fails_for_second_handle_on_apple() {
         BroadcastProtocol::Presence {
             service_id: ServiceId::from(9),
             data_elements: Default::default(),
-            visibility_scope: VisibilityScope::Public,
+            visibility_scope: VisibilityScope::Everyone,
             device_capabilities: None,
         },
         None,
@@ -408,7 +408,7 @@ async fn new_handle_fails_for_non_public_visibility_on_apple() {
         BroadcastProtocol::Presence {
             service_id: ServiceId::from(9),
             data_elements: Default::default(),
-            visibility_scope: VisibilityScope::Private { provider: Some("".to_string()) }, // Non-public
+            visibility_scope: VisibilityScope::SelfScope, // Non-public
             device_capabilities: None,
         },
         None,
@@ -438,7 +438,7 @@ async fn fast_init_scan_enabled_and_disabled_with_presence_handle() {
         BroadcastProtocol::Presence {
             service_id: ServiceId::from(9),
             data_elements: Default::default(),
-            visibility_scope: VisibilityScope::Public,
+            visibility_scope: VisibilityScope::Everyone,
             device_capabilities: None,
         },
         None,

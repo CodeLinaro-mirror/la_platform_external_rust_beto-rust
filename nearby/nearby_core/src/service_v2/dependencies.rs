@@ -30,7 +30,7 @@ use crate::service_registration::manager::ServiceRegistrationManagerV2Impl;
 use crate::service_registration::state_manager::StateManagerV2;
 use crate::service_v2::BetoCoreServiceV2;
 use crate::system_state::SystemStateProvider;
-use crate::{BetoCoreError, DiscoveryProtocol};
+use crate::BetoCoreError;
 use ble::api::BleApi;
 use crypto_provider_rustcrypto::RustCrypto;
 use identity_codec::api::Codec;
@@ -98,6 +98,17 @@ impl ServiceDependenciesV2 {
             BetoCoreError::InitializationError("Network IO initialized twice.".to_string())
         })?;
         Ok(Self { system_state_provider, medium_dependencies, codec_v2, codec })
+    }
+
+    /// Create a new ServiceDependenciesV2 for testing without initializing global IO.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn new_for_testing(
+        system_state_provider: Arc<dyn SystemStateProvider>,
+        medium_dependencies: MediumDependencies,
+        codec_v2: Arc<dyn CodecV2>,
+        codec: Arc<dyn Codec>,
+    ) -> Self {
+        Self { system_state_provider, medium_dependencies, codec_v2, codec }
     }
 }
 
@@ -181,6 +192,7 @@ impl MediumDependencies {
 
 /// Creates a new BetoCoreServiceV2 instance with the provided dependencies.
 pub fn create_service_v2(service_dependencies: ServiceDependenciesV2) -> BetoCoreServiceV2 {
+    crate::analytics::init_logger();
     info!("Create Medium Manager for V2");
     let medium_manager = Arc::new(service_dependencies.medium_dependencies.create_medium_manager());
 
@@ -213,13 +225,13 @@ pub fn create_service_v2(service_dependencies: ServiceDependenciesV2) -> BetoCor
     let device_info_list = discovery_engine.discovered_device_info_list();
     observe_connection_info_v2(connection_info_sender, device_info_list);
 
-    let registered_discovery_protocol_sender: Sender<HashSet<DiscoveryProtocol>> =
-        Default::default();
+    let (registered_discovery_protocol_sender, registered_discovery_protocol_listener) =
+        watch::channel(HashSet::new());
     let connection_manager = Arc::new(create_connection_manager(
         service_dependencies.codec.clone(),
         medium_manager.clone(),
         connection_info_listener,
-        registered_discovery_protocol_sender.subscribe(),
+        registered_discovery_protocol_listener,
     ));
 
     let discovery_manager =
@@ -230,6 +242,7 @@ pub fn create_service_v2(service_dependencies: ServiceDependenciesV2) -> BetoCor
         broadcast_engine.clone(),
         discovery_engine.clone(),
         active_service_config_sender,
+        registered_discovery_protocol_sender,
     ));
 
     let session_manager =

@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+unified_protocol_common = { workspace = true }
 async-trait = { workspace = true }
 coap = { version="0.24", default-features = false, features = [] }
 coap-lite = { version="0.13.3" }

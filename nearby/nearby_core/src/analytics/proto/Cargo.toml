@@ -6,7 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-identity_common = { path = "../../../../identity/common" }
+unified_protocol_common.workspace = true
 protobuf.workspace = true
 protobuf-well-known-types.workspace = true
 
@@ -15,4 +15,6 @@ protobuf-codegen.workspace = true
 protobuf-well-known-types.workspace = true
 
 [features]
-blaze=[]
+blaze = []
+soong = []
+

@@ -33,14 +33,15 @@ use crate::{
     NearbyActiveDiscovery, Payload, PayloadId, ServiceId, VisibilityScope,
 };
 use async_trait::async_trait;
-use identity_common::definitions::{DeviceInfo, IdentityProviderConfig, ProviderName};
-use identity_manager::{api::MockIdentityManager, types::StableDeviceId};
+use identity_manager::api::MockIdentityManager;
+use identity_manager::types::{DeviceInfo, IdentityProviderConfig, StableDeviceId};
 use identity_provider::api::MockIdentityProvider;
 use mockall::mock;
 use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::mpsc::Receiver;
 use tokio::sync::watch;
+use unified_protocol_common::ProviderName;
 
 // Mock Handles. These are needed by the mock managers.
 mock! {
@@ -115,7 +116,7 @@ async fn start_broadcast_delegates_to_manager() {
             BroadcastProtocol::Presence {
                 service_id: ServiceId::from(1),
                 data_elements: Default::default(),
-                visibility_scope: VisibilityScope::Public,
+                visibility_scope: VisibilityScope::Everyone,
                 device_capabilities: None,
             },
             None,
@@ -144,7 +145,7 @@ async fn start_discovery_delegates_to_manager() {
     let discovery_request = DiscoveryRequest {
         protocol: DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
         priority: DiscoveryPriority::Passive,
-        visibility_scope: VisibilityScope::Public,
+        visibility_scope: VisibilityScope::Everyone,
         zone_request: None,
         required_capabilities: HashSet::new(),
     };
@@ -249,7 +250,7 @@ async fn global_functions_delegate_to_identity_manager() {
         Box::new(mock_provider),
         IdentityProviderConfig {
             provider_name: ProviderName("com.google".to_string()),
-            visibility_levels: vec![identity_common::definitions::VisibilityLevel::SelfScope],
+            visibility_scopes: vec![VisibilityScope::SelfScope],
         },
     );
 

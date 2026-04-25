@@ -28,7 +28,7 @@ mod analytics;
 /// Public Beto Core API.
 pub mod api;
 mod broadcast;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 #[allow(
     missing_docs,
@@ -41,16 +41,16 @@ mod broadcast;
     clippy::new_without_default
 )]
 pub mod connection;
-#[cfg(not(any(test, feature = "testing")))]
+#[cfg(not(any(test, feature = "test-util")))]
 mod connection;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 #[allow(missing_docs, dead_code, unused_imports)]
 pub mod discovery;
-#[cfg(not(any(test, feature = "testing")))]
+#[cfg(not(any(test, feature = "test-util")))]
 mod discovery;
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 #[allow(
     missing_docs,
@@ -64,7 +64,7 @@ mod discovery;
 )]
 pub mod fakes;
 #[allow(unused)]
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 #[allow(
     missing_docs,
@@ -77,10 +77,10 @@ pub mod fakes;
     clippy::new_without_default
 )]
 pub mod medium;
-#[cfg(not(any(test, feature = "testing")))]
+#[cfg(not(any(test, feature = "test-util")))]
 mod medium;
 mod ranging;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 #[allow(
     missing_docs,
@@ -93,7 +93,7 @@ mod ranging;
     clippy::new_without_default
 )]
 pub mod service;
-#[cfg(not(any(test, feature = "testing")))]
+#[cfg(not(any(test, feature = "test-util")))]
 mod service;
 mod service_registration;
 pub mod service_v2;
@@ -104,7 +104,7 @@ use crate::service::BetoCoreService;
 pub use analytics::init_telemetry_client;
 pub use api::*;
 use async_trait::async_trait;
-pub use identity_common::definitions::DeviceInfo as LocalDeviceInfo;
+pub use identity_manager::types::DeviceInfo as LocalDeviceInfo;
 #[cfg(feature = "encrypted_identity")]
 pub use service::register_identity_provider;
 pub use service::{init_with_storage, update_device_info};
@@ -116,11 +116,9 @@ use thiserror::Error;
 use tokio::sync::{mpsc, watch};
 
 /// Defines the visibility scope of a broadcast.
-pub type VisibilityScope = identity_common::definitions::VisibilityScope;
-/// The visibility level of a broadcast.
-pub type VisibilityLevel = identity_common::definitions::VisibilityLevel;
+pub type VisibilityScope = unified_protocol_common::VisibilityScope;
 /// Type of the broadcast device.
-pub type DeviceType = identity_common::definitions::FormFactor;
+pub type DeviceType = unified_protocol_common::FormFactor;
 /// Characteristics identifying the capabilities of a device.
 pub type DeviceCapability = common::data_elements::DeviceCapability;
 /// Defines the Beto Core Client, the main interface for interacting with Nearby Presence and

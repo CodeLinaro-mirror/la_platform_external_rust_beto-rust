@@ -34,7 +34,7 @@ use crate::medium::{
     MockMediumManager,
 };
 use crate::system_state::{MockSystemStateProvider, ScreenState};
-use crate::{ServiceId, VisibilityLevel, VisibilityScope};
+use crate::{ServiceId, VisibilityScope};
 use identity_codec::api::MockCodec;
 use identity_codec::types::{AdvertisementServiceData, EncodingRequest};
 use mockall::predicate::eq;
@@ -96,8 +96,8 @@ fn setup_default_expectations(identity_codec: &mut MockCodec) {
         match req {
             EncodingRequest::V0 { visibility, data_elements } => {
                 let data = match visibility {
-                    VisibilityLevel::SelfScope => PRIVATE_V0_ADV.to_vec(),
-                    VisibilityLevel::Contact => CONTACT_V0_ADV.to_vec(),
+                    VisibilityScope::SelfScope => PRIVATE_V0_ADV.to_vec(),
+                    VisibilityScope::Contacts => CONTACT_V0_ADV.to_vec(),
                     _ => {
                         vec![0, 0, 0]
                     }
@@ -110,7 +110,7 @@ fn setup_default_expectations(identity_codec: &mut MockCodec) {
             }
             EncodingRequest::V1 { data_elements } => {
                 if !data_elements.is_empty()
-                    && data_elements.keys().all(|s| s.level() <= VisibilityLevel::SelfScope)
+                    && data_elements.keys().all(|s| *s <= VisibilityScope::SelfScope)
                 {
                     if data_elements.iter().all(|(_, data_elements)| !data_elements.is_empty()) {
                         Ok(AdvertisementServiceData { data: PRIVATE_V1_ADV.to_vec() })
@@ -118,7 +118,7 @@ fn setup_default_expectations(identity_codec: &mut MockCodec) {
                         Ok(AdvertisementServiceData { data: INSTANT_ON_LOST_V1_ADV.to_vec() })
                     }
                 } else if !data_elements.is_empty()
-                    && data_elements.keys().all(|s| s.level() <= VisibilityLevel::Contact)
+                    && data_elements.keys().all(|s| *s <= VisibilityScope::Contacts)
                 {
                     if data_elements.iter().all(|(_, data_elements)| !data_elements.is_empty()) {
                         Ok(AdvertisementServiceData { data: CONTACT_V1_ADV.to_vec() })
@@ -277,7 +277,7 @@ async fn set_request_starts_servers_and_broadcasts() {
     // Act
     let request = BroadcastEngineRequest {
         services: HashMap::from([(
-            VisibilityScope::SelfScope { provider: None },
+            VisibilityScope::SelfScope,
             BroadcastEngineRequestPerIdentity {
                 services: HashSet::from([ServiceId::from(9)]),
                 data_elements: Default::default(),
@@ -356,7 +356,7 @@ async fn set_request_with_screen_locked_uses_low_power_broadcast() {
     // Request includes Contact visibility, but it should be capped at Private due to screen lock.
     let request = BroadcastEngineRequest {
         services: HashMap::from([(
-            VisibilityScope::Contact { provider: None },
+            VisibilityScope::Contacts,
             BroadcastEngineRequestPerIdentity {
                 services: HashSet::from([ServiceId::from(9)]),
                 data_elements: Default::default(),
@@ -487,7 +487,7 @@ async fn screen_locking_downgrades_broadcast() {
     // Act
     let request = BroadcastEngineRequest {
         services: HashMap::from([(
-            VisibilityScope::SelfScope { provider: None },
+            VisibilityScope::SelfScope,
             BroadcastEngineRequestPerIdentity {
                 services: HashSet::from([ServiceId::from(9)]),
                 data_elements: Default::default(),
@@ -554,7 +554,7 @@ async fn dedupe_hint_rotates_on_foreground_transition_after_timeout() {
     // Act
     let request = BroadcastEngineRequest {
         services: HashMap::from([(
-            VisibilityScope::Public,
+            VisibilityScope::Everyone,
             BroadcastEngineRequestPerIdentity {
                 services: HashSet::from([ServiceId::from(9)]),
                 data_elements: Default::default(),
@@ -636,7 +636,7 @@ async fn credential_invalidation_triggers_rebroadcast() {
         Box::pin(async move {
             // Block until notified to simulate waiting for credentials to change.
             tokio::runtime::Handle::current().block_on(notified.notified());
-            Ok(VisibilityScope::Contact { provider: None })
+            Ok(VisibilityScope::Contacts)
         })
     });
 
@@ -699,7 +699,7 @@ async fn credential_invalidation_triggers_rebroadcast() {
     // Act
     let request = BroadcastEngineRequest {
         services: HashMap::from([(
-            VisibilityScope::SelfScope { provider: None },
+            VisibilityScope::SelfScope,
             BroadcastEngineRequestPerIdentity {
                 services: HashSet::from([ServiceId::from(9)]),
                 data_elements: Default::default(),
@@ -796,7 +796,7 @@ async fn fast_init_detection_upgrades_to_foreground_broadcast() {
     // Act
     let request = BroadcastEngineRequest {
         services: HashMap::from([(
-            VisibilityScope::SelfScope { provider: None },
+            VisibilityScope::SelfScope,
             BroadcastEngineRequestPerIdentity {
                 services: HashSet::from([ServiceId::from(9)]),
                 data_elements: Default::default(),
@@ -908,7 +908,7 @@ async fn stopping_broadcast_triggers_instant_on_lost() {
     // Act
     let request = BroadcastEngineRequest {
         services: HashMap::from([(
-            VisibilityScope::SelfScope { provider: None },
+            VisibilityScope::SelfScope,
             BroadcastEngineRequestPerIdentity {
                 services: HashSet::from([ServiceId::from(9)]),
                 data_elements: Default::default(),

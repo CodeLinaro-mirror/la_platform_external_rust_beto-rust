@@ -49,10 +49,8 @@ use crate::medium::{Network, ServerSocket};
 use crate::{AlreadySubscribed, DiscoveryProtocol};
 use async_trait::async_trait;
 use common::data_elements::ServiceId;
-use http3::{
-    new_server_with_packet_io, Headers, Http3Client, Http3ConnectionEvent, Http3Server,
-    HttpResponse, Method, PeerInfo,
-};
+use http3::v1::{new_server_with_packet_io, Http3Client, Http3Server};
+use http3::{Headers, Http3ConnectionEvent, HttpResponse, Method, PeerInfo};
 use identity_codec::api::Codec;
 use identity_manager::types::{BroadcastSessionId, BROADCAST_SESSION_ID_SIZE};
 use log::{info, warn};

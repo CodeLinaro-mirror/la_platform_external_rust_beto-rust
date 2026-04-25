@@ -24,7 +24,7 @@ syntax = "proto3";
 
 package beto.nearby;
 
-import "third_party/beto_core/nearby/nearby_core/src/analytics/proto/presence_enums.proto";
+import "presence_enums.proto";
 
 // Presence client side log go/presence-analytics-logger
 message PresenceClientLog {

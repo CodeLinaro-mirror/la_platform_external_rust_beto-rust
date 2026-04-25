@@ -11,8 +11,8 @@ tokio.workspace = true
 common.workspace = true
 async-trait.workspace = true
 credential_proto.workspace = true
-identity_common = { path = "../common" }
 mockall.workspace = true
+unified_protocol_common.workspace = true
 
 [lints]
 workspace = true

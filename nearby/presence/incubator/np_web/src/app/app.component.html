@@ -1,0 +1,134 @@
+<!--
+ Copyright 2023 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+
+<style>
+  html,
+  body {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+  }
+
+  * {
+    font-family: 'Roboto', sans-serif;
+  }
+
+  body {
+    margin: 0px;
+    padding: 8px;
+  }
+
+  .container {
+    display: flex;
+    width: 100%;
+    height: calc(100vh - 50px);
+    padding: 0px;
+    box-sizing: border-box;
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+  }
+
+  .fill {
+    flex-grow: 1;
+  }
+
+  #yamlselector {
+    max-width: 100%;
+    word-wrap: normal;
+    white-space: normal;
+    height: 50px;
+  }
+
+  .banner {
+    text-align: center;
+    background-color: #DCEDC8;
+    padding: 0 8px;
+    line-height: 50px;
+  }
+
+  .linkscontainer a {
+    padding: 0 4px;
+    font-size: 12px;
+  }
+</style>
+<section class="banner">Last build: {{appState.buildInfo()?.timestamp}} (<a
+    [href]="'http://tg/' + appState.buildInfo()?.commit" target="_blank">{{appState.buildInfo()?.commit}}</a>)</section>
+<div class="container" (dragover)="$event.preventDefault()" (drop)="onDropFile($event)">
+  <div class="panel" style="width: 250px;">
+    <div>
+      <h4>Select YAML</h4>
+      <select style="width: 100%;" [ngModel]="dataSource | async" (ngModelChange)="updateFileSelector($event)"
+        [compareWith]="compareDataSourceForSelector">
+        <option [ngValue]="{}">Custom</option>
+        <option *ngFor="let file of EXAMPLE_FILES" [ngValue]="{ example: file }">{{ file }}</option>
+        <option *ngFor="let file of draggedFiles" [ngValue]="{ file: file }">(Dragged) {{ file.name }}</option>
+      </select>
+      <div><small>Or drag your own YAML file here</small></div>
+    </div>
+    <div>
+      <h4>Select packet from packet logs<br /><small>(Drag HCI log files or bugreport zips here)</small></h4>
+      <select multiple style="width: 100%; height: 100px" [ngModel]="dataSource"
+        (ngModelChange)="dataSource.next($event[0])">
+        <option *ngFor="let packet of loadedPackets" [ngValue]="{ bytes: packet.payload }">{{ packet.direction }} ({{
+          packet.payload.length }} bytes)</option>
+      </select>
+    </div>
+    <h4>Connect to a device</h4>
+    <select style="width: 100%;" [(ngModel)]="selectedDevice" (ngModelChange)="setSelectedDevice($event)">
+      <option value="disconnected">Disconnected</option>
+      <option value="bumblebridge">Bumble bridge (port 46599)</option>
+      <option value="netsim">Netsim</option>
+    </select>
+    <div><button (click)="onStartScan()" [disabled]="!device">Start scanning</button><button
+        (click)="showWebSocketHelp()">i</button></div>
+    <div>
+      <h4>Credentials</h4>
+      <div>
+        <a *ngFor="let item of appState.credentials | async | keyvalue"
+          (click)="onCredentialClicked(item.key); $event.preventDefault()" href="javascript:void"
+          style="display:block">{{
+          item.key }}: {{ item.value.length }} credentials</a>
+        <a (click)="onLocalCredentialClicked(); $event.preventDefault()" href="javascript:void"
+          style="display:block">Local Credentials: {{ appState.localCredentials.length }} credentials</a>
+      </div>
+      <button (click)="onLoadFromServer()">Load from Nearby Server</button>
+    </div>
+    <div class="fill"><!-- This is just a spacer --></div>
+    <div class="linkscontainer">
+      <a href="http://go/nearby-presence-spec" target="_blank">spec</a>
+      <a href="http://go/nearby-specs-cheatsheet" target="_blank">cheatsheet</a>
+      <a href="https://source.corp.google.com/h/team/beto-rust-devs/beto-rust/+/main:nearby/presence/incubator/np_web/" target="_blank">source</a>
+    </div>
+  </div>
+  <div class="panel fill">
+    <h4 class="title">YAML</h4>
+    <textarea class="fill" [ngModel]="appState.yaml | async | errorToString"
+      (ngModelChange)="dataSource.next({ yamlStr: $event})"></textarea>
+  </div>
+  <div class="panel fill">
+    <h4 class="title">Parsed debug string</h4>
+    <textarea class="fill" [ngModel]="appState.debugStr | async | errorToString" disabled></textarea>
+    <h4 class="title"><span>Advertisement bytes</span><button style="float: right"
+        (click)="advertise($any(appState.advBytes.value))"
+        [disabled]="!device || !$any(appState.advBytes.value).length">Advertise</button></h4>
+    <textarea class="fill" [ngModel]="appState.advHexBytes | async | errorToString"
+      (ngModelChange)="dataSource.next({ bytes: hexToBytes($event) })"></textarea>
+  </div>
+</div>

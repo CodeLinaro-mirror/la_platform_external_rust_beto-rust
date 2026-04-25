@@ -93,7 +93,7 @@ impl DiscoveryManager for DiscoveryManagerImpl {
         let (event_sender, event_receiver) = tokio::sync::mpsc::channel(100);
         get_logger().log(AnalyticsEvent::DiscoveryStarted {
             protocol: request.protocol().clone(),
-            visibility_scope: request.visibility_scope().clone(),
+            visibility_scope: *request.visibility_scope(),
         });
         // SAFETY: A poisoned lock is a panic condition and indicates a bug.
         #[allow(clippy::expect_used)]
@@ -738,16 +738,7 @@ impl DiscoveryManagerImpl {
         discovered_visibility_scope: &VisibilityScope,
     ) -> bool {
         // The client must have at least the same visibility level as the device.
-        if request_visibility_scope.level() < discovered_visibility_scope.level() {
-            return false;
-        }
-        let requested_provider = request_visibility_scope.provider();
-        if requested_provider.is_none() {
-            // If the client requests no specific provider, it matches any provider.
-            return true;
-        }
-        // Otherwise, the provider must match exactly.
-        requested_provider == discovered_visibility_scope.provider()
+        request_visibility_scope >= discovered_visibility_scope
     }
 
     /// Finds matching `DeviceInfo` from a `DiscoveredDeviceInfo` based on protocol and visibility.

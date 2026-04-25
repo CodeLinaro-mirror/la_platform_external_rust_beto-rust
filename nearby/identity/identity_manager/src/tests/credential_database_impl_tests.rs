@@ -28,9 +28,9 @@ use crate::identity_storage::credentials_database::{
 use credential_proto::proto::{
     ConsumedSalts, ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook,
 };
-use identity_common::definitions::ProviderName;
 use serial_test::serial;
 use std::sync::Arc;
+use unified_protocol_common::ProviderName;
 
 fn create_db_with_data() -> Arc<dyn CredentialsDatabase> {
     let creds_db = create_credentials_database(

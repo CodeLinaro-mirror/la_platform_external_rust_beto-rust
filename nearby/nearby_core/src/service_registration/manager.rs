@@ -26,8 +26,8 @@ use crate::service_registration::{
     ActiveServiceConfig, BroadcastEngineV2, ServiceInfo, ServiceRegistrationError,
     ServiceRegistrationManagerV2,
 };
+use crate::DiscoveryProtocol;
 use async_trait::async_trait;
-use identity_codec::api_v2::ServiceSpecificInfo;
 use log::warn;
 use std::cmp::min;
 use std::collections::{HashMap, HashSet};
@@ -39,12 +39,12 @@ use tokio::task::JoinHandle;
 const TEMP_PUBLIC_VISIBILITY_DURATION: Duration = Duration::from_secs(600);
 pub(crate) struct ServiceRegistrationManagerV2Impl {
     inner: Arc<ManagerInner>,
-    wake_up_scan_task: JoinHandle<()>,
+    wakeup_scan_task: JoinHandle<()>,
 }
 
 impl Drop for ServiceRegistrationManagerV2Impl {
     fn drop(&mut self) {
-        self.wake_up_scan_task.abort();
+        self.wakeup_scan_task.abort();
     }
 }
 
@@ -56,13 +56,14 @@ struct ServiceRegistration {
 
 struct ManagerInner {
     broadcast_engine: Arc<dyn BroadcastEngineV2>,
-    wake_up_scan: Arc<dyn WakeupScan>,
+    wakeup_scan: Arc<dyn WakeupScan>,
 
     // Consolidated State
     registrations: RwLock<HashMap<ServiceId, ServiceRegistration>>,
 
     // Senders for observers
     active_service_config_sender: watch::Sender<HashMap<ServiceId, ActiveServiceConfig>>,
+    registered_discovery_protocol_sender: watch::Sender<HashSet<DiscoveryProtocol>>,
     on_wakeup_observed_sender: watch::Sender<HashSet<ServiceId>>,
 
     // Global lock for updates to avoid race conditions
@@ -70,29 +71,30 @@ struct ManagerInner {
 }
 
 impl ServiceRegistrationManagerV2Impl {
-    #[allow(dead_code)]
     pub(crate) fn new(
         broadcast_engine: Arc<dyn BroadcastEngineV2>,
         wake_up_scan: Arc<dyn WakeupScan>,
         active_service_config_sender: watch::Sender<HashMap<ServiceId, ActiveServiceConfig>>,
+        registered_discovery_protocol_sender: watch::Sender<HashSet<DiscoveryProtocol>>,
     ) -> Self {
         let (on_wakeup_observed_sender, _) = watch::channel(HashSet::new());
         let inner = Arc::new(ManagerInner {
             broadcast_engine,
-            wake_up_scan: wake_up_scan.clone(),
+            wakeup_scan: wake_up_scan.clone(),
             registrations: RwLock::new(HashMap::new()),
             active_service_config_sender,
+            registered_discovery_protocol_sender,
             on_wakeup_observed_sender,
             update_lock: TokioMutex::new(()),
         });
 
         let wake_up_scan_task = tokio::spawn(Self::monitor_wake_up_scan(inner.clone()));
 
-        Self { inner, wake_up_scan_task }
+        Self { inner, wakeup_scan_task: wake_up_scan_task }
     }
 
     async fn monitor_wake_up_scan(inner: Arc<ManagerInner>) {
-        let mut wake_up_rx = inner.wake_up_scan.wakeup_scan_state();
+        let mut wake_up_rx = inner.wakeup_scan.wakeup_scan_state();
         loop {
             let state = wake_up_rx.borrow_and_update().clone();
             inner.handle_wake_up_state_change(state).await;
@@ -124,7 +126,7 @@ impl ManagerInner {
     }
 
     async fn update_active_services(&self, wake_up_state: &WakeupScanState) {
-        let (active_services, engine_requests) = {
+        let (active_services, engine_requests, all_protocols) = {
             // SAFETY: A poisoned lock is a panic condition and indicates a bug.
             #[allow(clippy::expect_used)]
             let registrations = self.registrations.read().expect("Poisoned registrations lock");
@@ -141,8 +143,12 @@ impl ManagerInner {
 
             let mut active_services = HashMap::new();
             let mut engine_requests: HashMap<VisibilityScope, Vec<ServiceInfo>> = HashMap::new();
+            let mut all_protocols = HashSet::new();
 
             for (&service_id, registration) in registrations.iter() {
+                let _ = all_protocols.insert(DiscoveryProtocol::Presence {
+                    service_id: common::data_elements::ServiceId(service_id.as_u128()),
+                });
                 let config = &registration.config;
                 let visibility = if registration.temp_public_visibility_cancellation.is_some() {
                     Some(VisibilityScope::Everyone)
@@ -168,14 +174,15 @@ impl ManagerInner {
                         service_id,
                         service_specific_info: config
                             .service_specific_info()
-                            .map(|s| ServiceSpecificInfo(s.to_vec())),
+                            .map(|s| crate::service_registration::ServiceSpecificInfo(s.to_vec())),
                     });
                 }
             }
-            (active_services, engine_requests)
+            (active_services, engine_requests, all_protocols)
         };
 
         self.active_service_config_sender.send_modify(|m| *m = active_services);
+        let _ = self.registered_discovery_protocol_sender.send(all_protocols);
         if let Err(e) = self.broadcast_engine.set_requests(engine_requests).await {
             warn!("Failed to set broadcast engine: {e:?}");
         }
@@ -200,7 +207,7 @@ impl ManagerInner {
             }
         }
 
-        let state = self.wake_up_scan.wakeup_scan_state().borrow().clone();
+        let state = self.wakeup_scan.wakeup_scan_state().borrow().clone();
         self.update_active_services(&state).await;
     }
 }
@@ -232,7 +239,9 @@ impl ServiceRegistrationManagerV2 for ServiceRegistrationManagerV2Impl {
             );
         }
 
-        let state = self.inner.wake_up_scan.wakeup_scan_state().borrow().clone();
+        self.inner.wakeup_scan.enable_wakeup_scan().await;
+
+        let state = self.inner.wakeup_scan.wakeup_scan_state().borrow().clone();
         self.inner.update_active_services(&state).await;
         Ok(())
     }
@@ -252,7 +261,7 @@ impl ServiceRegistrationManagerV2 for ServiceRegistrationManagerV2Impl {
             if let Some(tx) = registration.temp_public_visibility_cancellation {
                 let _ = tx.send(());
             }
-            let state = self.inner.wake_up_scan.wakeup_scan_state().borrow().clone();
+            let state = self.inner.wakeup_scan.wakeup_scan_state().borrow().clone();
             self.inner.update_active_services(&state).await;
         }
     }
@@ -283,7 +292,7 @@ impl ServiceRegistrationManagerV2 for ServiceRegistrationManagerV2Impl {
             inner_clone.handle_cancel_temporary_public_visibility(service_id).await;
         }));
 
-        let state = self.inner.wake_up_scan.wakeup_scan_state().borrow().clone();
+        let state = self.inner.wakeup_scan.wakeup_scan_state().borrow().clone();
         self.inner.update_active_services(&state).await;
 
         Ok(rx)
@@ -327,7 +336,7 @@ impl ServiceRegistrationManagerV2 for ServiceRegistrationManagerV2Impl {
         let inner_clone = self.inner.clone();
         drop(tokio::spawn(async move {
             let _lock = inner_clone.update_lock.lock().await;
-            let state = inner_clone.wake_up_scan.wakeup_scan_state().borrow().clone();
+            let state = inner_clone.wakeup_scan.wakeup_scan_state().borrow().clone();
             inner_clone.update_active_services(&state).await;
         }));
     }

@@ -30,7 +30,8 @@ use crate::connection::endpoint::protocol::{
 use crate::connection::ConnectionError;
 use crate::{AlreadySubscribed, ConnectionConstraints, DiscoveryProtocol};
 use async_trait::async_trait;
-use http3::{Http3Server, PeerInfo};
+use http3::v1::Http3Server;
+use http3::PeerInfo;
 use identity_manager::types::BroadcastSessionId;
 use log::info;
 use std::net::SocketAddr;
@@ -160,7 +161,7 @@ impl SignalingChannel for UpSignalingChannel {
 
             let _tls_binder = utils::wait_for_connection(&mut client).await?;
 
-            let client_arc: Arc<dyn http3::Http3Client> = Arc::from(client);
+            let client_arc: Arc<dyn http3::v1::Http3Client> = Arc::from(client);
             {
                 let mut shared_client_lock = shared_client.lock().await;
                 if let Some(handle) = shared_client_lock.monitor_handle.take() {

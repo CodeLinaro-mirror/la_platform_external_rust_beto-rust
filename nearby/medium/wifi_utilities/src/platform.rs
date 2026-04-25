@@ -23,3 +23,7 @@
 #[cfg(target_os = "android")]
 /// Android-related definitions.
 pub mod android;
+
+#[allow(dead_code, clippy::unwrap_used)]
+#[cfg(test)]
+mod tests;

@@ -40,35 +40,37 @@ async fn main() {
     let local_addr = "0.0.0.0:5683".parse::<SocketAddr>().unwrap();
     let (tx, rx) = channel::<Box<dyn Transport>>(10);
     let udp_transport = new_udp_transport("127.0.0.1:9999").await;
-    let server = new_server(local_addr, Some(rx)).await.unwrap();
+    let server = new_server(local_addr, Some(rx), AuthMode::Unauthenticated).await.unwrap();
     let _ = tx.send(udp_transport).await;
-    loop {
-        match server.event().await {
-            Some(CoapEvent::OnCoapRequest(handler)) => {
-                let req = handler.request();
-                let payload = req.payload().map(|data| data.to_vec());
-                let v = vec![SEND_BYTE_PATTERN; SEND_BYTE_LENGTH];
-                assert_eq!(payload, Some(v));
-                println!("CoAP request received successfully.");
-                //Now we send back the same data
-                let resp = CoapResponse::new(CoapResponseCode::Success, payload);
-                let _ = handler.respond(resp).await;
-            }
-            Some(CoapEvent::OnConnected { id }) => {
-                println!("CoapEvent::OnConnected - id = {id:?}");
-            }
-            Some(CoapEvent::OnControlMessage { id, message }) => {
-                let msg = String::from_utf8(message).unwrap();
-                println!("CoapEvent::OnControlMessage - id = {id:?}, {msg:?}");
-                //Echos the control message via the control channel
-                match server.send_control_message(id, msg.as_bytes()).await {
-                    Ok(()) => {}
-                    Err(e) => {
-                        println!("error sending control message {e:?}")
+    while let Some(CoapServerEvent::OnPeerConnected { peer_connection }) = server.next_event().await
+    {
+        println!("CoapServerEvent::OnPeerConnected");
+        drop(tokio::spawn(async move {
+            while let Some(event) = peer_connection.next_event().await {
+                match event {
+                    PeerConnectionEvent::OnCoapRequest(handler) => {
+                        let req = handler.request();
+                        let payload = req.payload().map(|data| data.to_vec());
+                        let v = vec![SEND_BYTE_PATTERN; SEND_BYTE_LENGTH];
+                        assert_eq!(payload, Some(v));
+                        println!("CoAP request received successfully.");
+                        //Now we send back the same data
+                        let resp = CoapResponse::new(CoapResponseCode::Success, payload);
+                        let _ = handler.respond(resp).await;
+                    }
+                    PeerConnectionEvent::OnControlMessage(message) => {
+                        let msg = String::from_utf8(message).unwrap();
+                        println!("PeerConnectionEvent::OnControlMessage - {msg:?}");
+                        //Echos the control message via the control channel
+                        match peer_connection.send_control_message(msg.as_bytes()).await {
+                            Ok(()) => {}
+                            Err(e) => {
+                                println!("error sending control message {e:?}")
+                            }
+                        }
                     }
                 }
             }
-            None => {}
-        }
+        }));
     }
 }

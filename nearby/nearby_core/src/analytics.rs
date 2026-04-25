@@ -40,7 +40,6 @@ use crate::{
     PayloadContent, PayloadId,
 };
 use anyhow::Error;
-use identity_common::definitions::VisibilityScope;
 use log::{info, warn};
 use std::io;
 use std::sync::LazyLock;
@@ -48,6 +47,7 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
 use tempfile::TempDir;
+use unified_protocol_common::VisibilityScope;
 
 use core_analytics_proto::AnalyticsVisibilityScope;
 
@@ -240,7 +240,7 @@ pub(crate) fn get_logger() -> &'static AnalyticsLogger {
         .expect("AnalyticsLogger should be initialized before used in BetoCoreService")
 }
 
-#[cfg(feature = "blaze")]
+#[cfg(any(feature = "blaze", feature = "soong"))]
 fn create_default_telemetry_client() -> Result<Box<dyn TelemetryClient + Send + 'static>, Error> {
     Err(anyhow!("GMSCoreLogger not provided in blaze build environment."))
 }
@@ -252,7 +252,7 @@ fn create_default_telemetry_client() -> Result<Box<dyn TelemetryClient + Send + 
     Ok(Box::new(client))
 }
 
-#[cfg(not(any(feature = "blaze", feature = "clearcut_analytics")))]
+#[cfg(not(any(feature = "blaze", feature = "soong", feature = "clearcut_analytics")))]
 fn create_default_telemetry_client() -> Result<Box<dyn TelemetryClient + Send + 'static>, Error> {
     Err(anyhow!("Telemetry client not injected."))
 }

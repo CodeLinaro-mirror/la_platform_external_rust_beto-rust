@@ -142,7 +142,12 @@ fn match_discovery_event(event: &DiscoveryEvent) -> bool {
     .to_vec();
     let device_name = String::from("device name");
     let dedup_hint = vec![0x01];
-    let endpoint_id = EndpointId::try_from((dedup_hint.clone(), device_name.as_str())).unwrap();
+    let endpoint_id = EndpointId::try_from((
+        dedup_hint.clone(),
+        device_name.as_str(),
+        std::marker::PhantomData::<CryptoProviderImpl>,
+    ))
+    .unwrap();
     let expected_device_info = DiscoveredDeviceInfo {
         tx_power: Some(3),
         device_name,

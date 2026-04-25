@@ -1,0 +1,26 @@
+[package]
+name = "np_call_stack"
+version = "0.1.0"
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+np_adv = { path = "../../np_adv", default-features = false }
+crypto_provider_rustcrypto = { path = "../../../crypto/crypto_provider_rustcrypto", default-features = false, features = [
+    "rand_chacha",
+] }
+crypto_provider = { path = "../../../crypto/crypto_provider", default-features = false, features = [
+    "raw_private_key_permit",
+] }
+panic-halt = "0.2.0"
+# Pretend that we provide a custom randomness source. We don't actually provide
+# it in our code, but this is needed to compile the program for static analysis.
+getrandom = { version = "0.2.10", features = ["custom"] }
+
+[workspace]
+
+[profile.release]
+# `cargo call-stack` requires LTO
+lto = 'fat'
+panic = 'abort'

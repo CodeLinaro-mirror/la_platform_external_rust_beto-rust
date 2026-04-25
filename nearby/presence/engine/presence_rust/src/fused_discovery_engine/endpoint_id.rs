@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use sha2::{Digest, Sha256};
+use crypto_provider::sha2::Sha256;
+use crypto_provider::CryptoProvider;
+use std::marker::PhantomData;
 
 /// The maximum number of *bytes* for the device name.
 const K_MAX_DEVICE_NAME_SIZE: usize = 7;
@@ -41,12 +43,12 @@ pub enum ParseError {
     SliceOutOfBound,
 }
 
-impl TryFrom<(Vec<u8>, &str)> for EndpointId {
+impl<C: CryptoProvider> TryFrom<(Vec<u8>, &str, PhantomData<C>)> for EndpointId {
     type Error = ParseError;
 
-    fn try_from(value: (Vec<u8>, &str)) -> Result<Self, Self::Error> {
+    fn try_from(value: (Vec<u8>, &str, PhantomData<C>)) -> Result<Self, Self::Error> {
         if let Some(dedup) = value.0.first() {
-            let id_str = generate_endpoint_id(*dedup, value.1)?;
+            let id_str = generate_endpoint_id::<C>(*dedup, value.1)?;
             if let Some(id_value) = id_str.into_bytes().get(0..K_ENDPOINT_ID_SIZE) {
                 let mut id = [0; K_ENDPOINT_ID_SIZE];
                 id.copy_from_slice(id_value);
@@ -77,7 +79,10 @@ impl EndpointId {
 ///
 /// Returns `Err` if failing to generate the ID.
 #[allow(clippy::indexing_slicing)]
-fn generate_endpoint_id(dedup: u8, device_name: &str) -> Result<String, ParseError> {
+fn generate_endpoint_id<C: CryptoProvider>(
+    dedup: u8,
+    device_name: &str,
+) -> Result<String, ParseError> {
     // C++ check:
     // if (device_name.empty() || !IsValidUtf8String(device_name) || dedup > 0x7F)
     //
@@ -104,10 +109,7 @@ fn generate_endpoint_id(dedup: u8, device_name: &str) -> Result<String, ParseErr
     //
     // In Rust, we hash the truncated name bytes and the dedup byte sequentially.
     // This avoids allocating a new string just to append one byte.
-    let mut hasher = Sha256::new();
-    hasher.update(truncated_name.as_bytes());
-    hasher.update([dedup]);
-    let full_hash = hasher.finalize();
+    let full_hash = C::Sha256::sha256(&[truncated_name.as_bytes(), &[dedup]].concat());
 
     // Get the first 4 bytes of the hash result.
     if let Some(hash_result) = full_hash.get(..4) {
@@ -163,20 +165,26 @@ fn truncate_device_name(device_name: &str, max_length: usize) -> &str {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use crate::fused_discovery_engine::endpoint_id::{generate_endpoint_id, EndpointId};
+    use crypto_provider_default::CryptoProviderImpl;
+    use std::marker::PhantomData;
 
     #[test]
     fn test_generate_endpoint_id() {
-        let id = generate_endpoint_id(0x01, "device").unwrap();
+        let id = generate_endpoint_id::<CryptoProviderImpl>(0x01, "device").unwrap();
         assert_eq!(id, "IWRE");
-        let id = generate_endpoint_id(0x02, "device").unwrap();
+        let id = generate_endpoint_id::<CryptoProviderImpl>(0x02, "device").unwrap();
         assert_eq!(id, "HEL4");
     }
 
     #[test]
     fn test_endpoint_id_from() {
-        let endpoint_id = EndpointId::try_from((vec![0x01], "device")).unwrap();
+        let endpoint_id =
+            EndpointId::try_from((vec![0x01], "device", PhantomData::<CryptoProviderImpl>))
+                .unwrap();
         assert_eq!(endpoint_id.value, [73, 87, 82, 69]);
-        let endpoint_id = EndpointId::try_from((vec![0x02], "device")).unwrap();
+        let endpoint_id =
+            EndpointId::try_from((vec![0x02], "device", PhantomData::<CryptoProviderImpl>))
+                .unwrap();
         assert_eq!(endpoint_id.value, [72, 69, 76, 52]);
     }
 }

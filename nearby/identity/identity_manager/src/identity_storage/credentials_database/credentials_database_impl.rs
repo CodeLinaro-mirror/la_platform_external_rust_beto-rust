@@ -22,10 +22,10 @@
 
 use super::{CredentialsDatabase, CREDENTIALS_FILE_PATH};
 use credential_proto::proto::{ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook};
-use identity_common::definitions::ProviderName;
 use protobuf::Parse;
 use protobuf::Serialize;
 use storage::{DatabaseStorage, StorageError};
+use unified_protocol_common::ProviderName;
 
 const SELF_CREDENTIALS_PREFIX: &str = "local_credentials/";
 const PEER_CREDENTIALS_PREFIX: &str = "remote_credentials/";

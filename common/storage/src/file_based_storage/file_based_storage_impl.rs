@@ -16,7 +16,7 @@
 
 use crate::file_based_storage::FileBasedStorageError;
 use crate::{
-    Key, PreferenceKeyValueStorage, StorageError, ValueType, value_variant::values::Token,
+    value_variant::values::Token, Key, PreferenceKeyValueStorage, StorageError, ValueType,
 };
 use std::{collections::HashMap, path::PathBuf, sync::RwLock};
 
@@ -28,10 +28,7 @@ pub struct FileBasedStorageImpl {
 
 impl PreferenceKeyValueStorage for FileBasedStorageImpl {
     fn set<K: Key>(&self, value: K::Value) -> Result<(), StorageError> {
-        let mut cache_write = self
-            .cache
-            .write()
-            .expect("Cache RwLock should not be poisoned");
+        let mut cache_write = self.cache.write().expect("Cache RwLock should not be poisoned");
         let mut map = if let Some(map) = cache_write.as_ref() {
             map.clone()
         } else {
@@ -67,14 +64,9 @@ impl PreferenceKeyValueStorage for FileBasedStorageImpl {
     }
 
     fn get<K: Key>(&self) -> Option<K::Value> {
-        let cache_read = self
-            .cache
-            .read()
-            .expect("Cache RwLock should not be poisoned");
+        let cache_read = self.cache.read().expect("Cache RwLock should not be poisoned");
         if let Some(map) = cache_read.as_ref() {
-            return map
-                .get(K::KEY)
-                .and_then(|v| K::Value::try_from_value(v.clone(), Token).ok());
+            return map.get(K::KEY).and_then(|v| K::Value::try_from_value(v.clone(), Token).ok());
         }
         drop(cache_read);
 
@@ -85,8 +77,7 @@ impl PreferenceKeyValueStorage for FileBasedStorageImpl {
         let mut cache_write = self.cache.write().ok()?;
         *cache_write = Some(map.clone());
 
-        map.get(K::KEY)
-            .and_then(|v| K::Value::try_from_value(v.clone(), Token).ok())
+        map.get(K::KEY).and_then(|v| K::Value::try_from_value(v.clone(), Token).ok())
     }
 }
 
@@ -94,10 +85,7 @@ impl PreferenceKeyValueStorage for FileBasedStorageImpl {
 impl FileBasedStorageImpl {
     /// Creates a new file-based storage implementation.
     pub fn new(file_path: PathBuf) -> Self {
-        Self {
-            file_path,
-            cache: RwLock::new(None),
-        }
+        Self { file_path, cache: RwLock::new(None) }
     }
 
     fn set_bytes_atomic(&self, data: Vec<u8>) -> Result<(), FileBasedStorageError> {
@@ -153,10 +141,7 @@ impl FileBasedStorageImpl {
     }
 
     fn get_backup_path(&self) -> Result<PathBuf, FileBasedStorageError> {
-        let parent_dir = self
-            .file_path
-            .parent()
-            .ok_or(FileBasedStorageError::InvalidFilePath)?;
+        let parent_dir = self.file_path.parent().ok_or(FileBasedStorageError::InvalidFilePath)?;
         let file_stem = self
             .file_path
             .file_stem()
@@ -172,10 +157,7 @@ impl FileBasedStorageImpl {
     }
 
     fn get_temp_path(&self) -> Result<PathBuf, FileBasedStorageError> {
-        let parent_dir = self
-            .file_path
-            .parent()
-            .ok_or(FileBasedStorageError::InvalidFilePath)?;
+        let parent_dir = self.file_path.parent().ok_or(FileBasedStorageError::InvalidFilePath)?;
         let file_stem = self
             .file_path
             .file_stem()

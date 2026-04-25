@@ -29,10 +29,8 @@ use crate::connection::endpoint::protocol::{
 };
 use common::data_elements::ServiceId;
 use crypto_provider::{hkdf::Hkdf, CryptoProvider};
-use http3::{
-    new_client, new_client_with_packet_io, Content, Headers, Http3Client, Http3ConnectionEvent,
-    Http3Server, HttpRequest, HttpResponse, Method, PeerInfo,
-};
+use http3::v1::{new_client, new_client_with_packet_io, Http3Client, Http3Server};
+use http3::{Content, Headers, Http3ConnectionEvent, HttpRequest, HttpResponse, Method, PeerInfo};
 use log::info;
 use log::{debug, error, warn};
 use rand::{thread_rng, Rng};

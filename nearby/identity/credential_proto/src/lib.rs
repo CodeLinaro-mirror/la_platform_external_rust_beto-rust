@@ -37,43 +37,16 @@ pub mod proto {
     pub use credential_rust_proto::*;
 }
 
-use crate::proto::{VisibilityLevel, VisibilityScope as ProtoVisibilityScope};
-use identity_common::definitions::{FormFactor, VisibilityScope};
+use unified_protocol_common::{FormFactor, VisibilityScope};
 
-/// Converts a `VisibilityScope` to a proto `ProtoVisibilityScope`.
-pub fn visibility_scope_to_proto(visibility: VisibilityScope) -> ProtoVisibilityScope {
-    let mut scope = ProtoVisibilityScope::new();
+pub fn visibility_scope_to_proto(visibility: VisibilityScope) -> proto::VisibilityScope {
     match visibility {
-        VisibilityScope::Public => {
-            scope.set_level(VisibilityLevel::Public);
-        }
-        VisibilityScope::SelfScope { provider } => {
-            scope.set_level(VisibilityLevel::SelfGroup);
-            if let Some(name) = provider {
-                scope.set_provider_name(name);
-            }
-        }
-        VisibilityScope::Family { provider } => {
-            scope.set_level(VisibilityLevel::FamilyGroup);
-            if let Some(name) = provider {
-                scope.set_provider_name(name);
-            }
-        }
-        VisibilityScope::Managed { provider } => {
-            scope.set_level(VisibilityLevel::ManagedGroup);
-            if let Some(name) = provider {
-                scope.set_provider_name(name);
-            }
-        }
-        VisibilityScope::Contact { provider } => {
-            scope.set_level(VisibilityLevel::ContactsGroup);
-            if let Some(name) = provider {
-                scope.set_provider_name(name);
-            }
-        }
+        VisibilityScope::SelfScope => proto::VisibilityScope::SelfGroup,
+        VisibilityScope::Family => proto::VisibilityScope::FamilyGroup,
+        VisibilityScope::Organization => proto::VisibilityScope::OrganizationGroup,
+        VisibilityScope::Contacts => proto::VisibilityScope::ContactsGroup,
+        VisibilityScope::Everyone => proto::VisibilityScope::Public,
     }
-
-    scope
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,40 +60,16 @@ impl std::fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-/// Converts a proto `ProtoVisibilityScope` to a `VisibilityScope`.
+/// Converts a proto `VisibilityScope` to a `VisibilityScope`.
 pub fn proto_to_visibility_scope(
-    scope: ProtoVisibilityScope,
+    scope: proto::VisibilityScope,
 ) -> Result<VisibilityScope, ParseError> {
-    match scope.level() {
-        VisibilityLevel::Public => Ok(VisibilityScope::Public),
-        VisibilityLevel::SelfGroup => Ok(VisibilityScope::SelfScope {
-            provider: if scope.provider_name().is_empty() {
-                None
-            } else {
-                Some(scope.provider_name().to_string())
-            },
-        }),
-        VisibilityLevel::FamilyGroup => Ok(VisibilityScope::Family {
-            provider: if scope.provider_name().is_empty() {
-                None
-            } else {
-                Some(scope.provider_name().to_string())
-            },
-        }),
-        VisibilityLevel::ManagedGroup => Ok(VisibilityScope::Managed {
-            provider: if scope.provider_name().is_empty() {
-                None
-            } else {
-                Some(scope.provider_name().to_string())
-            },
-        }),
-        VisibilityLevel::ContactsGroup => Ok(VisibilityScope::Contact {
-            provider: if scope.provider_name().is_empty() {
-                None
-            } else {
-                Some(scope.provider_name().to_string())
-            },
-        }),
+    match scope {
+        proto::VisibilityScope::SelfGroup => Ok(VisibilityScope::SelfScope),
+        proto::VisibilityScope::FamilyGroup => Ok(VisibilityScope::Family),
+        proto::VisibilityScope::OrganizationGroup => Ok(VisibilityScope::Organization),
+        proto::VisibilityScope::ContactsGroup => Ok(VisibilityScope::Contacts),
+        proto::VisibilityScope::Public => Ok(VisibilityScope::Everyone),
         _ => Err(ParseError),
     }
 }

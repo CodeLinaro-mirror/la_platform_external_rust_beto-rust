@@ -60,21 +60,23 @@ pub async fn new_udp_client_with_transport(
     let socket = UdpSocket::bind(local).await.unwrap();
     let peer_addr = Some(peer.parse::<SocketAddr>().unwrap());
     let transport = UdpClientTransport { socket, peer_addr };
-    new_client(Box::new(transport), Role::UdpClient).await.map_err(std::io::Error::other)
+    new_client(Box::new(transport), Role::UdpClient, AuthMode::Unauthenticated)
+        .await
+        .map_err(std::io::Error::other)
 }
 
 async fn create_a_client_and_run(ip_port: &str) {
     let server_addr = ip_port.parse::<SocketAddr>().unwrap();
-    let client = Arc::new(new_udp_client(server_addr).await.unwrap());
+    let client = Arc::new(new_udp_client(server_addr, AuthMode::Unauthenticated).await.unwrap());
 
     let c = client.clone();
     let mut handles = vec![];
 
     let handle = tokio::spawn(async move {
         loop {
-            if let Some(CoapEvent::OnControlMessage { id, message }) = c.event().await {
+            if let Some(CoapClientEvent::OnControlMessage(message)) = c.next_event().await {
                 let msg = String::from_utf8(message).unwrap();
-                println!("CoapEvent::OnControlMessage - {id:?} {msg:?}");
+                println!("CoapClientEvent::OnControlMessage - {msg:?}");
                 assert_eq!(CONTROL_MESSAGE, &msg);
                 println!("received echoed control message successfully.");
                 break;
@@ -120,9 +122,11 @@ async fn create_a_client_for_statically_created_transport() {
     let handle = tokio::spawn(async move {
         loop {
             println!("waiting for control message.");
-            if let Some(CoapEvent::OnControlMessage { id, message }) = client_clone.event().await {
+            if let Some(CoapClientEvent::OnControlMessage(message)) =
+                client_clone.next_event().await
+            {
                 let msg = String::from_utf8(message).unwrap();
-                println!("CoapEvent::OnControlMessage - {id:?} {msg:?}");
+                println!("CoapClientEvent::OnControlMessage - {msg:?}");
                 assert_eq!(CONTROL_MESSAGE, &msg);
                 println!("received echoed control message successfully.");
                 break;

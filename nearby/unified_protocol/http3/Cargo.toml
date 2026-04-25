@@ -6,12 +6,10 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-default = ["use_quiche_impl", "api_v1"]
+default = ["use_quiche_impl"]
 use_quiche_impl = ["dep:quiche"]
 blaze=[]
 soong=[]
-api_v1 = []
-api_v2 = []
 
 [dependencies]
 quiche = { version = "0.24.9", optional = true, features = ["boringssl-boring-crate"] }

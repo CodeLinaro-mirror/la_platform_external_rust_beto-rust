@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use credential_proto::proto::ConsumedSaltsBook;
-use identity_common::definitions::ProviderName;
+use unified_protocol_common::ProviderName;
 // Copyright 2025 Google LLC
 //
 // Licensed under the Apache License, Version 2.0 (the "License");

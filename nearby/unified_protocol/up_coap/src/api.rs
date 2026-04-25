@@ -21,7 +21,7 @@
 //
 
 use async_trait::async_trait;
-use uuid::Uuid;
+pub use unified_protocol_common::AuthMode;
 
 /// Represents a method specified in a CoAP request.
 ///
@@ -151,13 +151,19 @@ pub trait CoapClient: Send + Sync {
     async fn send_request(&self, request: CoapRequest) -> Result<CoapResponse, String>;
     /// Sends a control message to the peer.
     async fn send_control_message(&self, message: &[u8]) -> Result<(), String>;
-    /// Returns the CoAP event, this is mainly for the control message on the client side.
-    async fn event(&self) -> Option<CoapEvent>;
+    /// Returns the CoAP client event, this is mainly for the control message on the client side.
+    async fn next_event(&self) -> Option<CoapClientEvent>;
+    /// Exports TLS keying material.
+    async fn export_tls_keying_material(
+        &self,
+        out_len: usize,
+        label: &str,
+    ) -> Result<Vec<u8>, String>;
 }
 
 /// The CoAP request handler
 ///
-/// The handler is included in the CoapEvent::OnCoapRequest, the upper layer app uses this
+/// The handler is included in the PeerConnectionEvent::OnCoapRequest, the upper layer app uses this
 /// handler to process the request and respond through the respond() function.
 #[async_trait]
 pub trait CoapRequestHandler: Send + Sync + std::fmt::Debug {
@@ -167,31 +173,59 @@ pub trait CoapRequestHandler: Send + Sync + std::fmt::Debug {
     async fn respond(&self, response: CoapResponse) -> Result<(), String>;
 }
 
-/// Events reported from Coap server and client.
+/// Events reported from Coap client.
 #[derive(Debug)]
-pub enum CoapEvent {
+pub enum CoapClientEvent {
+    /// A control message is received.
+    OnControlMessage(Vec<u8>),
+}
+
+/// An event for the CoAP peer connection.
+#[derive(Debug)]
+pub enum PeerConnectionEvent {
     /// A CoAP request is received.
     OnCoapRequest(Box<dyn CoapRequestHandler>),
-    /// A CoAP connection is established.
-    OnConnected {
-        /// uuid
-        id: Uuid,
-    },
     /// A control message is received.
-    OnControlMessage {
-        /// connection entity id
-        id: Uuid,
-        /// The control message
-        message: Vec<u8>,
+    OnControlMessage(Vec<u8>),
+}
+
+/// Events reported from Coap server.
+pub enum CoapServerEvent {
+    /// A new CoAP connection is established.
+    OnPeerConnected {
+        /// The peer connection.
+        peer_connection: Box<dyn PeerConnection>,
     },
+}
+
+impl std::fmt::Debug for CoapServerEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CoapServerEvent::OnPeerConnected { .. } => {
+                write!(f, "CoapServerEvent::OnPeerConnected")
+            }
+        }
+    }
+}
+
+/// A trait for a CoAP peer connection.
+#[async_trait]
+pub trait PeerConnection: Send + Sync {
+    /// Receives an event from the peer connection.
+    async fn next_event(&self) -> Option<PeerConnectionEvent>;
+    /// Sends a control message.
+    async fn send_control_message(&self, message: &[u8]) -> Result<(), String>;
+    /// Exports TLS keying material.
+    async fn export_tls_keying_material(
+        &self,
+        out_len: usize,
+        label: &str,
+    ) -> Result<Vec<u8>, String>;
 }
 
 /// A CoAP server
 #[async_trait]
 pub trait CoapServer: Send + Sync {
-    /// Returns the CoAP event, the CoapRequestHandler is included in the event which
-    /// is used to process the request and respond.
-    async fn event(&self) -> Option<CoapEvent>;
-    /// Sends a control message to the peer.
-    async fn send_control_message(&self, id: Uuid, message: &[u8]) -> Result<(), String>;
+    /// Returns the next server event.
+    async fn next_event(&self) -> Option<CoapServerEvent>;
 }

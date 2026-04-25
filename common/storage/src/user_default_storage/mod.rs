@@ -16,7 +16,7 @@
 #![allow(unsafe_code)]
 
 use crate::{
-    Key, PreferenceKeyValueStorage, StorageError, ValueType, value_variant::values::Token,
+    value_variant::values::Token, Key, PreferenceKeyValueStorage, StorageError, ValueType,
 };
 use objc2_foundation::{NSObject, NSString, NSUserDefaults};
 use std::path::PathBuf;

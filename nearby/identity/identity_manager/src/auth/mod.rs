@@ -11,4 +11,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+
+//! Implementation of authentication functionality for Identity Manager.
+
 pub(crate) mod auth_impl;
+
+const PUBLIC_KEY_HASH_INFO: &[u8] = b"D2DP_CertificateAuthoritiesHash";

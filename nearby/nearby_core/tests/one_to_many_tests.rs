@@ -50,7 +50,7 @@ async fn test_one_to_many_bandwidth_upgrade_reuse() {
 
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let temp_dir = tempfile::tempdir().unwrap();
-        system_features::setup_common_file_paths(
+        unified_protocol_common::setup_common_file_paths(
             temp_dir.path().to_path_buf(),
             temp_dir.path().to_path_buf(),
         );
@@ -90,7 +90,7 @@ async fn test_one_to_many_bandwidth_upgrade_reuse() {
             .start_discovery(DiscoveryRequest::new(
                 DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
                 nearby_core::DiscoveryPriority::Active,
-                VisibilityScope::Public,
+                VisibilityScope::Everyone,
                 None,
                 HashSet::new(),
             ))

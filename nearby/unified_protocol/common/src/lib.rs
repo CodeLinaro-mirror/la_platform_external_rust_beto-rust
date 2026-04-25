@@ -95,13 +95,23 @@ impl From<Uuid> for ServiceId {
     }
 }
 
+/// Identity provider name.
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+pub struct ProviderName(pub String);
+
+impl Default for ProviderName {
+    fn default() -> Self {
+        ProviderName("com.google".to_string())
+    }
+}
+
 /// Defines the visibility scope of a service or device.
 ///
 /// This determines who can discover the device when it is broadcasting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Ord, PartialOrd, Hash)]
 pub enum VisibilityScope {
     /// Visible only to other devices owned by the same user.
-    Private,
+    SelfScope,
     /// Visible to devices owned by family members.
     Family,
     /// Visible within a managed organizational environment.
@@ -110,6 +120,20 @@ pub enum VisibilityScope {
     Contacts,
     /// Visible to all nearby devices.
     Everyone,
+}
+
+/// The authentication mode for the connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AuthMode {
+    /// Raw Public Key authentication.
+    RawPublicKey {},
+    /// Pre-Shared Key authentication.
+    PreSharedKey {
+        /// The seed used to derive the PSK and its identity hint via HKDF.
+        key_seed: Vec<u8>,
+    },
+    /// Unauthenticated connection (still provides TLS keying material).
+    Unauthenticated,
 }
 
 use std::sync::OnceLock;

@@ -23,8 +23,8 @@
 use crate::credentials::EncryptedMetadata;
 use crate::identity_storage::credentials_database::CredentialsDatabase;
 use credential_proto::proto::DiscoveryCredential;
-use identity_common::definitions::ProviderName;
 use std::sync::Arc;
+use unified_protocol_common::ProviderName;
 use up_adv::credential::book::CredentialBook;
 use up_adv::credential::matched::MatchedCredentialWithId;
 use up_adv::credential::v0::V0DiscoveryCredential;

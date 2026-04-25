@@ -9,7 +9,6 @@ license.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
 common.workspace = true
-identity_common = { path = "../common" }
 identity_manager.workspace = true
 crypto_provider = { path = "../../crypto/crypto_provider" }
 up_adv = { workspace = true, features = ["std"] }

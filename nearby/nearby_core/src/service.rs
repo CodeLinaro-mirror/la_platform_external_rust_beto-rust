@@ -36,8 +36,8 @@ use async_trait::async_trait;
 use ble::api::BleApi;
 use crypto_provider_rustcrypto::RustCrypto;
 use identity_codec::api::Codec;
-use identity_common::definitions::DeviceInfo;
 use identity_manager::api::IdentityManager;
+use identity_manager::types::DeviceInfo;
 use ip_network::api::NetworkApi;
 use log::{info, warn};
 use mdns::api::MdnsApi;
@@ -297,12 +297,12 @@ impl BetoCoreService {
     }
 
     #[allow(dead_code)]
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(any(test, feature = "test-util"))]
     pub(crate) fn init_for_testing(service: Arc<BetoCoreService>) {
         let _ = CORE_SERVICE.set(service);
     }
 
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn create_service_for_connection_testing<
         PC: crate::connection::endpoint::channel_manager::CommunicationProtocolImplCreator,
     >(
@@ -330,8 +330,8 @@ impl BetoCoreService {
         let _ = codec.expect_decode_with_visibility().returning(|data, _| {
             use common::data_elements::CoreDataElement;
             use identity_codec::types::{DecodedDeviceInfo, DecodedResult, DeviceUniqueId};
-            use identity_common::definitions::VisibilityScope;
             use identity_manager::types::StableDeviceId;
+            use unified_protocol_common::VisibilityScope;
 
             // Choose ID based on first byte of content
             let id_byte = data.first().cloned().unwrap_or(1);
@@ -346,7 +346,7 @@ impl BetoCoreService {
                     device_image_url: None,
                     form_factor: crate::DeviceType::Phone,
                     identity_handle: None,
-                    visibility_scope: VisibilityScope::Public,
+                    visibility_scope: VisibilityScope::Everyone,
                     data_elements: vec![CoreDataElement::ServiceIds(vec![crate::ServiceId::from(
                         1,
                     )])],
@@ -413,7 +413,7 @@ impl BetoCoreService {
         )
     }
 
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn create_service_for_testing(
         medium_manager: Arc<dyn crate::medium::MediumManager>,
         _identity_manager: Arc<dyn identity_manager::api::IdentityManager>,
@@ -434,8 +434,8 @@ impl BetoCoreService {
         let _ = codec.expect_decode_with_visibility().returning(|data, _| {
             use common::data_elements::CoreDataElement;
             use identity_codec::types::{DecodedDeviceInfo, DecodedResult, DeviceUniqueId};
-            use identity_common::definitions::{FormFactor, VisibilityScope};
             use identity_manager::types::StableDeviceId;
+            use unified_protocol_common::{FormFactor, VisibilityScope};
 
             // Choose ID based on first byte of content
             let id_byte = data.first().cloned().unwrap_or(1);
@@ -450,7 +450,7 @@ impl BetoCoreService {
                     device_image_url: None,
                     form_factor: FormFactor::Phone,
                     identity_handle: None,
-                    visibility_scope: VisibilityScope::Public,
+                    visibility_scope: VisibilityScope::Everyone,
                     data_elements: vec![CoreDataElement::ServiceIds(vec![crate::ServiceId::from(
                         1,
                     )])],
@@ -635,7 +635,7 @@ impl BetoCoreClient for BetoCoreClientImpl {
 #[cfg(feature = "encrypted_identity")]
 pub fn register_identity_provider(
     provider: Box<dyn identity_provider::api::IdentityProvider>,
-    config: identity_common::definitions::IdentityProviderConfig,
+    config: identity_manager::types::IdentityProviderConfig,
 ) {
     #[allow(clippy::expect_used)]
     IDENTITY_MANAGER
@@ -656,7 +656,7 @@ pub async fn update_device_info(device_info: DeviceInfo) -> Result<(), BetoCoreE
 }
 
 #[allow(unused)]
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "test-util"))]
 pub fn create_service_for_testing(
     codec: Arc<dyn Codec>,
     ble_api: Arc<dyn BleApi>,
@@ -676,7 +676,7 @@ pub fn create_service_for_testing(
     create_service(dependencies)
 }
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "test-util"))]
 pub(crate) fn set_identity_manager(identity_manager: Arc<dyn IdentityManager>) {
     let _ = IDENTITY_MANAGER.set(identity_manager);
 }

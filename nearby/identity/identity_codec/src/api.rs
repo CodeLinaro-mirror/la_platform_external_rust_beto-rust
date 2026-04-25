@@ -25,11 +25,11 @@ use crate::{
     types::{AdvertisementServiceData, ContentTypeHint, DecodedResult, EncodingRequest},
 };
 use async_trait::async_trait;
-use identity_common::definitions::VisibilityScope;
 use identity_manager::{
     errors::IdentityManagerError,
     types::{BroadcastSessionId, IdentityHandle, StableDeviceId},
 };
+use unified_protocol_common::VisibilityScope;
 
 /// A Codec trait for encoding and decoding Unified Protocol advertisements.
 /// This trait supports the following advertisement formats:

@@ -33,7 +33,7 @@ use tokio::sync::Mutex as AsyncMutex;
 pub struct L2capSocket {
     reader: MediumReader,
     writer: MediumWriter,
-    #[cfg_attr(not(any(test, feature = "testing")), allow(dead_code))]
+    #[cfg_attr(not(any(test, feature = "test-util")), allow(dead_code))]
     connection: Box<dyn L2capConnection>,
 }
 

@@ -12,13 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::types::{DeviceInfo, IdentityProviderConfig};
 use crate::{
-    api::{Authentication, IdentityManager},
+    api::IdentityManager,
     credentials::{
         credential_manager::{CredentialManager, LocalDiscoveryCredentials},
         credential_manager_impl::CredentialManagerImpl,
     },
-    errors::{AuthenticationError, IdentityManagerError},
+    errors::IdentityManagerError,
     identity_storage::{
         create_preferences_manager, create_preferences_storage,
         credentials_database::{
@@ -34,9 +35,6 @@ use crate::{
 use async_trait::async_trait;
 use credential_proto::proto::DiscoveryCredential;
 use crypto_provider::{hkdf::Hkdf, CryptoProvider, CryptoRng};
-use identity_common::definitions::{
-    DeviceInfo, FormFactor, IdentityProviderConfig, ProviderName, VisibilityLevel, VisibilityScope,
-};
 use identity_provider::api::{IdentityProvider, IdentityProviderEvent};
 use std::sync::RwLock;
 use std::{collections::HashMap, marker::PhantomData, sync::Arc};
@@ -45,10 +43,11 @@ use tokio::{
     sync::{broadcast, mpsc, watch, Mutex},
     task::JoinHandle,
 };
+use unified_protocol_common::{FormFactor, ProviderName, VisibilityScope};
 
 pub(crate) struct IdentityManagerImpl<C: CryptoProvider> {
-    credential_manager: Arc<dyn CredentialManager + Send + Sync>,
-    providers: Arc<RwLock<HashMap<ProviderName, Arc<dyn IdentityProvider>>>>,
+    pub(crate) credential_manager: Arc<dyn CredentialManager + Send + Sync>,
+    pub(crate) providers: Arc<RwLock<HashMap<ProviderName, Arc<dyn IdentityProvider>>>>,
     provider_tasks: Arc<RwLock<HashMap<ProviderName, JoinHandle<()>>>>,
     preferences: Arc<Mutex<dyn PreferencesManager>>,
     preferences_reader: watch::Receiver<IdentityManagerPreferences>,
@@ -252,15 +251,15 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManagerImpl<C> {
 
     async fn execute_rotate_credentials(
         provider_name: ProviderName,
-        visibility_level: VisibilityLevel,
+        visibility_scope: VisibilityScope,
         providers: Arc<RwLock<HashMap<ProviderName, Arc<dyn IdentityProvider>>>>,
         preferences: Arc<Mutex<dyn PreferencesManager>>,
         credential_manager: Arc<dyn CredentialManager + Send + Sync>,
     ) -> Result<(), IdentityManagerError> {
-        log::info!("Rotating credentials for {provider_name:?} with {visibility_level:?}");
+        log::info!("Rotating credentials for {provider_name:?} with {visibility_scope:?}");
         let mut prefs_lock = preferences.lock().await;
 
-        if visibility_level == VisibilityLevel::SelfScope {
+        if visibility_scope == VisibilityScope::SelfScope {
             log::info!(
                 "Account has been opted out of cross-device settings, regenerating the device ID and rotating SELF scope credentials for all providers."
             );
@@ -273,16 +272,16 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManagerImpl<C> {
             #[allow(clippy::expect_used)]
             for name in providers.read().expect("RwLock for providers was poisoned").keys() {
                 let _ = credential_manager
-                    .wipeout_credentials(name, Some(VisibilityLevel::SelfScope))
+                    .wipeout_credentials(name, Some(VisibilityScope::SelfScope))
                     .map_err(|err| {
                         log::error!("Failed to wipeout credentials for {name:?} with: {err}.");
                     });
-                credential_manager.replenish_credentials(name, Some(VisibilityLevel::SelfScope))?;
+                credential_manager.replenish_credentials(name, Some(VisibilityScope::SelfScope))?;
             }
         } else {
-            // Regenerate credentials for provider + visibility level.
-            credential_manager.wipeout_credentials(&provider_name, Some(visibility_level))?;
-            credential_manager.replenish_credentials(&provider_name, Some(visibility_level))?;
+            // Regenerate credentials for provider + visibility scope.
+            credential_manager.wipeout_credentials(&provider_name, Some(visibility_scope))?;
+            credential_manager.replenish_credentials(&provider_name, Some(visibility_scope))?;
         }
         Ok(())
     }
@@ -311,16 +310,17 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManagerImpl<C> {
                         let task = tokio::spawn(async move {
                             let _ = _phantom_c;
                             // Convert the book to the format expected by the provider
-                            let discovery_credentials: HashMap<VisibilityLevel, Vec<DiscoveryCredential>> =
+                            let discovery_credentials: HashMap<VisibilityScope, Vec<DiscoveryCredential>> =
                                 local_credential_book
                                     .local_credentials()
                                     .iter()
                                     .filter_map(|(level_int, creds)| {
                                         let level = match level_int {
-                                            v if v == VisibilityLevel::SelfScope as i32 => VisibilityLevel::SelfScope,
-                                            v if v == VisibilityLevel::Family as i32 => VisibilityLevel::Family,
-                                            v if v == VisibilityLevel::Contact as i32 => VisibilityLevel::Contact,
-                                            v if v == VisibilityLevel::Public as i32 => VisibilityLevel::Public,
+                                            0 => VisibilityScope::SelfScope,
+                                            1 => VisibilityScope::Family,
+                                            2 => VisibilityScope::Organization,
+                                            3 => VisibilityScope::Contacts,
+                                            4 => VisibilityScope::Everyone,
                                             _ => return None,
                                         };
                                         Some((level, creds.converted_discovery_credentials().into_iter().map(|c| c.to_owned()).collect()))
@@ -403,10 +403,16 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManager for IdentityMana
                 let _ = provider_visibilities.insert(
                     config.provider_name.0.clone(),
                     config
-                        .visibility_levels
+                        .visibility_scopes
                         .iter()
-                        .filter(|v| **v != VisibilityLevel::Public)
-                        .map(|v| *v as i32)
+                        .filter(|v| **v != VisibilityScope::Everyone)
+                        .map(|v| match v {
+                            VisibilityScope::SelfScope => 0,
+                            VisibilityScope::Family => 1,
+                            VisibilityScope::Organization => 2,
+                            VisibilityScope::Contacts => 3,
+                            VisibilityScope::Everyone => 4,
+                        })
                         .collect(),
                 );
                 if let Err(err) = prefs_lock.set_provider_visibilities(provider_visibilities) {
@@ -519,7 +525,7 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManager for IdentityMana
 
     fn get_v0_broadcast_credential_with_salt(
         &self,
-        visibility: &identity_common::definitions::VisibilityLevel,
+        visibility: VisibilityScope,
     ) -> Result<
         (up_adv::credential::v0::V0BroadcastCredential, ldt_np_adv::V0Salt),
         crate::errors::CredentialsError,
@@ -529,7 +535,7 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManager for IdentityMana
 
     fn get_v1_broadcast_credentials(
         &self,
-        visibility: &identity_common::definitions::VisibilityScope,
+        visibility: &VisibilityScope,
     ) -> Result<Vec<up_adv::credential::v1::V1BroadcastCredential>, crate::errors::CredentialsError>
     {
         self.credential_manager.get_v1_broadcast_credentials(visibility)
@@ -588,22 +594,5 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManager for IdentityMana
         receiver.changed().await.map_err(|_| IdentityManagerError::ChannelDropped)?;
         let _ = receiver.borrow_and_update();
         Ok(())
-    }
-}
-
-#[async_trait]
-#[cfg(feature = "encrypted_identity")]
-impl<C: CryptoProvider + Send + Sync + 'static> Authentication for IdentityManagerImpl<C> {
-    fn sign(&self, handle: &IdentityHandle, data: &[u8]) -> Result<Vec<u8>, AuthenticationError> {
-        let providers_lock = self
-            .providers
-            .read()
-            .map_err(|_| AuthenticationError::AuthenticationSystemInternalError)?;
-
-        let provider = providers_lock
-            .get(&handle.provider_name)
-            .ok_or(AuthenticationError::ProviderNotFound)?;
-
-        provider.sign(handle.credential_id, data).map_err(|_| AuthenticationError::SignatureFailure)
     }
 }

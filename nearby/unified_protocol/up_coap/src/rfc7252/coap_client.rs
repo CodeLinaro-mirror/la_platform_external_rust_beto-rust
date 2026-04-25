@@ -33,16 +33,16 @@ const MAX_PENDING_EVENT: usize = 100;
 pub struct UpCoapClient {
     next_token_id: AtomicU32,
     inner: AsyncMutex<CoAPClient<OscoreLayer>>,
-    event_receiver: Arc<AsyncMutex<Receiver<CoapEvent>>>,
+    event_receiver: Arc<AsyncMutex<Receiver<CoapClientEvent>>>,
     uuid: Uuid,
 }
 
 impl UpCoapClient {
     /// To create a CoapClient
     pub async fn new(transport: Box<dyn Transport>, role: Role) -> Result<UpCoapClient, String> {
-        let (event_sender, event_receiver) = mpsc::channel::<CoapEvent>(MAX_PENDING_EVENT);
+        let (event_sender, event_receiver) = mpsc::channel::<CoapClientEvent>(MAX_PENDING_EVENT);
         let uuid = Uuid::new_v4();
-        let oscore = OscoreLayer::new(transport, role, event_sender.clone(), uuid, None);
+        let oscore = OscoreLayer::new(transport, role, uuid, None);
         let mut inner_client = CoAPClient::from_transport(oscore);
         // Set block-wise
         match role {
@@ -72,12 +72,12 @@ impl UpCoapClient {
 
     async fn register_control_message_observer(
         &self,
-        event_sender: Sender<CoapEvent>,
+        event_sender: Sender<CoapClientEvent>,
     ) -> Result<tokio::sync::oneshot::Sender<ObserveMessage>, String> {
-        let uuid = self.uuid;
+        let _uuid = self.uuid;
         let handler = move |m: Packet| {
             if !m.payload.is_empty() {
-                let event = CoapEvent::OnControlMessage { id: uuid, message: m.payload };
+                let event = CoapClientEvent::OnControlMessage(m.payload);
                 let es = event_sender.clone();
                 let _handle = tokio::spawn(async move {
                     let _ = es.send(event).await;
@@ -147,8 +147,17 @@ impl CoapClient for UpCoapClient {
         }
     }
 
-    async fn event(&self) -> Option<CoapEvent> {
+    async fn next_event(&self) -> Option<CoapClientEvent> {
         self.event_receiver.lock().await.recv().await
+    }
+
+    async fn export_tls_keying_material(
+        &self,
+        _out_len: usize,
+        _label: &str,
+    ) -> Result<Vec<u8>, String> {
+        // TODO: implement export_tls_keying_material
+        Ok(vec![])
     }
 }
 

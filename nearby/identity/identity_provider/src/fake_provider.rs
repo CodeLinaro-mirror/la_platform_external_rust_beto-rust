@@ -15,16 +15,16 @@
 use crate::api::{IdentityProvider, IdentityProviderError, IdentityProviderEvent};
 use async_trait::async_trait;
 use credential_proto::proto::DiscoveryCredential;
-use identity_common::definitions::VisibilityLevel;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
+use unified_protocol_common::VisibilityScope;
 
 /// A fake implementation of `IdentityProvider` for testing purposes.
 #[derive(Default, Clone)]
 pub struct FakeIdentityProvider {
     event_sender: Arc<Mutex<Option<mpsc::Sender<IdentityProviderEvent>>>>,
-    local_credentials: Arc<Mutex<HashMap<VisibilityLevel, Vec<DiscoveryCredential>>>>,
+    local_credentials: Arc<Mutex<HashMap<VisibilityScope, Vec<DiscoveryCredential>>>>,
 }
 
 impl FakeIdentityProvider {
@@ -46,7 +46,7 @@ impl FakeIdentityProvider {
 
     /// Retrieves the local credentials that were last sent to this provider.
     #[allow(clippy::unwrap_used)]
-    pub fn get_local_credentials(&self) -> HashMap<VisibilityLevel, Vec<DiscoveryCredential>> {
+    pub fn get_local_credentials(&self) -> HashMap<VisibilityScope, Vec<DiscoveryCredential>> {
         self.local_credentials.lock().unwrap().clone()
     }
 }
@@ -69,7 +69,7 @@ impl IdentityProvider for FakeIdentityProvider {
     #[allow(clippy::unwrap_used)]
     async fn update_local_discovery_credentials(
         &self,
-        local_discovery_credentials: HashMap<VisibilityLevel, Vec<DiscoveryCredential>>,
+        local_discovery_credentials: HashMap<VisibilityScope, Vec<DiscoveryCredential>>,
     ) {
         *self.local_credentials.lock().unwrap() = local_discovery_credentials;
     }

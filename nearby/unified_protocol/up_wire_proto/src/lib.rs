@@ -38,12 +38,12 @@
     clippy::unnecessary_fallible_conversions,
     clippy::needless_borrow
 )]
-#[cfg(not(feature = "blaze"))]
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/protobuf_generated/generated.rs"));
 }
 
-#[cfg(feature = "blaze")]
+#[cfg(any(feature = "blaze", feature = "soong"))]
 pub mod proto {
     pub use up_wire_rust_proto::*;
 }

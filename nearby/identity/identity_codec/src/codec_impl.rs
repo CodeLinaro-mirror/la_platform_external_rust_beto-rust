@@ -27,7 +27,6 @@ use crate::{
 };
 use async_trait::async_trait;
 use crypto_provider::{CryptoProvider, CryptoRng};
-use identity_common::definitions::{VisibilityLevel, VisibilityScope};
 use identity_manager::{
     api::IdentityManager,
     errors::IdentityManagerError,
@@ -37,7 +36,7 @@ use identity_manager::{
 use std::collections::HashSet;
 use std::marker::PhantomData;
 use std::sync::{Arc, RwLock};
-use unified_protocol_common::ServiceId;
+use unified_protocol_common::{ServiceId, VisibilityScope};
 
 pub(crate) struct CodecImpl<C: CryptoProvider> {
     pub(crate) identity_manager: Arc<dyn IdentityManager>,
@@ -68,7 +67,7 @@ where
     ) -> Result<AdvertisementServiceData, EncodingWithVisibilityError> {
         match request {
             EncodingRequest::V0 { visibility, data_elements } => match visibility {
-                VisibilityLevel::Public => self.encode_v0_plaintext(data_elements),
+                VisibilityScope::Everyone => self.encode_v0_plaintext(data_elements),
                 _ => self.encode_v0_encrypted(visibility, data_elements),
             },
             EncodingRequest::V1 { data_elements } => self.encode_v1(data_elements),
@@ -140,7 +139,7 @@ where
     ) -> Result<AdvertisementServiceData, EncodingWithVisibilityError> {
         match request {
             EncodingRequest::V0 { visibility, data_elements } => match visibility {
-                VisibilityLevel::Public => self.encode_v0_plaintext(data_elements),
+                VisibilityScope::Everyone => self.encode_v0_plaintext(data_elements),
                 _ => Err(EncodingWithVisibilityError::UnsupportedApiRequest),
             },
             EncodingRequest::V1 { data_elements } => self.encode_v1_public_only(data_elements),

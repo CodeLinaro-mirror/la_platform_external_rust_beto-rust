@@ -197,6 +197,8 @@ pub struct AdvertisingRequestFfi {
     pub priority: AdvertisePriorityFfi,
     /// Legacy or extended advertising
     pub legacy: bool,
+    /// Whether the advertisement should be connectable.
+    pub is_connectable: bool,
 }
 
 /// Defines the transmission power level for a BLE advertisement.
@@ -284,6 +286,7 @@ impl TryFrom<AdvertiseRequest> for AdvertisingRequestFfi {
             data,
             priority,
             legacy: !value.is_extended_adv,
+            is_connectable: value.is_connectable,
         })
     }
 }
@@ -656,4 +659,90 @@ pub trait GattServerFfi: Send + Sync + std::fmt::Debug {
 
     /// Gets the list of services hosted by this server.
     fn get_services(&self) -> Result<Vec<GattServiceFfi>, GattErrorFfi>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::uuids::{BleUuid, BleUuidType, TypedBleUuid};
+    use crate::api::{EncodingType, ScanFilter};
+    use std::collections::HashMap;
+
+    #[test]
+    fn test_scan_priority_conversion() {
+        assert_eq!(ScanPriorityFfi::from(ScanPriority::LowLatency), ScanPriorityFfi::LowLatency);
+        assert_eq!(ScanPriorityFfi::from(ScanPriority::Balanced), ScanPriorityFfi::Balanced);
+        assert_eq!(ScanPriorityFfi::from(ScanPriority::LowPower), ScanPriorityFfi::LowPower);
+        assert_eq!(ScanPriorityFfi::from(ScanPriority::Passive), ScanPriorityFfi::Passive);
+    }
+
+    #[test]
+    fn test_scan_request_conversion() {
+        let uuid = BleUuid::Uuid16([0x12, 0x34]);
+        let scan_request = ScanRequest {
+            scan_filter: ScanFilter {
+                uuid: TypedBleUuid { uuid, uuid_type: BleUuidType::ServiceDataUuid },
+                allow_extended_adv: true,
+            },
+            scan_priority: ScanPriority::Balanced,
+        };
+
+        let ffi_request = ScanRequestFfi::from(scan_request);
+        assert_eq!(ffi_request.filter_uuid, vec![0x12, 0x34]);
+        assert_eq!(ffi_request.priority, ScanPriorityFfi::Balanced);
+    }
+
+    #[test]
+    fn test_advertise_request_conversion() {
+        let uuid = BleUuid::Uuid16([0xFE, 0x2C]);
+        let data = vec![1, 2, 3, 4];
+        let request = AdvertiseRequest {
+            priority: AdvertisePriority::LowPower,
+            is_extended_adv: true,
+            data: HashMap::from([(uuid, data.clone())]),
+            encoding_type: EncodingType::Base64,
+            is_connectable: true,
+        };
+
+        let ffi_request = AdvertisingRequestFfi::try_from(request).unwrap();
+        assert_eq!(ffi_request.service_uuid, vec![0xFE, 0x2C]);
+        assert_eq!(ffi_request.data, data);
+        assert_eq!(ffi_request.priority, AdvertisePriorityFfi::LowPower);
+        assert!(!ffi_request.legacy);
+        assert!(ffi_request.is_connectable);
+    }
+
+    #[test]
+    fn test_advertise_request_conversion_legacy() {
+        let uuid = BleUuid::Uuid32([0x12, 0x34, 0x56, 0x78]);
+        let data = vec![5, 6, 7];
+        let request = AdvertiseRequest {
+            priority: AdvertisePriority::LowLatency,
+            is_extended_adv: false,
+            data: HashMap::from([(uuid, data.clone())]),
+            encoding_type: EncodingType::Base85,
+            is_connectable: false,
+        };
+
+        let ffi_request = AdvertisingRequestFfi::try_from(request).unwrap();
+        assert_eq!(ffi_request.service_uuid, vec![0x12, 0x34, 0x56, 0x78]);
+        assert_eq!(ffi_request.data, data);
+        assert_eq!(ffi_request.priority, AdvertisePriorityFfi::LowLatency);
+        assert!(ffi_request.legacy);
+        assert!(!ffi_request.is_connectable);
+    }
+
+    #[test]
+    fn test_advertise_request_conversion_empty_data_fails() {
+        let request = AdvertiseRequest {
+            priority: AdvertisePriority::Balanced,
+            is_extended_adv: false,
+            data: HashMap::new(),
+            encoding_type: EncodingType::Base64,
+            is_connectable: false,
+        };
+
+        let result = AdvertisingRequestFfi::try_from(request);
+        assert!(result.is_err());
+    }
 }

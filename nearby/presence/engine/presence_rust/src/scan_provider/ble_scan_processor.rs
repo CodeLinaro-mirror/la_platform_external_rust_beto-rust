@@ -173,6 +173,7 @@ mod tests {
     use ble::api::identifier::Identifier;
     use ble::api::BleResult;
     use std::collections::HashMap;
+    use std::hash::{DefaultHasher, Hash, Hasher};
 
     #[test]
     fn from_ble_result_to_scan_id() {
@@ -180,6 +181,10 @@ mod tests {
         ble_result.identifier = Identifier::new(PRESENCE_UUID.to_uuid().unwrap());
         ble_result.data = HashMap::from([(PRESENCE_UUID, vec![1, 2, 3])]);
         let scan_id: ScanId = (&ble_result).into();
-        assert_eq!(scan_id, ScanId { id: 10434871681931341506 });
+
+        let mut expected_hasher = DefaultHasher::new();
+        ble_result.identifier.hash(&mut expected_hasher);
+        ble_result.data.get(&PRESENCE_UUID).unwrap().hash(&mut expected_hasher);
+        assert_eq!(scan_id, ScanId { id: expected_hasher.finish() });
     }
 }

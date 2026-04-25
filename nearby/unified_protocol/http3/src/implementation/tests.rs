@@ -22,8 +22,6 @@
 
 mod test_utils;
 
-#[cfg(feature = "api_v1")]
-mod integration_tests;
+mod integration_tests_v1;
 
-#[cfg(feature = "api_v2")]
 mod integration_tests_v2;

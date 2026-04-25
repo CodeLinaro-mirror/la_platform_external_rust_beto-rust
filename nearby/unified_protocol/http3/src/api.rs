@@ -20,6 +20,9 @@
 //
 //
 
+pub mod v1;
+pub mod v2;
+
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::fmt;
@@ -117,129 +120,7 @@ impl<R: AsyncRead + Unpin, F: FnMut(u64) + Unpin> AsyncRead for ProgressReader<R
 }
 
 /// The authentication mode for the HTTP/3 connection.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AuthMode {
-    /// Raw Public Key authentication.
-    RawPublicKey {},
-    /// Pre-Shared Key authentication.
-    PreSharedKey {
-        /// The seed used to derive the PSK and its identity hint via HKDF.
-        key_seed: Vec<u8>,
-    },
-    /// Unauthenticated connection (still provides TLS keying material).
-    Unauthenticated,
-}
-
-/// A trait for an HTTP/3 client.
-#[async_trait]
-pub trait Http3Client: Send + Sync {
-    /// Retrieves the next connection event from the stream.
-    #[cfg(feature = "api_v1")]
-    async fn event(&self) -> Option<Http3ConnectionEvent>;
-    /// Sends an HTTP request.
-    ///
-    /// This method returns immediately after the request headers are sent. If the request
-    /// contains a body, the body is streamed in the background.
-    ///
-    /// # Arguments
-    ///
-    /// * `request` - The HTTP request to send.
-    ///
-    /// # Returns
-    ///
-    /// * `Result<u64, Http3Error>` - The stream ID used for the request on success, or an error.
-    #[cfg(feature = "api_v1")]
-    async fn request(&self, request: HttpRequest) -> Result<u64, Http3Error>;
-    /// Sends a control message to the peer.
-    async fn send_control_message(&self, message: &[u8]) -> Result<(), Http3Error>;
-    /// Closes the connection.
-    ///
-    /// # Arguments
-    ///
-    /// * `reason` - An optional human-readable reason for the closure.
-    async fn close(&self, reason: Option<&[u8]>) -> Result<(), Http3Error>;
-    /// Connects to the server.
-    #[cfg(feature = "api_v2")]
-    async fn connect(&self) -> Result<(), Http3Error>;
-    /// Sends a request.
-    ///
-    /// If the returned `Future` is dropped before completion, the underlying stream is
-    /// canceled (e.g., via `STOP_SENDING` or `RESET_STREAM`).
-    #[cfg(feature = "api_v2")]
-    async fn send_request(&self, request: HttpRequest) -> Result<HttpResponse, Http3Error>;
-    /// Receives an event.
-    ///
-    /// **Warning**: This method must be polled concurrently with other operations
-    /// (e.g., using `tokio::spawn` or `tokio::select!`). The underlying connection worker
-    /// has bounded channels for events. Failing to poll this method can result in channel
-    /// backpressure, which will deadlock the connection worker and block all other
-    /// operations (like processing incoming responses or new requests).
-    #[cfg(feature = "api_v2")]
-    async fn next_event(&self) -> Option<Http3ClientEvent>;
-    /// Exports TLS keying material.
-    async fn export_tls_keying_material(
-        &self,
-        out_len: usize,
-        label: &str,
-    ) -> Result<Vec<u8>, Http3Error>;
-}
-
-/// A trait for an HTTP/3 server.
-#[async_trait]
-pub trait Http3Server: Send + Sync {
-    /// Retrieves the next connection event from the stream.
-    #[cfg(feature = "api_v1")]
-    async fn event(&self) -> Option<Http3ConnectionEvent>;
-    /// Sends an HTTP response.
-    ///
-    /// This method returns immediately after the response headers are sent. If the response
-    /// contains a body, the body is streamed in the background.
-    ///
-    /// # Arguments
-    ///
-    /// * `peer_info` - Information about the peer to send the response to.
-    /// * `stream_id` - The ID of the stream to send the response on.
-    /// * `response` - The HTTP response to send.
-    ///
-    /// # Returns
-    ///
-    /// * `Result<(), Http3Error>` - Ok on success, or an error.
-    #[cfg(feature = "api_v1")]
-    async fn send_response(
-        &self,
-        peer_info: PeerInfo,
-        stream_id: u64,
-        response: HttpResponse,
-    ) -> Result<(), Http3Error>;
-    /// Sends a control message to the peer.
-    async fn send_control_message(
-        &self,
-        peer_info: PeerInfo,
-        message: &[u8],
-    ) -> Result<(), Http3Error>;
-    /// Closes all active connections.
-    ///
-    /// # Arguments
-    ///
-    /// * `reason` - An optional human-readable reason for the closure.
-    async fn close(&self, reason: Option<&[u8]>) -> Result<(), Http3Error>;
-
-    /// Receives an event.
-    ///
-    /// **Warning**: Similar to `Http3Client::next_event`, this method must be polled
-    /// concurrently to avoid deadlocks in the server's connection worker.
-    #[cfg(feature = "api_v2")]
-    async fn next_event(&self) -> Option<Http3ServerEvent>;
-
-    /// Exports TLS keying material.
-    #[cfg(feature = "api_v1")]
-    async fn export_tls_keying_material(
-        &self,
-        peer_info: PeerInfo,
-        out_len: usize,
-        label: &str,
-    ) -> Result<Vec<u8>, Http3Error>;
-}
+pub use unified_protocol_common::AuthMode;
 
 /// Events reported from HTTP/3 server and client.
 #[derive(Debug)]
@@ -297,79 +178,6 @@ pub enum Http3ConnectionEvent {
         /// The reason for the disconnection, if available.
         reason: Option<Vec<u8>>,
     },
-}
-
-/// An event for the HTTP/3 client.
-#[cfg(feature = "api_v2")]
-pub enum Http3ClientEvent {
-    /// The client is disconnected.
-    OnDisconnected {
-        /// Reason for disconnection.
-        reason: Option<Vec<u8>>,
-    },
-    /// A control message was received.
-    OnControlMessageReceived(Vec<u8>),
-}
-
-/// An event for the HTTP/3 server.
-#[cfg(feature = "api_v2")]
-pub enum Http3ServerEvent {
-    /// A new QUIC connection is established.
-    OnPeerConnected {
-        /// Similar to ServerSession, for a connection to a HTTP3 client.
-        peer_connection: Box<dyn PeerConnection>,
-    },
-    /// The QUIC connection is closed.
-    OnPeerDisconnected {
-        /// Information about the peer that disconnected.
-        peer_info: PeerInfo,
-        /// The reason the peer disconnected.
-        reason: Option<Vec<u8>>,
-    },
-    // TODO: WebTransport events
-}
-
-/// A trait for a peer connection.
-#[cfg(feature = "api_v2")]
-#[async_trait]
-pub trait PeerConnection: Send + Sync {
-    /// Gets information about the peer.
-    fn peer_info(&self) -> &PeerInfo;
-    /// Receives an event.
-    ///
-    /// **Warning**: Like `Http3Client::next_event`, this method must be polled concurrently
-    /// with other operations to avoid blocking the connection worker via channel backpressure.
-    async fn next_event(&self) -> Option<PeerConnectionEvent>;
-    /// Sends a control message.
-    async fn send_control_message(&self, message: &[u8]) -> Result<(), Http3Error>;
-    /// Exports TLS keying material.
-    async fn export_tls_keying_material(
-        &self,
-        out_len: usize,
-        label: &str,
-    ) -> Result<Vec<u8>, Http3Error>;
-}
-
-/// An event for the peer connection.
-#[cfg(feature = "api_v2")]
-pub enum PeerConnectionEvent {
-    /// An incoming HTTP request.
-    Request {
-        /// The received HTTP request.
-        request: HttpRequest,
-        /// The handler to send an HTTP response back to the client.
-        responder: Box<dyn HttpResponder>,
-    },
-    /// A control message was received.
-    ControlMessageReceived(Vec<u8>),
-}
-
-/// A handler for sending an HTTP response back to the client.
-#[cfg(feature = "api_v2")]
-#[async_trait]
-pub trait HttpResponder: Send + Sync {
-    /// Sends an HTTP response back to the client.
-    async fn respond(self: Box<Self>, response: HttpResponse) -> Result<(), Http3Error>;
 }
 
 /// Information about the peer.

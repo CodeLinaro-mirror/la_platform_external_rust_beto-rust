@@ -28,16 +28,17 @@ use crate::{
         credential_manager_impl::{CredentialManagerImpl, EXPECTED_NUM_LOCAL_CREDENTIALS},
     },
     identity_storage::{credentials_database::CredentialsDatabase, PreferencesManager},
+    types::IdentityHandle,
 };
 use chrono::Utc;
 use credential_proto::proto::{
     BroadcastCredential, BroadcastCredentials, DiscoveryCredential, LocalCredentialBook,
-    RemoteCredentialBook, VisibilityLevel as ProtoVisibilityLevel,
-    VisibilityScope as ProtoVisibilityScope,
+    RemoteCredentialBook, VisibilityScope as ProtoVisibilityScope,
 };
 use crypto_provider_default::CryptoProviderImpl;
-use identity_common::definitions::{ProviderName, VisibilityLevel, VisibilityScope};
 use ldt_np_adv::{V0_IDENTITY_TOKEN_LEN, V0_SALT_LEN};
+use unified_protocol_common::{ProviderName, VisibilityScope};
+
 use rstest::*;
 use serial_test::serial;
 use std::{collections::HashMap, sync::Arc};
@@ -91,6 +92,7 @@ fn create_fake_credential_pair(
     broadcast_credential.set_credential_version(3);
 
     let mut discovery_credential = DiscoveryCredential::new();
+    discovery_credential.set_id(1);
     discovery_credential.set_identity_token_hmac_key_v0([1; 32].to_vec());
     discovery_credential.set_encrypted_metadata_bytes_v0(b"v0_meta".to_vec());
     discovery_credential.set_identity_token_short_salt_adv_hmac_key_v1([2; 32].to_vec());
@@ -107,7 +109,7 @@ fn assert_creds_eq<T: std::fmt::Debug>(left: &[T], right: &[T]) {
 
 fn mock_remote_credentials(
     key_seed: [u8; 32],
-    level: ProtoVisibilityLevel,
+    scope: ProtoVisibilityScope,
     id: i64,
 ) -> [DiscoveryCredential; 1] {
     let (
@@ -116,22 +118,22 @@ fn mock_remote_credentials(
         identity_token_short_salt_adv_hmac_key_v1,
         identity_token_extended_salt_adv_hmac_key_v1,
         encrypted_metadata_bytes_v1,
-    ) = match level {
-        ProtoVisibilityLevel::SelfGroup => (
+    ) = match scope {
+        ProtoVisibilityScope::SelfGroup => (
             [1; 32].to_vec(),
             b"v0_meta".to_vec(),
             [2; 32].to_vec(),
             [3; 32].to_vec(),
             b"v1_meta".to_vec(),
         ),
-        ProtoVisibilityLevel::ContactsGroup => (
+        ProtoVisibilityScope::ContactsGroup => (
             [11; 32].to_vec(),
             b"v0_contact_meta".to_vec(),
             [12; 32].to_vec(),
             [13; 32].to_vec(),
             b"v1_contact_meta".to_vec(),
         ),
-        _ => panic!("unsupported visibility level for mock"),
+        _ => panic!("unsupported visibility scope for mock"),
     };
     let mut cred = DiscoveryCredential::new();
     cred.set_id(id);
@@ -143,9 +145,8 @@ fn mock_remote_credentials(
         identity_token_extended_salt_adv_hmac_key_v1,
     );
     cred.set_encrypted_metadata_bytes_v1(encrypted_metadata_bytes_v1);
+    cred.set_connection_signature_verification_key(vec![4; 32]);
 
-    let mut scope = ProtoVisibilityScope::new();
-    scope.set_level(level);
     cred.set_visibility_scope(scope);
 
     [cred]
@@ -172,17 +173,13 @@ impl TestEnv {
             create_fake_credential_pair(now, now + 1000 * 60 * 60 * 24);
         self_broadcast_cred.set_key_seed(self_key_seed().to_vec());
         self_discovery_cred.set_key_seed(self_key_seed().to_vec());
-        let mut scope = ProtoVisibilityScope::new();
-        scope.set_level(ProtoVisibilityLevel::SelfGroup);
-        self_discovery_cred.set_visibility_scope(scope);
+        self_discovery_cred.set_visibility_scope(ProtoVisibilityScope::SelfGroup);
         let mut contacts_broadcast_cred = self_broadcast_cred.clone();
         let mut contacts_discovery_cred = self_discovery_cred.clone();
         contacts_broadcast_cred.set_key_seed(contacts_key_seed().to_vec());
         contacts_discovery_cred.set_key_seed(contacts_key_seed().to_vec());
 
-        let mut contacts_scope = ProtoVisibilityScope::new();
-        contacts_scope.set_level(ProtoVisibilityLevel::ContactsGroup);
-        contacts_discovery_cred.set_visibility_scope(contacts_scope);
+        contacts_discovery_cred.set_visibility_scope(ProtoVisibilityScope::ContactsGroup);
 
         // Add local creds to default provider.
         let mut default_local_book = LocalCredentialBook::new();
@@ -192,14 +189,14 @@ impl TestEnv {
         self_creds.converted_discovery_credentials_mut().push(self_discovery_cred.clone());
         let _ = default_local_book
             .local_credentials_mut()
-            .insert(VisibilityLevel::SelfScope as i32, self_creds);
+            .insert(i32::from(ProtoVisibilityScope::SelfGroup), self_creds);
 
         let mut contact_creds = BroadcastCredentials::new();
         contact_creds.broadcast_credentials_mut().push(contacts_broadcast_cred);
         contact_creds.converted_discovery_credentials_mut().push(contacts_discovery_cred);
         let _ = default_local_book
             .local_credentials_mut()
-            .insert(VisibilityLevel::Contact as i32, contact_creds);
+            .insert(i32::from(ProtoVisibilityScope::ContactsGroup), contact_creds);
         credentials_storage
             .insert_local_credentials(&mock_default_provider(), default_local_book)
             .unwrap();
@@ -211,7 +208,7 @@ impl TestEnv {
         p2_self_creds.converted_discovery_credentials_mut().push(self_discovery_cred.clone());
         let _ = provider2_local_book
             .local_credentials_mut()
-            .insert(VisibilityLevel::SelfScope as i32, p2_self_creds);
+            .insert(i32::from(ProtoVisibilityScope::SelfGroup), p2_self_creds);
 
         credentials_storage
             .insert_local_credentials(&mock_provider2(), provider2_local_book)
@@ -221,12 +218,12 @@ impl TestEnv {
         let mut default_remote_book = RemoteCredentialBook::new();
         default_remote_book.self_remote_credentials_mut().extend(mock_remote_credentials(
             self_remote_key_seed1(),
-            ProtoVisibilityLevel::SelfGroup,
+            ProtoVisibilityScope::SelfGroup,
             1,
         ));
         default_remote_book.contacts_remote_credentials_mut().extend(mock_remote_credentials(
             contacts_remote_key_seed1(),
-            ProtoVisibilityLevel::ContactsGroup,
+            ProtoVisibilityScope::ContactsGroup,
             2,
         ));
         credentials_storage
@@ -236,12 +233,12 @@ impl TestEnv {
         let mut provider2_remote_book = RemoteCredentialBook::new();
         provider2_remote_book.self_remote_credentials_mut().extend(mock_remote_credentials(
             self_remote_key_seed2(),
-            ProtoVisibilityLevel::SelfGroup,
+            ProtoVisibilityScope::SelfGroup,
             3,
         ));
         provider2_remote_book.contacts_remote_credentials_mut().extend(mock_remote_credentials(
             contacts_remote_key_seed2(),
-            ProtoVisibilityLevel::ContactsGroup,
+            ProtoVisibilityScope::ContactsGroup,
             4,
         ));
         credentials_storage
@@ -251,11 +248,17 @@ impl TestEnv {
         let mut provider_visibilities = HashMap::new();
         let _ = provider_visibilities.insert(
             mock_default_provider().0,
-            vec![VisibilityLevel::SelfScope as i32, VisibilityLevel::Contact as i32],
+            vec![
+                i32::from(ProtoVisibilityScope::SelfGroup),
+                i32::from(ProtoVisibilityScope::ContactsGroup),
+            ],
         );
         let _ = provider_visibilities.insert(
             mock_provider2().0,
-            vec![VisibilityLevel::SelfScope as i32, VisibilityLevel::Contact as i32],
+            vec![
+                i32::from(ProtoVisibilityScope::SelfGroup),
+                i32::from(ProtoVisibilityScope::ContactsGroup),
+            ],
         );
         let mut preferences = FakePreferencesManager::default();
         let _ = preferences.set_provider_visibilities(provider_visibilities);
@@ -294,8 +297,8 @@ fn test_env() -> TestEnv {
 #[tokio::test]
 #[serial]
 async fn test_get_v0_broadcast_credential(test_env: TestEnv) {
-    let visibility_level = VisibilityLevel::SelfScope;
-    let result = test_env.manager.get_v0_broadcast_credential_with_salt(&visibility_level);
+    let visibility_scope = VisibilityScope::SelfScope;
+    let result = test_env.manager.get_v0_broadcast_credential_with_salt(visibility_scope);
     assert!(result.is_ok(), "expected OK, got {result:?}");
     assert_eq!(result.as_ref().unwrap().0.key_seed, self_key_seed());
     assert_eq!(result.as_ref().unwrap().0.identity_token.as_slice(), &[101; V0_IDENTITY_TOKEN_LEN]);
@@ -307,13 +310,23 @@ async fn test_get_v0_broadcast_credential(test_env: TestEnv) {
 #[serial]
 #[ignore]
 // TODO: will enable after bazel files are set up.
-async fn test_get_v1_broadcast_credential(test_env: TestEnv) {
-    let visibility_scope: VisibilityScope =
-        VisibilityScope::SelfScope { provider: Some(mock_default_provider().clone().0) };
-    let creds = test_env.manager.get_v1_broadcast_credentials(&visibility_scope).unwrap();
-    let cred = creds.first().unwrap();
-    assert_eq!(cred.key_seed, self_key_seed());
-    assert_eq!(cred.identity_token.as_slice(), &[2; V1_IDENTITY_TOKEN_LEN]);
+async fn test_get_v1_broadcast_credentials(test_env: TestEnv) {
+    let cred = test_env.manager.get_v1_broadcast_credentials(&VisibilityScope::SelfScope);
+    assert_eq!(cred.as_ref().unwrap().first().unwrap().key_seed, self_key_seed());
+    assert_eq!(
+        cred.as_ref().unwrap().first().unwrap().identity_token.as_slice(),
+        &[2; V1_IDENTITY_TOKEN_LEN]
+    );
+}
+
+#[rstest]
+#[tokio::test]
+#[serial]
+async fn test_get_active_local_public_key(test_env: TestEnv) {
+    let provider_name = mock_default_provider();
+    let visibility_scope = VisibilityScope::SelfScope;
+    let result = test_env.manager.get_active_local_public_key(&provider_name, visibility_scope);
+    assert!(result.is_ok(), "expected OK, got {result:?}");
 }
 
 #[rstest]
@@ -367,11 +380,11 @@ async fn test_update_remote_credentials_invalidates_cache(test_env: TestEnv) {
     let book1 = test_env.manager.get_private_group_discovery_credential_book().unwrap();
 
     let mut new_creds =
-        mock_remote_credentials(self_remote_key_seed1(), ProtoVisibilityLevel::SelfGroup, 5)
+        mock_remote_credentials(self_remote_key_seed1(), ProtoVisibilityScope::SelfGroup, 5)
             .to_vec();
     new_creds.extend_from_slice(&mock_remote_credentials(
         contacts_remote_key_seed1(),
-        ProtoVisibilityLevel::ContactsGroup,
+        ProtoVisibilityScope::ContactsGroup,
         6,
     ));
 
@@ -390,7 +403,7 @@ async fn test_update_remote_credentials_invalidates_cache(test_env: TestEnv) {
         test_env.credentials_storage.get_remote_credentials(&mock_default_provider()).unwrap();
     assert_creds_eq(
         &remote_creds.self_remote_credentials().iter().map(|c| c.to_owned()).collect::<Vec<_>>(),
-        &mock_remote_credentials(self_remote_key_seed1(), ProtoVisibilityLevel::SelfGroup, 5)[..],
+        &mock_remote_credentials(self_remote_key_seed1(), ProtoVisibilityScope::SelfGroup, 5)[..],
     );
     assert_creds_eq(
         &remote_creds
@@ -400,7 +413,7 @@ async fn test_update_remote_credentials_invalidates_cache(test_env: TestEnv) {
             .collect::<Vec<_>>(),
         &mock_remote_credentials(
             contacts_remote_key_seed1(),
-            ProtoVisibilityLevel::ContactsGroup,
+            ProtoVisibilityScope::ContactsGroup,
             6,
         )[..],
     );
@@ -441,10 +454,12 @@ async fn test_replenish_credentials_from_wiped_out_state_succeeds(test_env: Test
     let final_creds =
         test_env.credentials_storage.get_local_credentials(&mock_default_provider()).unwrap();
     let self_creds =
-        final_creds.local_credentials().get(VisibilityLevel::SelfScope as i32).unwrap();
+        final_creds.local_credentials().get(i32::from(ProtoVisibilityScope::SelfGroup)).unwrap();
     assert_eq!(self_creds.broadcast_credentials().len(), EXPECTED_NUM_LOCAL_CREDENTIALS);
-    let acquainted_creds =
-        final_creds.local_credentials().get(VisibilityLevel::Contact as i32).unwrap();
+    let acquainted_creds = final_creds
+        .local_credentials()
+        .get(i32::from(ProtoVisibilityScope::ContactsGroup))
+        .unwrap();
     assert_eq!(acquainted_creds.broadcast_credentials().len(), EXPECTED_NUM_LOCAL_CREDENTIALS);
 }
 
@@ -470,7 +485,7 @@ async fn test_credential_generation_triggers_local_credentials_changed_event(
             .0
              .1
             .local_credentials()
-            .get(VisibilityLevel::SelfScope as i32)
+            .get(i32::from(ProtoVisibilityScope::SelfGroup))
             .unwrap()
             .broadcast_credentials()
             .len(),
@@ -481,7 +496,7 @@ async fn test_credential_generation_triggers_local_credentials_changed_event(
             .0
              .1
             .local_credentials()
-            .get(VisibilityLevel::Contact as i32)
+            .get(i32::from(ProtoVisibilityScope::ContactsGroup))
             .unwrap()
             .broadcast_credentials()
             .len(),
@@ -517,12 +532,12 @@ async fn test_replenish_credentials_with_existing_not_expired(mut test_env: Test
     let mut self_bc = BroadcastCredentials::new();
     self_bc.broadcast_credentials_mut().extend(self_broadcast_credentials.clone());
     self_bc.converted_discovery_credentials_mut().extend(self_discovery_credentials);
-    let _ = local_creds.insert(VisibilityLevel::SelfScope as i32, self_bc);
+    let _ = local_creds.insert(i32::from(ProtoVisibilityScope::SelfGroup), self_bc);
 
     let mut contact_bc = BroadcastCredentials::new();
     contact_bc.broadcast_credentials_mut().extend(acquainted_broadcast_credentials.clone());
     contact_bc.converted_discovery_credentials_mut().extend(acquainted_discovery_credentials);
-    let _ = local_creds.insert(VisibilityLevel::Contact as i32, contact_bc);
+    let _ = local_creds.insert(i32::from(ProtoVisibilityScope::ContactsGroup), contact_bc);
 
     let mut local_book = LocalCredentialBook::new();
     local_book.local_credentials_mut().extend(local_creds.clone());
@@ -536,7 +551,7 @@ async fn test_replenish_credentials_with_existing_not_expired(mut test_env: Test
     let initial_creds =
         test_env.credentials_storage.get_local_credentials(&mock_default_provider()).unwrap();
     let self_creds_from_storage =
-        initial_creds.local_credentials().get(VisibilityLevel::SelfScope as i32).unwrap();
+        initial_creds.local_credentials().get(i32::from(ProtoVisibilityScope::SelfGroup)).unwrap();
     assert_creds_eq(
         &self_creds_from_storage
             .broadcast_credentials()
@@ -550,8 +565,10 @@ async fn test_replenish_credentials_with_existing_not_expired(mut test_env: Test
         .iter()
         .all(|c| c.end_time_millis() > now));
 
-    let acquainted_creds_from_storage =
-        initial_creds.local_credentials().get(VisibilityLevel::Contact as i32).unwrap();
+    let acquainted_creds_from_storage = initial_creds
+        .local_credentials()
+        .get(i32::from(ProtoVisibilityScope::ContactsGroup))
+        .unwrap();
     assert_creds_eq(
         &acquainted_creds_from_storage
             .broadcast_credentials()
@@ -577,7 +594,7 @@ async fn test_replenish_credentials_with_existing_not_expired(mut test_env: Test
     let final_creds =
         test_env.credentials_storage.get_local_credentials(&mock_default_provider()).unwrap();
     let self_creds =
-        final_creds.local_credentials().get(VisibilityLevel::SelfScope as i32).unwrap();
+        final_creds.local_credentials().get(i32::from(ProtoVisibilityScope::SelfGroup)).unwrap();
     // Since the initial self credentials were not expired and already at the desired number,
     // they should remain unchanged.
     assert_eq!(self_creds.broadcast_credentials().len(), EXPECTED_NUM_LOCAL_CREDENTIALS);
@@ -586,8 +603,10 @@ async fn test_replenish_credentials_with_existing_not_expired(mut test_env: Test
         self_broadcast_credentials.as_slice(),
     );
 
-    let acquainted_creds =
-        final_creds.local_credentials().get(VisibilityLevel::Contact as i32).unwrap();
+    let acquainted_creds = final_creds
+        .local_credentials()
+        .get(i32::from(ProtoVisibilityScope::ContactsGroup))
+        .unwrap();
     // The acquainted credentials had 2, so it should be replenished to NUM_LOCAL_CREDENTIALS.
     assert_eq!(acquainted_creds.broadcast_credentials().len(), EXPECTED_NUM_LOCAL_CREDENTIALS);
     // The original 2 should still be present.
@@ -602,12 +621,10 @@ async fn test_replenish_credentials_with_existing_not_expired(mut test_env: Test
 #[serial]
 #[ignore]
 // TODO: will enable after bazel files are set up.
-async fn test_get_v1_broadcast_credential_contacts_scope(test_env: TestEnv) {
-    let visibility_scope =
-        VisibilityScope::Contact { provider: Some(mock_default_provider().clone().0) };
-    let creds = test_env.manager.get_v1_broadcast_credentials(&visibility_scope).unwrap();
-    let cred = creds.first().unwrap();
-    assert_eq!(cred.key_seed, contacts_key_seed());
+async fn test_get_v1_broadcast_credentials_contacts_scope(test_env: TestEnv) {
+    let cred = test_env.manager.get_v1_broadcast_credentials(&VisibilityScope::Contacts);
+    assert!(cred.is_ok());
+    assert_eq!(cred.as_ref().unwrap().first().unwrap().key_seed, contacts_key_seed());
 }
 
 #[rstest]
@@ -626,14 +643,14 @@ async fn test_replenish_credentials_with_expired(mut test_env: TestEnv) {
     self_bc.broadcast_credentials_mut().push(not_expired_local);
     self_bc.converted_discovery_credentials_mut().push(expired_shared);
     self_bc.converted_discovery_credentials_mut().push(not_expired_shared);
-    let _ = local_creds.insert(VisibilityLevel::SelfScope as i32, self_bc);
+    let _ = local_creds.insert(i32::from(ProtoVisibilityScope::SelfGroup), self_bc);
 
     let (expired_contact_local, expired_contact_shared) =
         create_fake_credential_pair(now, now - 2000);
     let mut contact_bc = BroadcastCredentials::new();
     contact_bc.broadcast_credentials_mut().push(expired_contact_local);
     contact_bc.converted_discovery_credentials_mut().push(expired_contact_shared);
-    let _ = local_creds.insert(VisibilityLevel::Contact as i32, contact_bc);
+    let _ = local_creds.insert(i32::from(ProtoVisibilityScope::ContactsGroup), contact_bc);
     let mut local_book = LocalCredentialBook::new();
     local_book.local_credentials_mut().extend(local_creds);
 
@@ -645,10 +662,12 @@ async fn test_replenish_credentials_with_expired(mut test_env: TestEnv) {
     let expired_creds =
         test_env.credentials_storage.get_local_credentials(&mock_default_provider()).unwrap();
     let expired_self_creds =
-        expired_creds.local_credentials().get(VisibilityLevel::SelfScope as i32).unwrap();
+        expired_creds.local_credentials().get(i32::from(ProtoVisibilityScope::SelfGroup)).unwrap();
     assert_eq!(expired_self_creds.broadcast_credentials().len(), 2);
-    let expired_acquainted_creds =
-        expired_creds.local_credentials().get(VisibilityLevel::Contact as i32).unwrap();
+    let expired_acquainted_creds = expired_creds
+        .local_credentials()
+        .get(i32::from(ProtoVisibilityScope::ContactsGroup))
+        .unwrap();
     assert_eq!(expired_acquainted_creds.broadcast_credentials().len(), 1);
 
     assert!(test_env.manager.replenish_credentials(&mock_default_provider(), None).is_ok());
@@ -661,7 +680,7 @@ async fn test_replenish_credentials_with_expired(mut test_env: TestEnv) {
     let final_creds =
         test_env.credentials_storage.get_local_credentials(&mock_default_provider()).unwrap();
     let self_creds =
-        final_creds.local_credentials().get(VisibilityLevel::SelfScope as i32).unwrap();
+        final_creds.local_credentials().get(i32::from(ProtoVisibilityScope::SelfGroup)).unwrap();
     assert_eq!(self_creds.broadcast_credentials().len(), EXPECTED_NUM_LOCAL_CREDENTIALS);
     assert_eq!(self_creds.converted_discovery_credentials().len(), EXPECTED_NUM_LOCAL_CREDENTIALS);
     // Check that the expired credential was removed and new ones were added.
@@ -670,8 +689,10 @@ async fn test_replenish_credentials_with_expired(mut test_env: TestEnv) {
     // All credentials should have end time >= now
     assert!(self_creds.broadcast_credentials().iter().all(|c| c.end_time_millis() >= now));
 
-    let acquainted_creds =
-        final_creds.local_credentials().get(VisibilityLevel::Contact as i32).unwrap();
+    let acquainted_creds = final_creds
+        .local_credentials()
+        .get(i32::from(ProtoVisibilityScope::ContactsGroup))
+        .unwrap();
     assert_eq!(acquainted_creds.broadcast_credentials().len(), EXPECTED_NUM_LOCAL_CREDENTIALS);
     assert_eq!(
         acquainted_creds.converted_discovery_credentials().len(),
@@ -691,7 +712,7 @@ async fn test_refresh_encrypted_metadata_on_device_name_change(mut test_env: Tes
         test_env.credentials_storage.get_local_credentials(&mock_default_provider()).unwrap();
     let initial_discovery_cred = initial_creds
         .local_credentials()
-        .get(VisibilityLevel::SelfScope as i32)
+        .get(i32::from(ProtoVisibilityScope::SelfGroup))
         .unwrap()
         .converted_discovery_credentials()
         .get(0)
@@ -708,7 +729,7 @@ async fn test_refresh_encrypted_metadata_on_device_name_change(mut test_env: Tes
         test_env.credentials_storage.get_local_credentials(&mock_default_provider()).unwrap();
     let updated_discovery_cred = updated_creds
         .local_credentials()
-        .get(VisibilityLevel::SelfScope as i32)
+        .get(i32::from(ProtoVisibilityScope::SelfGroup))
         .unwrap()
         .converted_discovery_credentials()
         .get(0)
@@ -741,7 +762,7 @@ async fn test_get_v0_broadcast_credential_with_invalid_creds_triggers_replenishm
     expired_local.set_key_seed(Vec::new());
     let mut bc = BroadcastCredentials::new();
     bc.broadcast_credentials_mut().push(expired_local);
-    let _ = local_creds.insert(VisibilityLevel::SelfScope as i32, bc);
+    let _ = local_creds.insert(i32::from(ProtoVisibilityScope::SelfGroup), bc);
     let mut local_book = LocalCredentialBook::new();
     local_book.local_credentials_mut().extend(local_creds);
 
@@ -749,8 +770,8 @@ async fn test_get_v0_broadcast_credential_with_invalid_creds_triggers_replenishm
         .credentials_storage
         .insert_local_credentials(&mock_default_provider(), local_book)
         .unwrap();
-    let visibility_level = VisibilityLevel::SelfScope;
-    let cred = test_env.manager.get_v0_broadcast_credential_with_salt(&visibility_level);
+    let visibility_scope = VisibilityScope::SelfScope;
+    let cred = test_env.manager.get_v0_broadcast_credential_with_salt(visibility_scope);
 
     // The first call should fail because the credentials were invalid and triggered a replenishment.
     assert!(cred.is_err());
@@ -763,13 +784,13 @@ async fn test_get_v0_broadcast_credential_with_invalid_creds_triggers_replenishm
         .unwrap();
 
     // The second call should succeed with a replenished credential.
-    let cred = test_env.manager.get_v0_broadcast_credential_with_salt(&visibility_level);
+    let cred = test_env.manager.get_v0_broadcast_credential_with_salt(visibility_scope);
     assert!(cred.is_ok());
 
     let final_creds =
         test_env.credentials_storage.get_local_credentials(&mock_default_provider()).unwrap();
     let self_creds =
-        final_creds.local_credentials().get(VisibilityLevel::SelfScope as i32).unwrap();
+        final_creds.local_credentials().get(i32::from(ProtoVisibilityScope::SelfGroup)).unwrap();
     assert_eq!(self_creds.broadcast_credentials().len(), EXPECTED_NUM_LOCAL_CREDENTIALS);
 }
 
@@ -836,7 +857,7 @@ async fn test_get_v0_broadcast_credential_no_active_credential(test_env: TestEnv
     let mut bc = BroadcastCredentials::new();
     bc.broadcast_credentials_mut().push(expired_local);
     bc.broadcast_credentials_mut().push(future_local);
-    let _ = local_creds.insert(VisibilityLevel::SelfScope as i32, bc);
+    let _ = local_creds.insert(i32::from(ProtoVisibilityScope::SelfGroup), bc);
     let mut local_book = LocalCredentialBook::new();
     for (k, v) in local_creds {
         let _ = local_book.local_credentials_mut().insert(k, v);
@@ -847,8 +868,8 @@ async fn test_get_v0_broadcast_credential_no_active_credential(test_env: TestEnv
         .insert_local_credentials(&mock_default_provider(), local_book)
         .unwrap();
 
-    let visibility_level = VisibilityLevel::SelfScope;
-    let cred = test_env.manager.get_v0_broadcast_credential_with_salt(&visibility_level);
+    let visibility_scope = VisibilityScope::SelfScope;
+    let cred = test_env.manager.get_v0_broadcast_credential_with_salt(visibility_scope);
     assert!(cred.is_err());
     let mut local_creds_changed = test_env.local_discovery_credentials_changed;
     let discovery_creds = local_creds_changed.recv().await.unwrap();
@@ -858,43 +879,49 @@ async fn test_get_v0_broadcast_credential_no_active_credential(test_env: TestEnv
         .unwrap();
 
     // A second call should now succeed.
-    let cred2 = test_env.manager.get_v0_broadcast_credential_with_salt(&visibility_level);
+    let cred2 = test_env.manager.get_v0_broadcast_credential_with_salt(visibility_scope);
     assert!(cred2.is_ok());
 }
 
 #[rstest]
 #[tokio::test]
 #[serial]
-async fn test_wipeout_credentials_specific_level(test_env: TestEnv) {
+async fn test_wipeout_credentials_specific_scope(test_env: TestEnv) {
     let provider = mock_default_provider();
 
-    // Ensure we start with credentials for both Self and Contact levels
+    // Ensure we start with credentials for both Self and Contact scopes
     assert!(test_env
         .manager
-        .get_v0_broadcast_credential_with_salt(&VisibilityLevel::SelfScope)
+        .get_v0_broadcast_credential_with_salt(VisibilityScope::SelfScope)
         .is_ok());
 
     // Wipeout only Self credentials
     assert!(test_env
         .manager
-        .wipeout_credentials(&provider, Some(VisibilityLevel::SelfScope))
+        .wipeout_credentials(&provider, Some(VisibilityScope::SelfScope))
         .is_ok());
 
     // Self credentials should be gone from storage
     let local_creds = test_env.credentials_storage.get_local_credentials(&provider).unwrap();
-    assert!(local_creds.local_credentials().get(VisibilityLevel::SelfScope as i32).is_none());
-    assert!(local_creds.local_credentials().get(VisibilityLevel::Contact as i32).is_some());
+    assert!(local_creds
+        .local_credentials()
+        .get(i32::from(ProtoVisibilityScope::SelfGroup))
+        .is_none());
+    assert!(local_creds
+        .local_credentials()
+        .get(i32::from(ProtoVisibilityScope::ContactsGroup))
+        .is_some());
 
     // Call get again, it should fail (NotFound)
     assert!(test_env
         .manager
-        .get_v0_broadcast_credential_with_salt(&VisibilityLevel::SelfScope)
+        .get_v0_broadcast_credential_with_salt(VisibilityScope::SelfScope)
         .is_err());
 
     // Explicitly replenish
     assert!(test_env
         .manager
-        .replenish_credentials(&provider, Some(VisibilityLevel::SelfScope))
+        .replenish_credentials(&provider, Some(VisibilityScope::SelfScope))
         .is_ok());
     let mut local_creds_changed = test_env.local_discovery_credentials_changed;
     let discovery_creds = local_creds_changed.recv().await.unwrap();
@@ -903,7 +930,7 @@ async fn test_wipeout_credentials_specific_level(test_env: TestEnv) {
     // Call get again, it should succeed
     assert!(test_env
         .manager
-        .get_v0_broadcast_credential_with_salt(&VisibilityLevel::SelfScope)
+        .get_v0_broadcast_credential_with_salt(VisibilityScope::SelfScope)
         .is_ok());
 
     // Verify it was replenished
@@ -911,14 +938,14 @@ async fn test_wipeout_credentials_specific_level(test_env: TestEnv) {
         test_env.credentials_storage.get_local_credentials(&provider).unwrap();
     assert!(local_creds_replenished
         .local_credentials()
-        .get(VisibilityLevel::SelfScope as i32)
+        .get(i32::from(ProtoVisibilityScope::SelfGroup))
         .is_some());
 }
 
 #[rstest]
 #[tokio::test]
 #[serial]
-async fn test_replenish_credentials_specific_level(test_env: TestEnv) {
+async fn test_replenish_credentials_specific_scope(test_env: TestEnv) {
     let provider = mock_default_provider();
 
     // Wipeout all credentials first
@@ -927,7 +954,7 @@ async fn test_replenish_credentials_specific_level(test_env: TestEnv) {
     // Replenish only Self credentials
     assert!(test_env
         .manager
-        .replenish_credentials(&provider, Some(VisibilityLevel::SelfScope))
+        .replenish_credentials(&provider, Some(VisibilityScope::SelfScope))
         .is_ok());
     let mut local_creds_changed = test_env.local_discovery_credentials_changed;
     let discovery_creds = local_creds_changed.recv().await.unwrap();
@@ -935,9 +962,15 @@ async fn test_replenish_credentials_specific_level(test_env: TestEnv) {
 
     let local_creds = test_env.credentials_storage.get_local_credentials(&provider).unwrap();
     // Self should exist
-    assert!(local_creds.local_credentials().get(VisibilityLevel::SelfScope as i32).is_some());
+    assert!(local_creds
+        .local_credentials()
+        .get(i32::from(ProtoVisibilityScope::SelfGroup))
+        .is_some());
     // Contact should NOT exist (since we started empty and only replenished Self)
-    assert!(local_creds.local_credentials().get(VisibilityLevel::Contact as i32).is_none());
+    assert!(local_creds
+        .local_credentials()
+        .get(i32::from(ProtoVisibilityScope::ContactsGroup))
+        .is_none());
 }
 
 #[rstest]
@@ -954,7 +987,7 @@ async fn test_device_id_change_does_not_trigger_refresh(mut test_env: TestEnv) {
 
     let initial_self_discovery = initial_creds
         .local_credentials()
-        .get(VisibilityLevel::SelfScope as i32)
+        .get(i32::from(ProtoVisibilityScope::SelfGroup))
         .unwrap()
         .converted_discovery_credentials()
         .get(0)
@@ -971,7 +1004,7 @@ async fn test_device_id_change_does_not_trigger_refresh(mut test_env: TestEnv) {
 
     let updated_self_discovery = updated_creds
         .local_credentials()
-        .get(VisibilityLevel::SelfScope as i32)
+        .get(i32::from(ProtoVisibilityScope::SelfGroup))
         .unwrap()
         .converted_discovery_credentials()
         .get(0)
@@ -987,13 +1020,13 @@ async fn test_device_id_change_does_not_trigger_refresh(mut test_env: TestEnv) {
     // Wipe credentials before replenishing to mimic rotation and force strictly new credentials
     assert!(test_env
         .manager
-        .wipeout_credentials(&mock_default_provider(), Some(VisibilityLevel::SelfScope))
+        .wipeout_credentials(&mock_default_provider(), Some(VisibilityScope::SelfScope))
         .is_ok());
 
     // Replenish credentials
     assert!(test_env
         .manager
-        .replenish_credentials(&mock_default_provider(), Some(VisibilityLevel::SelfScope))
+        .replenish_credentials(&mock_default_provider(), Some(VisibilityScope::SelfScope))
         .is_ok());
     let mut local_creds_changed = test_env.local_discovery_credentials_changed;
     let discovery_creds = local_creds_changed.recv().await.unwrap();
@@ -1008,7 +1041,7 @@ async fn test_device_id_change_does_not_trigger_refresh(mut test_env: TestEnv) {
 
     let replenished_self_discovery = replenished_creds
         .local_credentials()
-        .get(VisibilityLevel::SelfScope as i32)
+        .get(i32::from(ProtoVisibilityScope::SelfGroup))
         .unwrap()
         .converted_discovery_credentials()
         .get(0)
@@ -1038,4 +1071,34 @@ async fn test_get_on_demand_discovery_credential_book_returns_all_db_creds(test_
     let book = test_env.manager.get_on_demand_contact_discovery_credential_book().unwrap();
     assert_eq!(book.v0_iter().count(), 2);
     assert_eq!(book.v1_iter().count(), 2);
+}
+
+#[rstest]
+#[tokio::test]
+#[serial]
+async fn test_get_remote_public_key_is_scope_aware(test_env: TestEnv) {
+    // From TestEnv::new():
+    // Default provider has:
+    // - Self remote cred with ID 1
+    // - Contact remote cred with ID 2
+
+    // 1. Success cases
+    let self_handle = IdentityHandle::new(1, mock_default_provider(), VisibilityScope::SelfScope);
+    let self_pub_key = test_env.manager.get_remote_public_key(&self_handle).unwrap();
+    assert!(!self_pub_key.is_empty());
+
+    let contact_handle = IdentityHandle::new(2, mock_default_provider(), VisibilityScope::Contacts);
+    let contact_pub_key = test_env.manager.get_remote_public_key(&contact_handle).unwrap();
+    assert!(!contact_pub_key.is_empty());
+
+    // 2. Failure cases due to scope mismatch
+    // Searching for self-id in contact-scope
+    let wrong_scope_handle1 =
+        IdentityHandle::new(1, mock_default_provider(), VisibilityScope::Contacts);
+    assert!(test_env.manager.get_remote_public_key(&wrong_scope_handle1).is_err());
+
+    // Searching for contact-id in self-scope
+    let wrong_scope_handle2 =
+        IdentityHandle::new(2, mock_default_provider(), VisibilityScope::SelfScope);
+    assert!(test_env.manager.get_remote_public_key(&wrong_scope_handle2).is_err());
 }

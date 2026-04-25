@@ -364,17 +364,6 @@ rust_library_rlib {
 }
 
 rust_library_rlib {
-    name: "libidentity_common",
-    crate_name: "identity_common",
-    defaults: ["beto_rust_defaults"],
-    host_supported: false,
-    srcs: ["identity/common/src/lib.rs"],
-    rustlibs: [
-        "libup_adv",
-    ],
-}
-
-rust_library_rlib {
     name: "libcredential_proto",
     crate_name: "credential_proto",
     defaults: ["beto_rust_defaults"],
@@ -384,7 +373,7 @@ rust_library_rlib {
     rustlibs: [
         "libcredential_rust_proto",
         "libprotobuf_google",
-        "libidentity_common",
+        "libunified_protocol_common",
     ],
 }
 
@@ -396,7 +385,6 @@ rust_library_rlib {
     srcs: ["common/src/lib.rs"],
     rustlibs: [
         "libcredential_proto",
-        "libidentity_common",
         "libthiserror",
         "libup_adv",
     ],
@@ -411,9 +399,9 @@ rust_library_rlib {
     rustlibs: [
         "libcommon_nearby",
         "libcredential_proto",
-        "libidentity_common",
         "libthiserror",
         "libtokio",
+        "libunified_protocol_common",
     ],
     proc_macros: ["libasync_trait"],
 }
@@ -444,16 +432,16 @@ rust_library_rlib {
     rustlibs: [
         "libcrypto_provider",
         "libdevice_info",
-        "libidentity_common",
         "libidentity_provider_nearby",
         "liblog_rust",
         "libmockall",
         "libnp_hkdf",
-        "libprotobuf",
+        "libprotobuf_google",
         "libserde_json",
         "libstorage_beto",
         "libthiserror",
         "libtokio",
+        "libunified_protocol_common",
         "libup_adv",
     ],
     proc_macros: ["libasync_trait"],
@@ -470,12 +458,11 @@ rust_library_rlib {
         "libcommon_nearby",
         "libcrypto_provider",
         "libdevice_info",
-        "libidentity_common",
         "libidentity_manager_nearby",
         "liblog_rust",
         "libmockall",
         "libnp_hkdf",
-        "libprotobuf",
+        "libprotobuf_google",
         "libserde_json",
         "libstorage_beto",
         "libthiserror",

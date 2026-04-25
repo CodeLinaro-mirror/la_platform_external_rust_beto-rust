@@ -35,7 +35,7 @@ use crate::medium::{
 };
 use crate::system_state::ScreenState;
 
-use crate::{DeviceCapability, ServiceId, ServiceIdExt, VisibilityLevel};
+use crate::{DeviceCapability, ServiceId, ServiceIdExt};
 use common::data_elements::CoreDataElement;
 use identity_codec::{
     api::Codec,
@@ -43,6 +43,7 @@ use identity_codec::{
     types::{ContentTypeHint, EncodingRequest},
 };
 use log::{info, warn};
+use unified_protocol_common::VisibilityScope;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -441,12 +442,12 @@ impl StateManager {
     /// It sets the maximum visibility level and includes necessary information like the L2CAP PSM
     /// if available.
     fn calculate_encoding_scheme(&self, broadcast_state: BroadcastState) -> EncodingScheme {
-        let max_visibility_level = match broadcast_state {
-            BroadcastState::ScreenLockedOrOff => VisibilityLevel::SelfScope,
-            BroadcastState::Background => VisibilityLevel::Contact,
-            BroadcastState::Foreground => VisibilityLevel::Public,
+        let max_visibility_scope = match broadcast_state {
+            BroadcastState::ScreenLockedOrOff => VisibilityScope::SelfScope,
+            BroadcastState::Background => VisibilityScope::Contacts,
+            BroadcastState::Foreground => VisibilityScope::Everyone,
         };
-        let encoder = SchemeEncoder::new(&self.request, max_visibility_level, vec![]);
+        let encoder = SchemeEncoder::new(&self.request, max_visibility_scope, vec![]);
         encoder.encoding_scheme()
     }
 

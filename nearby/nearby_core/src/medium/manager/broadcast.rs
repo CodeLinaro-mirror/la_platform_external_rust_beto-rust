@@ -258,6 +258,7 @@ impl BleBroadcast {
             is_extended_adv: request.medium == BroadcastMedium::BleExtended,
             data: HashMap::from([(service_uuid, request.content.clone())]),
             encoding_type: EncodingType::Base64,
+            is_connectable: request.server_info.is_some(),
         })
     }
 }

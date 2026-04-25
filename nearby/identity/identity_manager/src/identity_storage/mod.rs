@@ -18,7 +18,6 @@
 pub(crate) mod credentials_database;
 pub(crate) mod preferences_manager_impl;
 
-use identity_common::definitions::ProviderName;
 use log::info;
 use std::{
     collections::{HashMap, HashSet},
@@ -27,6 +26,7 @@ use std::{
 };
 use storage::{Key, PlatformStorageImpl, PreferenceKeyValueStorage, StorageError};
 use tokio::sync::{watch::Receiver, Mutex};
+use unified_protocol_common::ProviderName;
 
 pub(crate) const IDENTITY_PREFERENCES_FILE_PATH: &str = "Google/Nearby/identity/preferences.json";
 /// Length of stable device ID in bytes.

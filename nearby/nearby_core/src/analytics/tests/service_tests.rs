@@ -33,11 +33,11 @@ use core_analytics_proto::{
     DiscoverySession, PresenceClientLog, PresenceSession, PresenceSessionType, RangingProcess,
     VisibilityScopeConverter,
 };
-use identity_common::definitions::{FormFactor, VisibilityScope};
 use identity_manager::types::StableDeviceId;
 use protobuf::Serialize;
 use std::collections::{HashMap, HashSet};
 use tokio::sync::broadcast;
+use unified_protocol_common::{FormFactor, VisibilityScope};
 
 #[tokio::test(start_paused = true)]
 async fn test_event_logged_via_telemetryclient() -> Result<(), Box<dyn Error>> {
@@ -56,7 +56,7 @@ async fn test_event_logged_via_telemetryclient() -> Result<(), Box<dyn Error>> {
         let _ = sender.send(AnalyticsLoggerRecord {
             event: AnalyticsEvent::DiscoveryStarted {
                 protocol: DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
-                visibility_scope: VisibilityScope::SelfScope { provider: None },
+                visibility_scope: VisibilityScope::SelfScope,
             },
             time: Instant::now(),
         })?;
@@ -87,13 +87,13 @@ async fn test_discovery_ession_group() -> Result<(), Box<dyn Error>> {
     let duration_millis: u16 = 300;
     let latency_millis: u16 = 100;
     let device_type = FormFactor::Phone;
-    let visibility_scope = VisibilityScope::Public;
+    let visibility_scope = VisibilityScope::Everyone;
     // With the discovery start event, should return none
     let result1 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::DiscoveryStarted {
                 protocol: protocol.clone(),
-                visibility_scope: visibility_scope.clone(),
+                visibility_scope,
             },
             time: start_time,
         },
@@ -114,7 +114,7 @@ async fn test_discovery_ession_group() -> Result<(), Box<dyn Error>> {
                     image_url: None,
                     device_type,
                     data_elements: HashSet::new(),
-                    visibility_scope: visibility_scope.clone(),
+                    visibility_scope,
                 },
             },
             time: start_time + Duration::from_millis(latency_millis.into()),
@@ -185,13 +185,13 @@ async fn test_broadcast_phase_group() -> Result<(), Box<dyn Error>> {
     let protocol = BroadcastProtocol::Presence {
         service_id: ServiceId::from(1),
         data_elements: Default::default(),
-        visibility_scope: VisibilityScope::Public,
+        visibility_scope: VisibilityScope::Everyone,
         device_capabilities: None,
     };
 
     let start_time = Instant::now();
     let duration_millis: u16 = 300;
-    let visibility_scope = VisibilityScope::Public;
+    let visibility_scope = VisibilityScope::Everyone;
     // With the broadcast start event, should return none
     let result1 = process_record(
         AnalyticsLoggerRecord {

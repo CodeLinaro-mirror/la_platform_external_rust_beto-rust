@@ -1,0 +1,298 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package nearby.connection.up;
+
+option java_multiple_files = true;
+option java_outer_classname = "ControlFrameProto";
+
+message ControlFrame {
+  int64 sequence_id = 1;
+
+  oneof frame {
+    ErrorResponse error_response = 2;
+    DeviceInfoRequest device_info_request = 3;
+    DeviceInfoResponse device_info_response = 4;
+    MediumMigrationRequest medium_migration_request = 5;
+    MediumMigrationResponse medium_migration_response = 6;
+    CloseRequest close_request = 7;
+    CloseResponse close_response = 8;
+    AuthenticationRequest authentication_request = 9;
+    AuthenticationResponse authentication_response = 10;
+    SaveDeviceRequest save_device_request = 11;
+    SaveDeviceResponse save_device_response = 12;
+  }
+}
+
+enum ErrorCode {
+  // An unspecified, unactionable error occurred.
+  ERROR_CODE_UNSPECIFIED = 0;
+  // A request was invalid and should not be retried.
+  ERROR_CODE_INVALID_REQUEST = 1;
+  // A request was not allowed and can be retried after authentication.
+  ERROR_CODE_NOT_ALLOWED = 2;
+  // A request was too large or resources to process the request are not
+  // available. This error might be transient.
+  ERROR_CODE_OUT_OF_MEMORY = 3;
+}
+
+message ErrorResponse {
+  ErrorCode error_code = 1;
+}
+
+enum Platform {
+  PLATFORM_UNKNOWN = 0;
+  PLATFORM_ANDROID = 1;
+  PLATFORM_IOS = 2;
+  PLATFORM_WINDOWS = 3;
+}
+
+enum FormFactor {
+  FORM_FACTOR_UNKNOWN = 0;
+  FORM_FACTOR_PHONE = 1;
+  FORM_FACTOR_TABLET = 2;
+  FORM_FACTOR_LAPTOP = 3;
+  FORM_FACTOR_DESKTOP = 4;
+  FORM_FACTOR_TV = 5;
+  FORM_FACTOR_WATCH = 6;
+  FORM_FACTOR_AUTOMOBILE = 7;
+  FORM_FACTOR_XR = 8;
+}
+
+message DeviceInfo {
+  // The device model as determined by the manufacturer (human readable).
+  string device_model = 1;
+  // The device OS platform.
+  Platform device_platform = 2;
+  // A two-character ISO 3166-1 alpha-2 country code that indicates the
+  // device's current live location. Set to "ZZ" if the current live location
+  // is unknown.
+  string country_code = 3;
+  // The device manufacturer (human readable).
+  string manufacturer = 4;
+  // The device name to show to the user (human readable).
+  string device_name = 5;
+  // The device form factor category.
+  FormFactor device_form_factor = 6;
+  // Service information in the same format as the Service Information DE in a
+  // broadcast.
+  bytes service_information = 7;
+  // The same session ID that appears in a broadcast.
+  bytes session_id = 8;
+}
+
+message DeviceInfoRequest {
+  DeviceInfo device_info = 1;
+}
+
+message DeviceInfoResponse {
+  DeviceInfo device_info = 1;
+}
+
+enum WiFiAwareMode {
+  WIFI_AWARE_MODE_UNSPECIFIED = 0;
+  WIFI_AWARE_MODE_SERVER_PUBLISHES = 1;
+  WIFI_AWARE_MODE_CLIENT_PUBLISHES = 2;
+}
+
+message WiFiDirectGroupOwnerInfo {
+  bytes ssid = 1;
+  string password = 2;
+  int32 frequency = 3;
+}
+
+message CloudMedium {
+  // All fields are optional but at least one field must be present.
+  string provider_name = 1;
+  string provider_specific_id = 2;
+  // This can be used by a cloud medium provider to negotiate parameters. For
+  // example, if a cloud medium provider uses ICE for path finding it might
+  // put an SDP offer/answer here.
+  bytes provider_specific_payload = 3;
+}
+
+message MediumMigrationRequest {
+  message WiFiInfraSta {
+    // The Primary 20 channel frequency of the AP in MHz
+    int32 ap_frequency = 1;
+    // BSSID of the AP (6 bytes)
+    bytes bssid = 2;
+    // Whether TDLS is supported
+    bool is_tdls_supported = 3;
+  }
+
+  message WiFiAware {
+    // A 3-byte bitmask of supported frequencies.
+    bytes supported_frequencies = 1;
+    // Whether the device prefers to publish (vs subscribe). Omit to
+    // indicate no preference. The responder can override any preference
+    // indicated by the initiator. By default, the device in the server role
+    // publishes.
+    WiFiAwareMode preferred_mode = 2;
+  }
+
+  message WiFiDirect {
+    // A 3-byte bitmask of supported frequencies.
+    bytes supported_frequencies = 1;
+    // If present, the device prefers to take the Group Owner (GO) role.
+    WiFiDirectGroupOwnerInfo offered_group_owner_info = 2;
+  }
+
+  message BluetoothLowEnergy {
+    // L2CAP CoC protocol/service multiplexer. Omit or set to zero to
+    // indicate L2CAP CoC is not available.
+    int32 offered_psm = 1;
+  }
+
+  message LocalAreaNetwork {
+    // If present, the device is connected to an infrastructure AP at the
+    // channel defined. If a device (STA) is connected to an AP on multiple
+    // channels, the STA decides the best channel for device-to-device
+    // communications. In general, 5GHz or 6GHz channels are preferred over
+    // 2.4GHz channels.
+    WiFiInfraSta wifi_infra_sta = 1;
+    // A list of URIs, typically an IP address and port, where the device is
+    // accepting connections on a local network, if any. The format is URI
+    // general syntax (RFC 3986). This field is repeated to accommodate
+    // devices that are connected to multiple networks.
+    repeated string offered_local_uris = 2;
+  }
+
+  // If present, WiFi Aware is available.
+  WiFiAware wifi_aware = 1;
+  // If present, WiFi Direct is available.
+  WiFiDirect wifi_direct = 2;
+  // If present, BLE is available.
+  BluetoothLowEnergy ble = 3;
+  // If present, LAN is available.
+  LocalAreaNetwork lan = 4;
+  // Available cloud-based mediums, if any.
+  repeated CloudMedium cloud_mediums = 5;
+  // Whether a secondary medium is requested. A secondary medium is connected
+  // and available alongside the current medium.
+  bool is_secondary = 6;
+}
+
+message MediumMigrationResponse {
+  message WiFiAware {
+    WiFiAwareMode chosen_mode = 1;
+  }
+
+  message WiFiDirect {
+    // If not present, the GO role is delegated as offered in the request.
+    WiFiDirectGroupOwnerInfo group_owner_info = 1;
+  }
+
+  message BluetoothLowEnergy {
+    // If not present, the host role is delegated as offered in the request.
+    int32 psm = 1;
+  }
+
+  message LocalAreaNetwork {
+    // A list of URIs, typically an IP address and port, where the device is
+    // accepting connections on a local network, if any. The format is URI
+    // general syntax (RFC 3986). This field is repeated to accommodate
+    // devices that are connected to multiple networks. If empty, the host
+    // role is delegated as offered in the request.
+    repeated string local_uris = 1;
+  }
+
+  message NoneAvailable {}
+
+  oneof chosen_medium {
+    WiFiAware wifi_aware = 1;
+    WiFiDirect wifi_direct = 2;
+    BluetoothLowEnergy ble = 3;
+    LocalAreaNetwork lan = 4;
+    CloudMedium cloud = 5;
+    NoneAvailable none_available = 6;
+  }
+}
+
+message CloseRequest {
+  bytes connection_id = 1;
+}
+
+message CloseResponse {}
+
+message InitiatePinCompareRequest {
+  // Can be combined with information available in DeviceInfo.
+  string initiator_unsecured_metadata = 1;
+}
+message InitiatePinCompareResponse {
+  // Can be combined with information available in DeviceInfo.
+  string responder_unsecured_metadata = 1;
+  bytes responder_nonce_commitment = 2;
+}
+message ContinuePinCompareRequest {
+  bytes initiator_nonce = 1;
+}
+message ContinuePinCompareResponse {
+  bytes responder_nonce = 1;
+}
+message FinishPinCompareRequest {
+  bool approved = 1;
+}
+message FinishPinCompareResponse {
+  bool approved = 1;
+}
+
+message AuthenticatePublicKeyRequest {
+  bytes chosen_public_key_hash = 1;
+  bytes challenge = 2;
+}
+message AuthenticatePublicKeyResponse {
+  bytes challenge_signature = 1;
+}
+
+enum AttestationProfile {
+  ATTESTATION_PROFILE_UNKNOWN = 0;
+  ATTESTATION_PROFILE_BASIC = 1;
+  ATTESTATION_PROFILE_STRONG = 2;
+}
+message AttestationRequest {
+  AttestationProfile profile = 1;
+  bytes challenge = 2;
+}
+message AttestationResponse {
+  bytes certified_claims = 1;
+  repeated string local_app_ids = 2;
+  bytes challenge_signature = 3;
+}
+
+message AuthenticationRequest {
+  InitiatePinCompareRequest initiate_pin_compare = 1;
+  ContinuePinCompareRequest continue_pin_compare = 2;
+  AuthenticatePublicKeyRequest authenticate_public_key = 3;
+  AttestationRequest attestation = 4;
+}
+
+message AuthenticationResponse {
+  InitiatePinCompareResponse initiate_pin_compare = 1;
+  ContinuePinCompareResponse continue_pin_compare = 2;
+  AuthenticatePublicKeyResponse authenticate_public_key = 3;
+  AttestationResponse attestation = 4;
+}
+
+message SaveDeviceRequest {
+  // A public key encoded as a COSE_Key.
+  bytes public_key = 1;
+}
+
+message SaveDeviceResponse {
+  // A public key encoded as a COSE_Key.
+  bytes public_key = 1;
+}

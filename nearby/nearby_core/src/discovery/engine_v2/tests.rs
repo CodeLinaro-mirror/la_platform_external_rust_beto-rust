@@ -22,6 +22,7 @@
     clippy::new_without_default
 )]
 
+mod device_state_tests;
 mod state_manager_tests;
 mod wakeup_state_tests;
 

@@ -30,7 +30,6 @@ pub(crate) use security_context::*;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::sync::mpsc::Sender;
 use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
@@ -51,9 +50,9 @@ pub(crate) struct OscoreLayer {
     pub(crate) security_context: AsyncMutex<Option<SecurityContext>>,
     pub(crate) auth: TlsAuth,
     pub(crate) role: Role,
-    pub(crate) event_sender: Sender<CoapEvent>,
     pub(crate) uuid: Uuid,
     pub(crate) id_req_sender_map: Option<Arc<AsyncMutex<HashMap<Uuid, TransportRequestSender>>>>,
+    pub(crate) on_connected: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 impl OscoreLayer {
@@ -61,7 +60,6 @@ impl OscoreLayer {
     pub fn new(
         transport: Box<dyn Transport>,
         role: Role,
-        event_sender: Sender<CoapEvent>,
         uuid: Uuid,
         id_req_sender_map: Option<Arc<AsyncMutex<HashMap<Uuid, TransportRequestSender>>>>,
     ) -> Self {
@@ -70,9 +68,9 @@ impl OscoreLayer {
             security_context: AsyncMutex::new(None),
             auth: TlsAuth::new(),
             role,
-            event_sender,
             uuid,
             id_req_sender_map,
+            on_connected: None,
         }
     }
 

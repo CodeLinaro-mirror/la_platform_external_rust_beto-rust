@@ -98,7 +98,7 @@ mod tests {
         let long_name = "This is a very long device name that will definitely exceed the budget";
         test_env
             .identity_manager
-            .update_device_info(identity_common::definitions::DeviceInfo {
+            .update_device_info(identity_manager::types::DeviceInfo {
                 device_name: long_name.to_string(),
             })
             .await

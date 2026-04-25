@@ -1,0 +1,20 @@
+[package]
+name = "google_np_credential_data_types"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+ldt_np_adv.workspace = true
+np_adv = {workspace = true, features = ["alloc"]}
+np_hkdf.workspace = true
+np_creds_interchange.workspace = true
+crypto_provider.workspace = true
+
+base64.workspace = true
+chrono.workspace = true
+protobuf = "3.7.2"
+
+[dev-dependencies]
+crypto_provider_default = {workspace = true, features = ["std"]}

@@ -20,6 +20,7 @@
 //
 //
 
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 use crate::{AuthMode, Http3Error};
 
 #[cfg(not(any(feature = "blaze", feature = "soong")))]

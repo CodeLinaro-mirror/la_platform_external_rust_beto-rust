@@ -1,0 +1,52 @@
+# Copyright 2025 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
+
+package(
+    default_applicable_licenses = ["//third_party/beto_core:license"],
+    default_visibility = [
+        "//third_party/beto_core:__subpackages__",
+    ],
+)
+
+rust_library(
+    name = "wifi_direct",
+    srcs = [
+        "src/lib.rs",
+        "src/platform.rs",
+    ] + select({
+        "//third_party/bazel_platforms/os:android": ["src/platform/android.rs"] + glob([
+            "src/platform/android/*.rs",
+        ]),
+        "//conditions:default": [],
+    }),
+    compile_data = [
+        "Cargo.toml",
+    ],
+    crate_features = [
+        "default",
+    ],
+    proc_macro_deps = [
+        "//third_party/rust/async_trait/v0_1:async_trait",
+    ],
+    deps = [
+        "//third_party/beto_core/nearby/nearby_core_ffi:uniffi",
+        "//third_party/rust/cfg_if/v1:cfg_if",
+        "//third_party/rust/log/v0_4:log",
+        "//third_party/rust/thiserror/v2:thiserror",
+        "//third_party/rust/tokio/v1:tokio",
+        "//third_party/rust/tokio_util/v0_7:tokio_util",
+    ],
+)

@@ -17,9 +17,9 @@ use crate::analytics::service::AnalyticsService;
 use crate::analytics::tests::mock_telemetry_client::MockTelemetryClient;
 use crate::analytics::AnalyticsEvent;
 use crate::{DiscoveryProtocol, ServiceId};
-use identity_common::definitions::VisibilityScope;
 use serial_test::serial;
 use std::time::Duration;
+use unified_protocol_common::VisibilityScope;
 
 #[allow(clippy::unwrap_used)]
 #[tokio::test(start_paused = true)]
@@ -39,7 +39,7 @@ async fn test_analytics_logging() {
     // 3. Test that we can log an event asynchronously.
     let event1 = AnalyticsEvent::DiscoveryStarted {
         protocol: DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
-        visibility_scope: VisibilityScope::Public,
+        visibility_scope: VisibilityScope::Everyone,
     };
     logger.log(event1.clone());
 

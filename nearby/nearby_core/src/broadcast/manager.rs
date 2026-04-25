@@ -430,13 +430,12 @@ impl ManagerInner {
                 visibility_scope,
                 device_capabilities,
             } => {
-                let entry =
-                    engine_request.services.entry(visibility_scope.clone()).or_insert_with(|| {
-                        BroadcastEngineRequestPerIdentity {
-                            services: HashSet::new(),
-                            data_elements: Default::default(),
-                        }
-                    });
+                let entry = engine_request.services.entry(*visibility_scope).or_insert_with(|| {
+                    BroadcastEngineRequestPerIdentity {
+                        services: HashSet::new(),
+                        data_elements: Default::default(),
+                    }
+                });
                 let _ = entry.services.insert(*service_id);
                 entry.data_elements.extend(data_elements.clone());
                 if let Some(device_capabilities) = device_capabilities {

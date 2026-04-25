@@ -14,11 +14,11 @@
 
 use async_trait::async_trait;
 use credential_proto::proto::DiscoveryCredential;
-use identity_common::definitions::VisibilityLevel;
 #[cfg(feature = "test-utils")]
 use mockall::automock;
 use std::collections::HashMap;
 use tokio::sync::mpsc;
+use unified_protocol_common::VisibilityScope;
 
 /// Identity provider events that are sent to the manager.
 #[derive(Debug, Clone)]
@@ -29,7 +29,7 @@ pub enum IdentityProviderEvent {
         remote_credentials: Vec<DiscoveryCredential>,
     },
     /// Rotate credentials request received.
-    RotateCredentials(VisibilityLevel),
+    RotateCredentials(VisibilityScope),
 }
 
 /// Identity provider errors.
@@ -62,6 +62,6 @@ pub trait IdentityProvider: Send + Sync {
     /// 4. Return from the function once the local discovery credentials have been updated with signing keys and distributed.
     async fn update_local_discovery_credentials(
         &self,
-        local_discovery_credentials: HashMap<VisibilityLevel, Vec<DiscoveryCredential>>,
+        local_discovery_credentials: HashMap<VisibilityScope, Vec<DiscoveryCredential>>,
     );
 }

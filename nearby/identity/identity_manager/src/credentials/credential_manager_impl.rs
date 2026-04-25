@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::types::DeviceInfo;
 use crate::{
     credentials::{
         credential_manager::{CredentialManager, LocalDiscoveryCredentials},
@@ -29,11 +30,10 @@ use chrono::{TimeZone, Utc};
 use credential_proto::proto::{
     self, BroadcastCredential, BroadcastCredentialView, ConsumedSaltsBook, DeviceIdentityMetaData,
     DeviceType, DiscoveryCredential, InstanceType, LocalCredentialBook, RemoteCredentialBook,
-    VisibilityLevel as ProtoVisibilityLevel, VisibilityScope as ProtoVisibilityScope,
+    VisibilityScope as ProtoVisibilityScope,
 };
 use crypto_provider::CryptoRng;
 use crypto_provider::{ed25519::Ed25519Provider, sha2::Sha256, CryptoProvider};
-use identity_common::definitions::{DeviceInfo, ProviderName, VisibilityLevel, VisibilityScope};
 use ldt_np_adv::{V0IdentityToken, V0Salt, V0_IDENTITY_TOKEN_LEN, V0_SALT_LEN};
 use log::info;
 use protobuf::{Enum, Message as _};
@@ -48,6 +48,7 @@ use tokio::{
     sync::{broadcast, mpsc, watch},
     task::JoinHandle,
 };
+use unified_protocol_common::{ProviderName, VisibilityScope};
 use up_adv::{
     credential::{
         book::{CredentialBook, CredentialBookBuilder, PrecalculatedOwnedCredentialBookWithId},
@@ -298,17 +299,12 @@ where
                             broadcast_creds_map.get(&discovery_cred.id()).map(|broadcast_cred| {
                                 let mut metadata = new_metadata.clone();
                                 // Only SELF scope credentials should have the stable device ID.
-                                if discovery_cred.visibility_scope().level()
-                                    == ProtoVisibilityLevel::SelfGroup
+                                if discovery_cred.visibility_scope()
+                                    == ProtoVisibilityScope::SelfGroup
                                 {
                                     metadata.set_device_id(preferences.borrow().device_id.to_vec());
                                 }
-                                if discovery_cred.has_visibility_scope() {
-                                    metadata
-                                        .set_visibility_scope(discovery_cred.visibility_scope());
-                                } else {
-                                    metadata.clear_visibility_scope();
-                                }
+                                metadata.set_visibility_scope(discovery_cred.visibility_scope());
 
                                 credentials::replace_credential_encrypted_metadata::<C>(
                                     &broadcast_cred.to_owned(),
@@ -409,9 +405,8 @@ where
         stable_device_id: Option<[u8; DEVICE_ID_LENGTH]>,
     ) -> DeviceIdentityMetaData {
         let mut metadata = self.inner.load().unscoped_metadata.clone();
-        metadata.set_visibility_scope(credential_proto::visibility_scope_to_proto(
-            visibility_scope.clone(),
-        ));
+        metadata
+            .set_visibility_scope(credential_proto::visibility_scope_to_proto(*visibility_scope));
         if let Some(id) = stable_device_id {
             metadata.set_device_id(id.to_vec());
         }
@@ -432,14 +427,15 @@ where
         }
     }
 
-    fn convert_level_int_to_visibility_level(
+    fn convert_scope_int_to_visibility_scope(
         value: i32,
-    ) -> Result<VisibilityLevel, CredentialsError> {
+    ) -> Result<VisibilityScope, CredentialsError> {
         match value {
-            v if v == VisibilityLevel::SelfScope as i32 => Ok(VisibilityLevel::SelfScope),
-            v if v == VisibilityLevel::Family as i32 => Ok(VisibilityLevel::Family),
-            v if v == VisibilityLevel::Contact as i32 => Ok(VisibilityLevel::Contact),
-            v if v == VisibilityLevel::Public as i32 => Ok(VisibilityLevel::Public),
+            v if v == VisibilityScope::SelfScope as i32 => Ok(VisibilityScope::SelfScope),
+            v if v == VisibilityScope::Family as i32 => Ok(VisibilityScope::Family),
+            v if v == VisibilityScope::Organization as i32 => Ok(VisibilityScope::Organization),
+            v if v == VisibilityScope::Contacts as i32 => Ok(VisibilityScope::Contacts),
+            v if v == VisibilityScope::Everyone as i32 => Ok(VisibilityScope::Everyone),
             _ => Err(CredentialsError::InvalidVisibilityScope),
         }
     }
@@ -549,6 +545,53 @@ where
         }
         Err(CredentialsError::InvalidVisibilityScope)
     }
+
+    fn get_active_identities(&self) -> Result<Vec<(IdentityHandle, Vec<u8>)>, CredentialsError> {
+        let inner = self.inner.load();
+        let results: Vec<_> = inner
+            .provider_names
+            .iter()
+            .filter_map(|provider_name| {
+                self.credentials_storage
+                    .get_local_credentials(provider_name)
+                    .ok()
+                    .map(|book| (provider_name, book))
+            })
+            .flat_map(|(provider_name, book)| {
+                let results: Vec<_> = book
+                    .local_credentials()
+                    .iter()
+                    .filter_map(|(scope, scoped_creds)| {
+                        let creds: Vec<_> = scoped_creds
+                            .broadcast_credentials()
+                            .into_iter()
+                            .map(|c| c.to_owned())
+                            .collect();
+                        let active = credentials::find_active_credential(&creds)?;
+                        let id = active.id();
+                        let disc = scoped_creds
+                            .converted_discovery_credentials()
+                            .iter()
+                            .find(|d| d.id() == id)?;
+                        let visibility_scope =
+                            Self::convert_scope_int_to_visibility_scope(scope).ok()?;
+
+                        Some((
+                            IdentityHandle::new(id, provider_name.clone(), visibility_scope),
+                            disc.connection_signature_verification_key().to_vec(),
+                        ))
+                    })
+                    .collect();
+                results.into_iter()
+            })
+            .collect();
+
+        if results.is_empty() {
+            Err(CredentialsError::CredentialNotFound)
+        } else {
+            Ok(results)
+        }
+    }
 }
 
 impl<C> Drop for CredentialManagerImpl<C>
@@ -568,14 +611,13 @@ where
 {
     fn get_v0_broadcast_credential_with_salt(
         &self,
-        visibility_level: &VisibilityLevel,
+        visibility_scope: VisibilityScope,
     ) -> Result<(V0BroadcastCredential, V0Salt), CredentialsError> {
-        // V0 broadcast credentials are only surfaced for a "default" identity provider,
-        // configured in /beto-rust/nearby/identity/common/src/definitions.rs.
+        // V0 broadcast credentials are only surfaced for a "default" identity provider.
         // This prevents the system from generating an encrypted legacy advertisement
         // for every registered identity provider.
         let provider_name = ProviderName::default();
-        let visibility_key = *visibility_level as i32;
+        let visibility_key = visibility_scope as i32;
 
         // Try to get from cache first.
         if let Some(active_cred) = self
@@ -630,7 +672,7 @@ where
         &self,
         visibility_scope: &VisibilityScope,
     ) -> Result<Vec<V1BroadcastCredential>, CredentialsError> {
-        let visibility_key = visibility_scope.level() as i32;
+        let visibility_key = *visibility_scope as i32;
         let mut results = Vec::new();
         let inner = self.inner.load();
         for provider_name in inner.provider_names.clone() {
@@ -800,13 +842,13 @@ where
 
         // TODO: add support for FAMILY scope remote credentials.
         for cred in credentials {
-            let level = cred.visibility_scope().level();
+            let scope = cred.visibility_scope();
 
-            match level {
-                ProtoVisibilityLevel::SelfGroup => self_remote_credentials.push(cred),
-                ProtoVisibilityLevel::ContactsGroup => contacts_remote_credentials.push(cred),
+            match scope {
+                ProtoVisibilityScope::SelfGroup => self_remote_credentials.push(cred),
+                ProtoVisibilityScope::ContactsGroup => contacts_remote_credentials.push(cred),
                 _ => {
-                    // Unknown or unsupported visibility level, ignore.
+                    // Unknown or unsupported visibility scope, ignore.
                 }
             }
         }
@@ -839,15 +881,9 @@ where
             let mut new_inner = inner.as_ref().clone();
             new_inner.private_group_discovery_credential_book = private_group_book.clone();
 
-            // Prune frequent_contact_credentials associated with this provider
-            // that are NOT in the new list.
+            // Prune frequent_contact_credentials associated with this provider that are NOT in the new list.
             new_inner.frequent_contact_credentials.retain(|c| {
-                if !c.has_visibility_scope() {
-                    return false;
-                }
-                let scope = c.visibility_scope();
-
-                if scope.provider_name() == provider_name_str.as_str() {
+                if c.provider_name() == provider_name_str.as_str() {
                     new_contact_cred_ids.contains(&c.id())
                 } else {
                     true // Keep credentials from other providers
@@ -870,9 +906,9 @@ where
     fn wipeout_credentials(
         &self,
         provider_name: &ProviderName,
-        visibility_level: Option<VisibilityLevel>,
+        visibility_scope: Option<VisibilityScope>,
     ) -> Result<(), CredentialsError> {
-        match visibility_level {
+        match visibility_scope {
             None => {
                 // Wipeout all credentials for the provider.
                 self.credentials_storage.delete_credentials_for_provider(provider_name)?;
@@ -891,14 +927,9 @@ where
                     new_inner.private_group_discovery_credential_book = private_group_book.clone();
 
                     // Remove all frequent credentials associated with this provider.
-                    new_inner.frequent_contact_credentials.retain(|c| {
-                        if !c.has_visibility_scope() {
-                            return false;
-                        }
-                        let scope = c.visibility_scope();
-
-                        scope.provider_name() != provider_name_str.as_str()
-                    });
+                    new_inner
+                        .frequent_contact_credentials
+                        .retain(|c| c.provider_name() != provider_name_str.as_str());
 
                     new_inner.frequent_contact_discovery_credential_book =
                         Self::build_book_from_discovery_credentials(
@@ -908,11 +939,11 @@ where
                     new_inner
                 });
             }
-            Some(level) => {
-                // Wipeout specific visibility level credentials.
+            Some(scope) => {
+                // Wipeout specific visibility scope credentials.
                 let mut local_credential_book =
                     self.credentials_storage.get_local_credentials(provider_name)?;
-                if local_credential_book.local_credentials_mut().remove(level as i32) {
+                if local_credential_book.local_credentials_mut().remove(scope as i32) {
                     self.credentials_storage
                         .insert_local_credentials(provider_name, local_credential_book)?;
 
@@ -921,7 +952,7 @@ where
                         if let Some(provider_creds) =
                             new_inner.broadcast_credentials.get_mut(provider_name)
                         {
-                            let _ = provider_creds.remove(&(level as i32));
+                            let _ = provider_creds.remove(&(scope as i32));
                         }
                         new_inner
                     });
@@ -934,7 +965,7 @@ where
     fn replenish_credentials(
         &self,
         provider_name: &ProviderName,
-        visibility_level: Option<VisibilityLevel>,
+        visibility_scope: Option<VisibilityScope>,
     ) -> Result<(), CredentialsError> {
         info!("Replenishing credentials for provider: {provider_name:?}");
         let mut local_credentials = self
@@ -949,28 +980,28 @@ where
             .map(|(k, v)| (k, v.to_owned()))
             .collect::<std::collections::HashMap<_, _>>();
 
-        let levels_to_replenish = match visibility_level {
-            Some(level) => vec![level],
-            // If no level is specified, replenish all supported visibility levels.
+        let scopes_to_replenish = match visibility_scope {
+            Some(scope) => vec![scope],
+            // If no scope is specified, replenish all supported visibility scopes.
             None => self
                 .preferences
                 .borrow()
                 .provider_visibilities
                 .get(&provider_name.0)
-                .map(|levels| {
-                    levels
+                .map(|scopes| {
+                    scopes
                         .iter()
-                        .filter_map(|level_int| {
-                            Self::convert_level_int_to_visibility_level(*level_int).ok()
+                        .filter_map(|scope_int| {
+                            Self::convert_scope_int_to_visibility_scope(*scope_int).ok()
                         })
                         .collect::<Vec<_>>()
                 })
-                .unwrap_or_else(|| vec![VisibilityLevel::SelfScope, VisibilityLevel::Contact]),
+                .unwrap_or_else(|| vec![VisibilityScope::SelfScope, VisibilityScope::Contacts]),
         };
 
-        for visibility_level in levels_to_replenish {
+        for visibility_scope in scopes_to_replenish {
             let broadcast_credentials =
-                local_credentials.entry(visibility_level as i32).or_default();
+                local_credentials.entry(visibility_scope as i32).or_default();
 
             let mut start_time_millis = Utc::now().timestamp_millis();
 
@@ -1005,22 +1036,10 @@ where
                 // TODO: log metrics
             }
 
-            let (visibility_scope, stable_device_id) = match visibility_level {
-                // Only SELF scope credentials should have the stable device ID.
-                VisibilityLevel::SelfScope => (
-                    VisibilityScope::SelfScope { provider: Some(provider_name.0.clone()) },
-                    Some(self.preferences.borrow().device_id),
-                ),
-                VisibilityLevel::Family => {
-                    (VisibilityScope::Family { provider: Some(provider_name.0.clone()) }, None)
-                }
-                VisibilityLevel::Contact => {
-                    (VisibilityScope::Contact { provider: Some(provider_name.0.clone()) }, None)
-                }
-                _ => {
-                    log::warn!("Unsupported non-public visibility level: {visibility_level:?}");
-                    continue;
-                }
+            let stable_device_id = if visibility_scope == VisibilityScope::SelfScope {
+                Some(self.preferences.borrow().device_id)
+            } else {
+                None
             };
 
             for _ in credential_count..EXPECTED_NUM_LOCAL_CREDENTIALS {
@@ -1127,13 +1146,48 @@ where
                             )
                             .ok()?;
                             Some(IdentityHandle::new(
-                                cred.id() as i32,
+                                cred.id(),
                                 provider_name.clone(),
-                                visibility_scope.level(),
+                                visibility_scope,
                             ))
                         })
                 },
             )
         })
+    }
+
+    fn get_active_local_public_key(
+        &self,
+        provider_name: &ProviderName,
+        visibility_scope: VisibilityScope,
+    ) -> Result<Vec<u8>, CredentialsError> {
+        self.get_active_identities()?
+            .into_iter()
+            .find_map(|(handle, key)| {
+                if &handle.provider_name == provider_name
+                    && handle.visibility_scope == visibility_scope
+                {
+                    Some(key)
+                } else {
+                    None
+                }
+            })
+            .ok_or(CredentialsError::CredentialNotFound)
+    }
+
+    fn get_remote_public_key(&self, handle: &IdentityHandle) -> Result<Vec<u8>, CredentialsError> {
+        let remote_creds_book =
+            self.credentials_storage.get_remote_credentials(&handle.provider_name)?;
+        let creds = match handle.visibility_scope {
+            VisibilityScope::SelfScope => remote_creds_book.self_remote_credentials(),
+            VisibilityScope::Contacts => remote_creds_book.contacts_remote_credentials(),
+            _ => return Err(CredentialsError::InvalidVisibilityScope),
+        };
+        for cred in creds {
+            if cred.id() == handle.credential_id {
+                return Ok(cred.connection_signature_verification_key().to_vec());
+            }
+        }
+        Err(CredentialsError::CredentialNotFound)
     }
 }

@@ -19,10 +19,12 @@
 // limitations under the License.
 //
 //
+// High-fidelity fakes for integration testing.
+#[cfg(any(test, feature = "test-util"))]
 pub mod medium;
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "test-util"))]
 pub mod protocol;
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "test-util"))]
 pub mod simulator;
 use crate::discovery::{DeviceProperties, DeviceUniqueId, DiscoveredDeviceInfo};
 use crate::medium::utils::AsyncWriter;
@@ -41,7 +43,7 @@ pub fn presence_device_info(
     let mut service_id_map = HashMap::new();
     service_id_map.insert(service_id, (vec![], None));
     let mut identity_map = HashMap::new();
-    identity_map.insert(VisibilityScope::SelfScope { provider: None }, None);
+    identity_map.insert(VisibilityScope::SelfScope, None);
     let device_unique_id = DeviceUniqueId::Stable(StableDeviceId::new(id.to_be_bytes()));
     let device_info = DiscoveredDeviceInfo {
         device_properties: Some(DeviceProperties {
@@ -66,7 +68,7 @@ pub fn create_test_device() -> NearbyDevice {
             image_url: None,
             device_type: DeviceType::Unknown,
             data_elements: Default::default(),
-            visibility_scope: VisibilityScope::Public,
+            visibility_scope: VisibilityScope::Everyone,
         },
     }
 }

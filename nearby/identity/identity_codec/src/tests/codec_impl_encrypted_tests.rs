@@ -19,15 +19,14 @@ use crate::{
 };
 use common::data_elements::{CoreDataElement, DeviceCapability, ServiceId};
 use crypto_provider_default::CryptoProviderImpl;
-use identity_common::definitions::{
-    DeviceInfo, IdentityProviderConfig, ProviderName, VisibilityLevel, VisibilityScope,
-};
-use identity_manager::{
-    api::IdentityManager, get_identity_manager_with_default_storage, types::StableDeviceId,
-};
+use identity_manager::api::IdentityManager;
+use identity_manager::get_identity_manager_with_default_storage;
+use identity_manager::types::StableDeviceId;
+use identity_manager::types::{DeviceInfo, IdentityProviderConfig};
 use identity_provider::fake_provider::FakeIdentityProvider;
 use rstest::*;
 use std::{collections::HashMap, sync::Arc};
+use unified_protocol_common::{ProviderName, VisibilityScope};
 
 struct TestEnv {
     identity_manager: Arc<dyn IdentityManager>,
@@ -60,7 +59,7 @@ async fn register_test_identity_provider(
     // 1. Setup: register a provider to get credentials
     let config = IdentityProviderConfig {
         provider_name: provider_name.clone(),
-        visibility_levels: vec![VisibilityLevel::SelfScope, VisibilityLevel::Contact],
+        visibility_scopes: vec![VisibilityScope::SelfScope, VisibilityScope::Contacts],
     };
     test_env
         .identity_manager
@@ -90,8 +89,7 @@ async fn test_v0_private_encode_decode_roundtrip(#[future] test_env: TestEnv) {
     let default_provider_name = ProviderName::default();
     let _fake_provider =
         register_test_identity_provider(default_provider_name.clone(), &mut test_env).await;
-    // 2. Create encoding request
-    let visibility = VisibilityLevel::SelfScope;
+    let visibility = VisibilityScope::SelfScope;
     let data_elements = vec![
         CoreDataElement::BleTxPower(10),
         CoreDataElement::ServiceIds(Vec::from([ServiceId::from(4), ServiceId::from(8)])),
@@ -131,7 +129,7 @@ async fn test_v1_private_encode_decode_roundtrip(#[future] test_env: TestEnv) {
         register_test_identity_provider(default_provider_name.clone(), &mut test_env).await;
 
     // 1. Create encoding request for self scope visibility
-    let visibility = VisibilityScope::SelfScope { provider: Some(ProviderName::default().0) };
+    let visibility = VisibilityScope::SelfScope;
     let data_elements = vec![
         CoreDataElement::BleTxPower(10),
         CoreDataElement::ServiceIds(Vec::from([ServiceId::from(9)])),
@@ -197,10 +195,9 @@ async fn test_v1_multi_provider_encode_decode_roundtrip(#[future] test_env: Test
     let _fake_provider_new =
         register_test_identity_provider(new_provider.clone(), &mut test_env_lock).await;
 
-    // 1. Create V1 encoding request with multiple visibility scopes from multiple providers
-    let visibility_1 = VisibilityScope::SelfScope { provider: Some(default_provider.0.clone()) };
-    let visibility_2 = VisibilityScope::Contact { provider: Some(default_provider.0) };
-    let visibility_3 = VisibilityScope::Contact { provider: Some(new_provider.0) };
+    // 1. Create V1 encoding request with multiple visibility
+    let visibility_1 = VisibilityScope::SelfScope;
+    let visibility_2 = VisibilityScope::Contacts;
 
     let data_elements = vec![
         CoreDataElement::BleTxPower(10),
@@ -217,7 +214,6 @@ async fn test_v1_multi_provider_encode_decode_roundtrip(#[future] test_env: Test
     let mut de_map = HashMap::new();
     let _ = de_map.insert(visibility_1, data_elements.clone());
     let _ = de_map.insert(visibility_2, data_elements.clone());
-    let _ = de_map.insert(visibility_3, data_elements.clone());
     let request = EncodingRequest::V1 { data_elements: de_map };
 
     let codec = test_env_lock.codec;
@@ -238,7 +234,7 @@ async fn test_v1_multi_provider_encode_decode_roundtrip(#[future] test_env: Test
     // 5. Verify
     assert!(matches!(device_unique_id, DeviceUniqueId::Stable(StableDeviceId(_))));
     assert_eq!(invalid_sections_count, 0);
-    assert_eq!(decoded_info_list.len(), 6);
+    assert_eq!(decoded_info_list.len(), 4);
     for discovered_device_info in decoded_info_list {
         assert_eq!(discovered_device_info.device_name, "test_device".to_string());
         for de in data_elements.clone() {

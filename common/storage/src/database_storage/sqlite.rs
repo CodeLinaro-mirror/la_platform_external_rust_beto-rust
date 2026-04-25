@@ -47,9 +47,7 @@ impl SqliteStorage {
                 [],
             )
             .map_err(|e| StorageError::DatabaseStorageError(e.to_string()))?;
-        Ok(Self {
-            connection: Mutex::new(connection),
-        })
+        Ok(Self { connection: Mutex::new(connection) })
     }
 }
 
@@ -98,10 +96,7 @@ impl DatabaseStorage for SqliteStorage {
             .map_err(|_| StorageError::DatabaseStorageError("Mutex poisoned".to_string()))?;
         let params: &[&dyn ToSql] = &[&key, &value];
         let _ = conn
-            .execute(
-                "INSERT OR REPLACE INTO data_store (key, value) VALUES (?1, ?2)",
-                params,
-            )
+            .execute("INSERT OR REPLACE INTO data_store (key, value) VALUES (?1, ?2)", params)
             .map_err(|e| StorageError::DatabaseStorageError(e.to_string()))?;
         Ok(())
     }
@@ -112,16 +107,11 @@ impl DatabaseStorage for SqliteStorage {
             .lock()
             .map_err(|_| StorageError::DatabaseStorageError("Mutex poisoned".to_string()))?;
 
-        let tx = conn
-            .transaction()
-            .map_err(|e| StorageError::DatabaseStorageError(e.to_string()))?;
+        let tx =
+            conn.transaction().map_err(|e| StorageError::DatabaseStorageError(e.to_string()))?;
 
         let maybe_value: Option<Vec<u8>> = tx
-            .query_row(
-                "SELECT value FROM data_store WHERE key = ?1",
-                [key],
-                |row| row.get(0),
-            )
+            .query_row("SELECT value FROM data_store WHERE key = ?1", [key], |row| row.get(0))
             .optional()
             .map_err(|e| StorageError::DatabaseStorageError(e.to_string()))?;
 
@@ -131,8 +121,7 @@ impl DatabaseStorage for SqliteStorage {
                 .map_err(|e| StorageError::DatabaseStorageError(e.to_string()))?;
         }
 
-        tx.commit()
-            .map_err(|e| StorageError::DatabaseStorageError(e.to_string()))?;
+        tx.commit().map_err(|e| StorageError::DatabaseStorageError(e.to_string()))?;
 
         Ok(maybe_value)
     }

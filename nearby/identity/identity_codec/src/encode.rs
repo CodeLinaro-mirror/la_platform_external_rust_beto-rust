@@ -32,8 +32,8 @@ use crate::{
 };
 use common::data_elements::{CoreDataElement, DeviceCapability};
 use crypto_provider::{CryptoProvider, CryptoRng};
-use identity_common::definitions::VisibilityScope;
 use std::{collections::HashMap, net::IpAddr};
+use unified_protocol_common::VisibilityScope;
 use up_adv::{
     buffer::VecBuffer,
     default_vec_buffer,
@@ -59,13 +59,13 @@ where
 {
     pub(super) fn encode_v0_encrypted(
         &self,
-        visibility: &identity_common::definitions::VisibilityLevel,
+        visibility: &VisibilityScope,
         data_elements: &[CoreDataElement],
     ) -> Result<AdvertisementServiceData, EncodingWithVisibilityError> {
         use up_adv::legacy::{data_elements::psm::PsmDataElement, serialize::LdtEncoder};
 
         let (credential, salt) =
-            self.identity_manager.get_v0_broadcast_credential_with_salt(visibility)?;
+            self.identity_manager.get_v0_broadcast_credential_with_salt(*visibility)?;
         let encoder = LdtEncoder::<C>::new(salt, &credential);
         let mut builder = LegacyAdvBuilder::new(encoder);
 
@@ -112,7 +112,7 @@ where
         &self,
         data_elements: &HashMap<VisibilityScope, Vec<CoreDataElement>>,
     ) -> Result<AdvertisementServiceData, EncodingWithVisibilityError> {
-        if let Some(elements) = data_elements.get(&VisibilityScope::Public) {
+        if let Some(elements) = data_elements.get(&VisibilityScope::Everyone) {
             if data_elements.len() > 1 {
                 return Err(EncodingWithVisibilityError::InvalidV1EncodingRequest {
                     source: InvalidPublicNonPublicMerge,
@@ -150,8 +150,7 @@ where
                 adv_builder.mic_encrypted_section_builder::<C>(&credential)?;
 
             add_data_elements_to_section_builder::<_>(data_elements, &mut section_builder)?;
-            if visibility_scope.level() != identity_common::definitions::VisibilityLevel::SelfScope
-            {
+            if *visibility_scope != VisibilityScope::SelfScope {
                 // Add broadcast session ID for non-SELF scope encrypted advertisements.
                 let mut broadcast_session_id = ArrayVec::new();
                 broadcast_session_id.extend_from_slice(
@@ -180,7 +179,7 @@ where
     ) -> Result<AdvertisementServiceData, EncodingWithVisibilityError> {
         let buffer = default_vec_buffer();
         let mut adv_builder = ExtendedAdvBuilder::new_unsalted(buffer);
-        if let Some(elements) = data_elements.get(&VisibilityScope::Public) {
+        if let Some(elements) = data_elements.get(&VisibilityScope::Everyone) {
             if data_elements.len() > 1 {
                 return Err(EncodingWithVisibilityError::InvalidV1EncodingRequest {
                     source: InvalidPublicNonPublicMerge,

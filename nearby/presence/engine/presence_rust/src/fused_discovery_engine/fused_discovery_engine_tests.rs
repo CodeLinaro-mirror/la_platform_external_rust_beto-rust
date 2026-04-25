@@ -21,6 +21,7 @@ use crate::fused_discovery_engine::discovery_engine_request::{
 };
 use crate::fused_discovery_engine::endpoint_id::EndpointId;
 use crate::scan_controller::{MockScanController, ScanOptions};
+use crypto_provider_default::CryptoProviderImpl;
 use mockall::predicate::{always, eq};
 use rstest::*;
 use std::net::IpAddr;
@@ -75,7 +76,12 @@ impl TestEnv {
         engine_request.set_priority(Priority::LowLatency);
 
         let discovered_device_info = DiscoveredDeviceInfo {
-            endpoint_id: EndpointId::try_from((vec![0x01], "device")).unwrap(),
+            endpoint_id: EndpointId::try_from((
+                vec![0x01],
+                "device",
+                std::marker::PhantomData::<CryptoProviderImpl>,
+            ))
+            .unwrap(),
             presence_medium: NearbyMedium::Ble,
             actions: Vec::from([action_1]),
             ..Default::default()

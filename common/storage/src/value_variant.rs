@@ -13,7 +13,7 @@
 // limitations under the License.
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-use objc2::{AllocAnyThread, rc::Retained};
+use objc2::{rc::Retained, AllocAnyThread};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2_foundation::{NSNumber, NSString};
 
@@ -76,9 +76,7 @@ impl ValueType for u8 {
         value
             .as_u64()
             .map(|u| u as u8)
-            .ok_or(ConversionError::UnsupportedConversion(
-                format!("{value:?}",),
-            ))
+            .ok_or(ConversionError::UnsupportedConversion(format!("{value:?}",)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -95,9 +93,7 @@ impl ValueType for u8 {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     fn to_nsobject(self, _: values::Token) -> Retained<objc2_foundation::NSObject> {
         let allocated = NSNumber::alloc();
-        NSNumber::initWithUnsignedChar(allocated, self)
-            .into_super()
-            .into_super()
+        NSNumber::initWithUnsignedChar(allocated, self).into_super().into_super()
     }
 }
 
@@ -112,9 +108,7 @@ impl ValueType for u32 {
         value
             .as_u64()
             .map(|u| u as u32)
-            .ok_or(ConversionError::UnsupportedConversion(
-                format!("{value:?}",),
-            ))
+            .ok_or(ConversionError::UnsupportedConversion(format!("{value:?}",)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -131,9 +125,7 @@ impl ValueType for u32 {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     fn to_nsobject(self, _: values::Token) -> Retained<objc2_foundation::NSObject> {
         let allocated = NSNumber::alloc();
-        NSNumber::initWithUnsignedInt(allocated, self)
-            .into_super()
-            .into_super()
+        NSNumber::initWithUnsignedInt(allocated, self).into_super().into_super()
     }
 }
 
@@ -153,9 +145,7 @@ impl ValueType for f32 {
         value
             .as_f64()
             .map(|f| f as f32)
-            .ok_or(ConversionError::UnsupportedConversion(
-                format!("{value:?}",),
-            ))
+            .ok_or(ConversionError::UnsupportedConversion(format!("{value:?}",)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -172,9 +162,7 @@ impl ValueType for f32 {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     fn to_nsobject(self, _: values::Token) -> Retained<objc2_foundation::NSObject> {
         let allocated = NSNumber::alloc();
-        NSNumber::initWithFloat(allocated, self)
-            .into_super()
-            .into_super()
+        NSNumber::initWithFloat(allocated, self).into_super().into_super()
     }
 }
 
@@ -186,9 +174,7 @@ impl ValueType for u64 {
 
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     fn try_from_value(value: serde_json::Value, _: values::Token) -> Result<Self, ConversionError> {
-        value.as_u64().ok_or(ConversionError::UnsupportedConversion(
-            format!("{value:?}",),
-        ))
+        value.as_u64().ok_or(ConversionError::UnsupportedConversion(format!("{value:?}",)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -196,17 +182,16 @@ impl ValueType for u64 {
         value: &objc2_foundation::NSObject,
         _: values::Token,
     ) -> Result<Self, ConversionError> {
-        value.downcast_ref::<NSNumber>().map(|n| n.as_u64()).ok_or(
-            ConversionError::UnsupportedConversion(format!("{value:?}",)),
-        )
+        value
+            .downcast_ref::<NSNumber>()
+            .map(|n| n.as_u64())
+            .ok_or(ConversionError::UnsupportedConversion(format!("{value:?}",)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     fn to_nsobject(self, _: values::Token) -> Retained<objc2_foundation::NSObject> {
         let allocated = NSNumber::alloc();
-        NSNumber::initWithUnsignedLongLong(allocated, self)
-            .into_super()
-            .into_super()
+        NSNumber::initWithUnsignedLongLong(allocated, self).into_super().into_super()
     }
 }
 
@@ -218,9 +203,10 @@ impl ValueType for u128 {
 
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     fn try_from_value(value: serde_json::Value, _: values::Token) -> Result<Self, ConversionError> {
-        value.as_str().and_then(|s| s.parse::<u128>().ok()).ok_or(
-            ConversionError::UnsupportedConversion(format!("{value:?}",)),
-        )
+        value
+            .as_str()
+            .and_then(|s| s.parse::<u128>().ok())
+            .ok_or(ConversionError::UnsupportedConversion(format!("{value:?}",)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -235,13 +221,9 @@ impl ValueType for u128 {
             .downcast_ref::<NSString>()
             .and_then(|n| unsafe {
                 let slice = std::slice::from_raw_parts(n.UTF8String() as *const u8, n.len());
-                std::str::from_utf8(slice)
-                    .ok()
-                    .and_then(|s| s.parse::<u128>().ok())
+                std::str::from_utf8(slice).ok().and_then(|s| s.parse::<u128>().ok())
             })
-            .ok_or(ConversionError::UnsupportedConversion(
-                format!("{value:?}",),
-            ))
+            .ok_or(ConversionError::UnsupportedConversion(format!("{value:?}",)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -258,11 +240,7 @@ impl ValueType for bool {
 
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     fn try_from_value(value: serde_json::Value, _: values::Token) -> Result<Self, ConversionError> {
-        value
-            .as_bool()
-            .ok_or(ConversionError::UnsupportedConversion(
-                format!("{value:?}",),
-            ))
+        value.as_bool().ok_or(ConversionError::UnsupportedConversion(format!("{value:?}",)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -270,17 +248,16 @@ impl ValueType for bool {
         value: &objc2_foundation::NSObject,
         _: values::Token,
     ) -> Result<Self, ConversionError> {
-        value.downcast_ref::<NSNumber>().map(|n| n.as_bool()).ok_or(
-            ConversionError::UnsupportedConversion(format!("{value:?}",)),
-        )
+        value
+            .downcast_ref::<NSNumber>()
+            .map(|n| n.as_bool())
+            .ok_or(ConversionError::UnsupportedConversion(format!("{value:?}",)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     fn to_nsobject(self, _: values::Token) -> Retained<objc2_foundation::NSObject> {
         let allocated = NSNumber::alloc();
-        NSNumber::initWithBool(allocated, self)
-            .into_super()
-            .into_super()
+        NSNumber::initWithBool(allocated, self).into_super().into_super()
     }
 }
 
@@ -295,9 +272,7 @@ impl ValueType for String {
         value
             .as_str()
             .map(|s| s.to_string())
-            .ok_or(ConversionError::UnsupportedConversion(
-                format!("{value:?}",),
-            ))
+            .ok_or(ConversionError::UnsupportedConversion(format!("{value:?}",)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -314,9 +289,7 @@ impl ValueType for String {
                 let slice = std::slice::from_raw_parts(n.UTF8String() as *const u8, n.len());
                 String::from_utf8(slice.to_vec()).ok()
             })
-            .ok_or(ConversionError::UnsupportedConversion(
-                format!("{value:?}",),
-            ))
+            .ok_or(ConversionError::UnsupportedConversion(format!("{value:?}",)))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]

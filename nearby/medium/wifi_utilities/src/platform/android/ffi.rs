@@ -50,7 +50,7 @@ pub trait WifiUtilitiesFfi: Send + Sync + 'static + std::fmt::Debug {
 }
 
 /// Wi-Fi operation modes.
-#[derive(uniffi::Enum, Clone, Default, PartialEq, Debug, Eq)]
+#[derive(uniffi::Enum, Clone, Default, PartialEq, Debug, Eq, Hash)]
 pub enum WifiOperationModeFfi {
     /// Wi-Fi Direct group client operational mode.
     #[default]
@@ -62,7 +62,7 @@ pub enum WifiOperationModeFfi {
 }
 
 /// Error type for Wi-Fi utility operations.
-#[derive(uniffi::Error, Error, Debug, Eq, PartialEq)]
+#[derive(uniffi::Error, Error, Debug, Eq, PartialEq, Clone)]
 pub enum WifiUtilityErrorFfi {
     /// The operation or resource is not available.
     #[error("Operation or resource is not available.")]

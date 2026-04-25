@@ -89,7 +89,11 @@ impl AdvDecoder {
         // TODO: decode dedup_hint in the np_adv lib.
         let device_name = String::from("device name");
         let dedup_hint = vec![0x01];
-        let endpoint_id = EndpointId::try_from((dedup_hint.clone(), device_name.as_str()))?;
+        let endpoint_id = EndpointId::try_from((
+            dedup_hint.clone(),
+            device_name.as_str(),
+            std::marker::PhantomData::<CryptoProviderImpl>,
+        ))?;
         Ok(DiscoveredDeviceInfo {
             actions: v0_data_elements.actions,
             tx_power: v0_data_elements.tx_power,
@@ -114,7 +118,11 @@ impl AdvDecoder {
         // TODO: decode dedup_hint in the np_adv lib.
         let device_name = String::from("device name");
         let dedup_hint = vec![0x01];
-        let endpoint_id = EndpointId::try_from((dedup_hint.clone(), device_name.as_str()))?;
+        let endpoint_id = EndpointId::try_from((
+            dedup_hint.clone(),
+            device_name.as_str(),
+            std::marker::PhantomData::<CryptoProviderImpl>,
+        ))?;
         Result::Ok(DiscoveredDeviceInfo {
             actions: v0_data_elements.actions,
             tx_power: v0_data_elements.tx_power,

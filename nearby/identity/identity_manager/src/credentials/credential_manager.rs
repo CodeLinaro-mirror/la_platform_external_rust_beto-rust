@@ -16,10 +16,10 @@ use crate::{credentials::EncryptedMetadata, errors::CredentialsError, types::Ide
 use credential_proto::proto::BroadcastCredential;
 use credential_proto::proto::DiscoveryCredential;
 use credential_proto::proto::LocalCredentialBook;
-use identity_common::definitions::{DeviceInfo, ProviderName, VisibilityLevel, VisibilityScope};
 use ldt_np_adv::{V0IdentityToken, V0Salt};
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{broadcast, watch};
+use unified_protocol_common::{ProviderName, VisibilityScope};
 use up_adv::credential::{
     book::PrecalculatedOwnedCredentialBookWithId, v0::V0BroadcastCredential,
     v1::V1BroadcastCredential,
@@ -31,7 +31,7 @@ pub(crate) trait CredentialManager: Send + Sync {
     /// Fetch a V0 Broadcast Credential prepared for `up_adv` V0 serialization.
     fn get_v0_broadcast_credential_with_salt(
         &self,
-        visibility: &VisibilityLevel,
+        visibility: VisibilityScope,
     ) -> Result<(V0BroadcastCredential, V0Salt), CredentialsError>;
 
     /// Fetch all of the active V1 broadcast credentials prepared for `up_adv` V1 serialization.
@@ -66,18 +66,18 @@ pub(crate) trait CredentialManager: Send + Sync {
         credentials: Vec<DiscoveryCredential>,
     ) -> Result<(), CredentialsError>;
 
-    //// Wipeout all credentials for the associated identity provider + optional visibility level.
+    //// Wipeout all credentials for the associated identity provider + optional visibility scope.
     fn wipeout_credentials(
         &self,
         provider_name: &ProviderName,
-        visibility_level: Option<VisibilityLevel>,
+        visibility_scope: Option<VisibilityScope>,
     ) -> Result<(), CredentialsError>;
 
-    /// Replenish a full set of credentials for the associated identity provider + optional visibility level.
+    /// Replenish a full set of credentials for the associated identity provider + optional visibility scope.
     fn replenish_credentials(
         &self,
         provider_name: &ProviderName,
-        visibility_level: Option<VisibilityLevel>,
+        visibility_scope: Option<VisibilityScope>,
     ) -> Result<(), CredentialsError>;
 
     /// Update storage and cache with the local credential book which has been "primed" with signing keys by the respective identity provider.
@@ -101,6 +101,16 @@ pub(crate) trait CredentialManager: Send + Sync {
 
     /// Derive an identity handle from the decrypted discovery credential ID.
     fn get_identity_handle_from_id(&self, id: i64) -> Option<IdentityHandle>;
+
+    /// Fetch the active local public key matching the provider name and visibility scope.
+    fn get_active_local_public_key(
+        &self,
+        provider_name: &ProviderName,
+        visibility_scope: VisibilityScope,
+    ) -> Result<Vec<u8>, CredentialsError>;
+
+    /// Fetch the specific remote peer's public key from the remote credential book.
+    fn get_remote_public_key(&self, handle: &IdentityHandle) -> Result<Vec<u8>, CredentialsError>;
 }
 
 /// Local discovery credentials.

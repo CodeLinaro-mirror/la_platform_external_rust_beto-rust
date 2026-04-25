@@ -21,7 +21,23 @@
 //
 
 use crate::{errors::IdentityManagerError, identity_storage::DEVICE_ID_LENGTH};
-use identity_common::definitions::{ProviderName, VisibilityLevel};
+use unified_protocol_common::{ProviderName, VisibilityScope};
+
+/// Config for registering identity providers.
+#[derive(Debug, Clone)]
+pub struct IdentityProviderConfig {
+    /// Provider name
+    pub provider_name: ProviderName,
+    /// Visibility scopes
+    pub visibility_scopes: Vec<VisibilityScope>,
+}
+
+/// Local device information.
+#[derive(Debug, Clone, Default)]
+pub struct DeviceInfo {
+    /// Local device name.
+    pub device_name: String,
+}
 
 /// The stable device ID is a property used to identify a device across different broadcast sessions.
 /// It is distributed *only* to SELF scope peer devices (i.e. same-account devices), and is packaged
@@ -92,20 +108,42 @@ impl BroadcastSessionId {
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct IdentityHandle {
     /// Credential id
-    pub credential_id: i32,
+    pub credential_id: i64,
     /// Name of the provider
     pub provider_name: ProviderName,
-    /// Visibility level
-    pub visibility_level: VisibilityLevel,
+    /// Visibility scope
+    pub visibility_scope: VisibilityScope,
 }
 
 impl IdentityHandle {
     /// Creates an identity handle.
     pub fn new(
-        credential_id: i32,
+        credential_id: i64,
         provider_name: ProviderName,
-        visibility_level: VisibilityLevel,
+        visibility_scope: VisibilityScope,
     ) -> Self {
-        Self { credential_id, provider_name, visibility_level }
+        Self { credential_id, provider_name, visibility_scope }
     }
+}
+
+/// Identity proof used during TLS handshake.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IdentityProof {
+    /// Ed25519 SPKI for 'Certificate' message.
+    pub raw_public_key: Vec<u8>,
+    /// 4-byte random salt.
+    pub salt: [u8; 4],
+    /// 64-bit hash of peer's public key.
+    pub chosen_peer_identity: u64,
+    /// Serialized Binary Fuse Filter.
+    pub filter: Vec<u8>,
+}
+
+/// Result of matching a wire blob filter against local identities.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MatchResult {
+    /// The handle used to refer to the matched hardware key.
+    pub handle: IdentityHandle,
+    /// The SPKI bytes to be sent in the TLS 'Certificate' message.
+    pub raw_public_key: Vec<u8>,
 }

@@ -1,0 +1,25 @@
+[package]
+name = "np_dissect"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+mlua = { workspace = true, features = ["lua54", "module", "async"] }
+np_adv = { workspace = true, features = ["devtools"] }
+ldt_np_adv.workspace = true
+np_cli_support = { path = "../np_cli_support" }
+np_creds_interchange = { path = "../np_creds_interchange" }
+google_np_credential_data_types = { path = "../google_np_credential_data_types" }
+crypto_provider_default = { workspace = true, features = ["default"] }
+crypto_provider.workspace = true
+hex-literal.workspace = true
+env_logger.workspace = true
+strum.workspace = true
+strum_macros.workspace = true

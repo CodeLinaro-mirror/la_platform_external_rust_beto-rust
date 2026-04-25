@@ -23,7 +23,7 @@ pub(crate) mod endpoint;
 mod manager;
 pub(crate) mod transfer;
 
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 pub use crate::connection::endpoint::protocol::{
     BwmNegotiationEvent, ClientConnectionMethod, CommunicationProtocolImpl, DeviceLinkStatus,
@@ -31,14 +31,14 @@ pub use crate::connection::endpoint::protocol::{
     ServiceConnection, SignalingChannel, UpgradeCapability, UpgradeResponse,
 };
 
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 pub use crate::connection::endpoint::{
     AuthenticatedRelationship, ChannelCloseSource, UnconfirmedRelationship,
 };
 
 // removed
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "test-util"))]
 pub use crate::connection::endpoint::create_channel_manager_with_creator;
 use crate::connection::manager::ConnectionManagerImpl;
 use crate::discovery::{DeviceUniqueId, IdentityHandle};
@@ -46,7 +46,7 @@ use crate::medium::{ConnectionInfo, MediumManager};
 use crate::{ConnectionHandle, ConnectionRequest, DiscoveryProtocol};
 use async_trait::async_trait;
 use identity_codec::api::Codec;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "test-util"))]
 use mockall::automock;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
@@ -57,7 +57,7 @@ pub type Result<T> = std::result::Result<T, ConnectionError>;
 /// Manages the lifecycle of connections, including initiating outgoing connections and handling
 /// incoming connections from various sources.
 #[async_trait]
-#[cfg_attr(any(test, feature = "testing"), automock)]
+#[cfg_attr(any(test, feature = "test-util"), automock)]
 pub trait ConnectionManager: Send + Sync {
     /// Initiates an outgoing connection to a remote device.
     ///

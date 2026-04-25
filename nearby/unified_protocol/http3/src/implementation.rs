@@ -21,17 +21,234 @@
 //
 
 mod auth;
-mod client;
+mod client_v1;
+mod client_v2;
 mod connection;
-mod server;
+mod server_v1;
+mod server_v2;
 #[cfg(any(feature = "blaze", feature = "soong"))]
 mod test_certs;
 
-use crate::{Http3Client, Http3Error, Http3Server, PacketReceiver, PacketSender};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
-use tokio::net::UdpSocket;
-use unified_protocol_common::get_network_io;
+#[allow(missing_docs)]
+pub mod v1 {
+    use crate::v1::{Http3Client, Http3Server};
+    use crate::{Http3Error, PacketReceiver, PacketSender};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+    use std::sync::Arc;
+    use tokio::net::UdpSocket;
+    use unified_protocol_common::get_network_io;
+
+    pub async fn new_client(
+        socket_addr: SocketAddr,
+        local_addr: Option<IpAddr>,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Client>, Http3Error> {
+        let bind_addr = if let Some(ip) = local_addr {
+            SocketAddr::new(ip, 0)
+        } else if socket_addr.is_ipv4() {
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 0)
+        } else {
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0)), 0)
+        };
+        let socket = get_network_io().bind_and_connect(bind_addr, socket_addr).await?;
+        new_client_with_socket(Arc::new(socket), auth_mode)
+    }
+
+    pub fn new_client_with_socket(
+        socket: Arc<UdpSocket>,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Client>, Http3Error> {
+        let peer_addr = socket.peer_addr()?;
+        let local_addr = socket.local_addr()?;
+        let sender = Box::new(socket.clone());
+        let receiver = Box::new(socket);
+        new_client_with_packet_io(sender, receiver, local_addr, peer_addr, auth_mode)
+    }
+
+    pub fn new_client_with_packet_io(
+        packet_sender: Box<dyn PacketSender>,
+        packet_receiver: Box<dyn PacketReceiver>,
+        local_addr: SocketAddr,
+        peer_addr: SocketAddr,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Client>, Http3Error> {
+        let client = super::client_v1::QuicheHttp3Client::new(
+            packet_sender,
+            packet_receiver,
+            local_addr,
+            peer_addr,
+            auth_mode,
+        )?;
+        Ok(Box::new(client))
+    }
+
+    pub async fn new_server(
+        socket_addr: SocketAddr,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Server>, Http3Error> {
+        let socket = Arc::new(get_network_io().bind_udp_socket(socket_addr).await?);
+        new_server_with_socket(socket, auth_mode)
+    }
+
+    pub fn new_server_with_socket(
+        socket: Arc<UdpSocket>,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Server>, Http3Error> {
+        let local_addr = socket.local_addr()?;
+        let sender = Box::new(socket.clone());
+        let receiver = Box::new(socket);
+        new_server_with_packet_io(sender, receiver, local_addr, auth_mode)
+    }
+
+    pub fn new_server_with_packet_io(
+        packet_sender: Box<dyn PacketSender>,
+        packet_receiver: Box<dyn PacketReceiver>,
+        local_addr: SocketAddr,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Server>, Http3Error> {
+        let server = super::server_v1::QuicheHttp3Server::new(
+            packet_sender,
+            packet_receiver,
+            local_addr,
+            auth_mode,
+        )?;
+        Ok(Box::new(server))
+    }
+}
+
+#[allow(missing_docs)]
+pub mod v2 {
+    use crate::v2::{Http3Client, Http3Server};
+    use crate::{Http3Error, PacketReceiver, PacketSender};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+    use std::sync::Arc;
+    use tokio::net::UdpSocket;
+    use unified_protocol_common::get_network_io;
+
+    // TODO: For authentication and dedupping, pass the following as 0-RTT data.
+    //   1) Session ID (right now it's called dedupe hint)
+    //   2) identity hint
+    //   3) Encrypted identity token (A byte array)
+    //   4) device name + device type
+    /// Creates a new QuicheHttp3Client to connect to the specified remote peer address.
+    ///
+    /// # Arguments
+    ///
+    /// * `socket_addr` - The address of the remote peer to connect to.
+    pub async fn new_client(
+        socket_addr: SocketAddr,
+        local_addr: Option<IpAddr>,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Client>, Http3Error> {
+        let bind_addr = if let Some(ip) = local_addr {
+            SocketAddr::new(ip, 0)
+        } else if socket_addr.is_ipv4() {
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 0)
+        } else {
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0)), 0)
+        };
+        let socket = get_network_io().bind_and_connect(bind_addr, socket_addr).await?;
+        new_client_with_socket(Arc::new(socket), auth_mode)
+    }
+
+    /// Creates a new QuicheHttp3Client using an existing UDP socket.
+    ///
+    /// The socket must be **bound** to a local address and **connected** to a remote peer address.
+    ///
+    /// # Arguments
+    ///
+    /// * `socket` - The connected UDP socket.
+    pub fn new_client_with_socket(
+        socket: Arc<UdpSocket>,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Client>, Http3Error> {
+        let peer_addr = socket.peer_addr()?;
+        let local_addr = socket.local_addr()?;
+        let sender = Box::new(socket.clone());
+        let receiver = Box::new(socket);
+        new_client_with_packet_io(sender, receiver, local_addr, peer_addr, auth_mode)
+    }
+
+    /// Creates a new QuicheHttp3Client with custom packet I/O.
+    ///
+    /// # Arguments
+    ///
+    /// * `packet_sender` - The interface for sending packets.
+    /// * `packet_receiver` - The interface for receiving packets.
+    /// * `local_addr` - The local address of the client.
+    /// * `peer_addr` - The address of the remote peer.
+    pub fn new_client_with_packet_io(
+        packet_sender: Box<dyn PacketSender>,
+        packet_receiver: Box<dyn PacketReceiver>,
+        local_addr: SocketAddr,
+        peer_addr: SocketAddr,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Client>, Http3Error> {
+        let client = super::client_v2::QuicheHttp3Client::new(
+            packet_sender,
+            packet_receiver,
+            local_addr,
+            peer_addr,
+            auth_mode,
+        )?;
+        Ok(Box::new(client))
+    }
+
+    /// Creates a new QuicheHttp3Server bound to the specified local address.
+    ///
+    /// # Arguments
+    ///
+    /// * `socket_addr` - The local address to bind to.
+    pub async fn new_server(
+        socket_addr: SocketAddr,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Server>, Http3Error> {
+        let socket = Arc::new(get_network_io().bind_udp_socket(socket_addr).await?);
+        new_server_with_socket(socket, auth_mode)
+    }
+
+    /// Creates a new QuicheHttp3Server using an existing UDP socket.
+    ///
+    /// The socket must be **bound** to a local address.
+    ///
+    /// # Arguments
+    ///
+    /// * `socket` - The bound UDP socket.
+    pub fn new_server_with_socket(
+        socket: Arc<UdpSocket>,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Server>, Http3Error> {
+        // Ensure the socket is bound.
+        let local_addr = socket.local_addr()?;
+        let sender = Box::new(socket.clone());
+        let receiver = Box::new(socket);
+        new_server_with_packet_io(sender, receiver, local_addr, auth_mode)
+    }
+
+    /// Creates a new QuicheHttp3Server with custom packet I/O.
+    ///
+    /// # Arguments
+    ///
+    /// * `packet_sender` - The interface for sending packets.
+    /// * `packet_receiver` - The interface for receiving packets.
+    /// * `local_addr` - The local address the server is bound to.
+    pub fn new_server_with_packet_io(
+        packet_sender: Box<dyn PacketSender>,
+        packet_receiver: Box<dyn PacketReceiver>,
+        local_addr: SocketAddr,
+        auth_mode: crate::AuthMode,
+    ) -> Result<Box<dyn Http3Server>, Http3Error> {
+        let server = super::server_v2::QuicheHttp3Server::new(
+            packet_sender,
+            packet_receiver,
+            local_addr,
+            auth_mode,
+        )?;
+        Ok(Box::new(server))
+    }
+}
+
+use crate::Http3Error;
 
 /// Default value for max_idle_timeout transport parameter.
 const QUICHE_IDLE_TIMEOUT_MS: u64 = 300_000;
@@ -72,124 +289,6 @@ impl From<quiche::h3::Error> for Http3Error {
             _ => Http3Error::ProtocolSpecificError(e.to_string()),
         }
     }
-}
-
-// TODO: For authentication and dedupping, pass the following as 0-RTT data.
-//   1) Session ID (right now it's called dedupe hint)
-//   2) identity hint
-//   3) Encrypted identity token (A byte array)
-//   4) device name + device type
-/// Creates a new QuicheHttp3Client to connect to the specified remote peer address.
-///
-/// # Arguments
-///
-/// * `socket_addr` - The address of the remote peer to connect to.
-pub async fn new_client(
-    socket_addr: SocketAddr,
-    local_addr: Option<IpAddr>,
-    auth_mode: crate::AuthMode,
-) -> Result<Box<dyn Http3Client>, Http3Error> {
-    let bind_addr = if let Some(ip) = local_addr {
-        SocketAddr::new(ip, 0)
-    } else if socket_addr.is_ipv4() {
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 0)
-    } else {
-        SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0)), 0)
-    };
-    let socket = get_network_io().bind_and_connect(bind_addr, socket_addr).await?;
-    new_client_with_socket(Arc::new(socket), auth_mode)
-}
-
-/// Creates a new QuicheHttp3Client using an existing UDP socket.
-///
-/// The socket must be **bound** to a local address and **connected** to a remote peer address.
-///
-/// # Arguments
-///
-/// * `socket` - The connected UDP socket.
-pub fn new_client_with_socket(
-    socket: Arc<UdpSocket>,
-    auth_mode: crate::AuthMode,
-) -> Result<Box<dyn Http3Client>, Http3Error> {
-    let peer_addr = socket.peer_addr()?;
-    let local_addr = socket.local_addr()?;
-    let sender = Box::new(socket.clone());
-    let receiver = Box::new(socket);
-    new_client_with_packet_io(sender, receiver, local_addr, peer_addr, auth_mode)
-}
-
-/// Creates a new QuicheHttp3Client with custom packet I/O.
-///
-/// # Arguments
-///
-/// * `packet_sender` - The interface for sending packets.
-/// * `packet_receiver` - The interface for receiving packets.
-/// * `local_addr` - The local address of the client.
-/// * `peer_addr` - The address of the remote peer.
-pub fn new_client_with_packet_io(
-    packet_sender: Box<dyn PacketSender>,
-    packet_receiver: Box<dyn PacketReceiver>,
-    local_addr: SocketAddr,
-    peer_addr: SocketAddr,
-    auth_mode: crate::AuthMode,
-) -> Result<Box<dyn Http3Client>, Http3Error> {
-    let client = client::QuicheHttp3Client::new(
-        packet_sender,
-        packet_receiver,
-        local_addr,
-        peer_addr,
-        auth_mode,
-    )?;
-    Ok(Box::new(client))
-}
-
-/// Creates a new QuicheHttp3Server bound to the specified local address.
-///
-/// # Arguments
-///
-/// * `socket_addr` - The local address to bind to.
-pub async fn new_server(
-    socket_addr: SocketAddr,
-    auth_mode: crate::AuthMode,
-) -> Result<Box<dyn Http3Server>, Http3Error> {
-    let socket = Arc::new(get_network_io().bind_udp_socket(socket_addr).await?);
-    new_server_with_socket(socket, auth_mode)
-}
-
-/// Creates a new QuicheHttp3Server using an existing UDP socket.
-///
-/// The socket must be **bound** to a local address.
-///
-/// # Arguments
-///
-/// * `socket` - The bound UDP socket.
-pub fn new_server_with_socket(
-    socket: Arc<UdpSocket>,
-    auth_mode: crate::AuthMode,
-) -> Result<Box<dyn Http3Server>, Http3Error> {
-    // Ensure the socket is bound.
-    let local_addr = socket.local_addr()?;
-    let sender = Box::new(socket.clone());
-    let receiver = Box::new(socket);
-    new_server_with_packet_io(sender, receiver, local_addr, auth_mode)
-}
-
-/// Creates a new QuicheHttp3Server with custom packet I/O.
-///
-/// # Arguments
-///
-/// * `packet_sender` - The interface for sending packets.
-/// * `packet_receiver` - The interface for receiving packets.
-/// * `local_addr` - The local address the server is bound to.
-pub fn new_server_with_packet_io(
-    packet_sender: Box<dyn PacketSender>,
-    packet_receiver: Box<dyn PacketReceiver>,
-    local_addr: SocketAddr,
-    auth_mode: crate::AuthMode,
-) -> Result<Box<dyn Http3Server>, Http3Error> {
-    let server =
-        server::QuicheHttp3Server::new(packet_sender, packet_receiver, local_addr, auth_mode)?;
-    Ok(Box::new(server))
 }
 
 #[cfg(test)]

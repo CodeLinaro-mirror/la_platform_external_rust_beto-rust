@@ -28,7 +28,7 @@
 
 use super::test_utils::*;
 
-use crate::{new_client, new_client_with_socket, new_server, new_server_with_socket};
+use crate::v2::{new_client, new_client_with_socket, new_server, new_server_with_socket};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use tokio::net::UdpSocket;
@@ -38,7 +38,7 @@ use tokio::time::{timeout, Duration};
 #[tokio::test]
 #[ignore]
 async fn test_handshake_with_socket_address() {
-    use crate::api::Http3ServerEvent;
+    use crate::v2::Http3ServerEvent;
 
     let server_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9005);
     let server = new_server(server_addr, crate::AuthMode::Unauthenticated).await.unwrap();
@@ -47,7 +47,7 @@ async fn test_handshake_with_socket_address() {
     let client = Arc::new(client);
     let client_clone = client.clone();
     tokio::spawn(async move {
-        let _ = timeout(Duration::from_secs(1), client_clone.connect()).await.unwrap().unwrap();
+        timeout(Duration::from_secs(1), client_clone.connect()).await.unwrap().unwrap();
     });
 
     let server_event = timeout(Duration::from_secs(1), server.next_event())
@@ -65,7 +65,7 @@ async fn test_handshake_with_socket_address() {
 #[tokio::test]
 #[ignore]
 async fn test_handshake_with_udp_socket() {
-    use crate::api::Http3ServerEvent;
+    use crate::v2::Http3ServerEvent;
 
     let server_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let server_addr = server_socket.local_addr().unwrap();
@@ -81,7 +81,7 @@ async fn test_handshake_with_udp_socket() {
     let client = std::sync::Arc::new(client);
     let client_clone = client.clone();
     tokio::spawn(async move {
-        let _ = timeout(Duration::from_secs(1), client_clone.connect()).await.unwrap().unwrap();
+        timeout(Duration::from_secs(1), client_clone.connect()).await.unwrap().unwrap();
     });
 
     let server_event = timeout(Duration::from_secs(1), server.next_event())
@@ -99,9 +99,9 @@ async fn test_handshake_with_udp_socket() {
 
 #[tokio::test]
 async fn test_handshake_with_mock_packet_io() {
-    use crate::api::Http3ServerEvent;
+    use crate::v2::Http3ServerEvent;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
 
     let server = std::sync::Arc::new(server);
     let server_clone = server.clone();
@@ -115,7 +115,7 @@ async fn test_handshake_with_mock_packet_io() {
     let client = std::sync::Arc::new(client);
     let client_clone = client.clone();
     let client_task = tokio::spawn(async move {
-        let _ = timeout(Duration::from_secs(1), client_clone.connect()).await.unwrap().unwrap();
+        timeout(Duration::from_secs(1), client_clone.connect()).await.unwrap().unwrap();
     });
 
     let server_event = server_task.await.unwrap();
@@ -130,13 +130,11 @@ async fn test_handshake_with_mock_packet_io() {
 
 #[tokio::test]
 async fn test_single_get_request() {
-    use crate::api::{
-        Content, Http3ClientEvent, Http3ServerEvent, HttpRequest, HttpResponse, Method,
-        PeerConnectionEvent,
-    };
+    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
+    use crate::{Content, HttpRequest, HttpResponse, Method};
     use std::sync::Arc;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
     let server = Arc::new(server);
     let server_clone = server.clone();
 
@@ -157,7 +155,7 @@ async fn test_single_get_request() {
                 // Server sends response
                 let response = HttpResponse {
                     status: 200,
-                    headers: crate::api::Headers::new(),
+                    headers: crate::Headers::new(),
                     body: Some(Content::Bytes(b"Hello from server".to_vec())),
                 };
                 responder.respond(response).await.unwrap();
@@ -170,7 +168,7 @@ async fn test_single_get_request() {
     let client_clone = client.clone();
     let client_task = tokio::spawn(async move {
         // Wait for connection
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         // Poll client events in background
         let bg_client = client_clone.clone();
@@ -186,7 +184,7 @@ async fn test_single_get_request() {
         let request = HttpRequest {
             method: Method::Get,
             uri: "/test".to_string(),
-            headers: crate::api::Headers::new(),
+            headers: crate::Headers::new(),
             body: None,
         };
 
@@ -208,13 +206,11 @@ async fn test_single_get_request() {
 
 #[tokio::test]
 async fn test_single_post_request_with_body() {
-    use crate::api::{
-        Content, Http3ClientEvent, Http3ServerEvent, HttpRequest, HttpResponse, Method,
-        PeerConnectionEvent,
-    };
+    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
+    use crate::{Content, HttpRequest, HttpResponse, Method};
     use std::sync::Arc;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
     let server = Arc::new(server);
     let server_clone = server.clone();
 
@@ -243,7 +239,7 @@ async fn test_single_post_request_with_body() {
                 // Server sends response
                 let response = HttpResponse {
                     status: 200,
-                    headers: crate::api::Headers::new(),
+                    headers: crate::Headers::new(),
                     body: Some(Content::Bytes(b"POST received".to_vec())),
                 };
                 responder.respond(response).await.unwrap();
@@ -256,7 +252,7 @@ async fn test_single_post_request_with_body() {
     let client_clone = client.clone();
     let client_task = tokio::spawn(async move {
         // Wait for connection
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         // Poll client events in background
         let bg_client = client_clone.clone();
@@ -273,7 +269,7 @@ async fn test_single_post_request_with_body() {
         let request = HttpRequest {
             method: Method::Post,
             uri: "/post_test".to_string(),
-            headers: crate::api::Headers::new(),
+            headers: crate::Headers::new(),
             body: Some(Content::Bytes(post_body)),
         };
 
@@ -295,13 +291,11 @@ async fn test_single_post_request_with_body() {
 
 #[tokio::test]
 async fn test_multiple_requests_same_client() {
-    use crate::api::{
-        Content, Http3ClientEvent, Http3ServerEvent, HttpRequest, HttpResponse, Method,
-        PeerConnectionEvent,
-    };
+    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
+    use crate::{Content, HttpRequest, HttpResponse, Method};
     use std::sync::Arc;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
     let server = Arc::new(server);
     let server_clone = server.clone();
 
@@ -320,7 +314,7 @@ async fn test_multiple_requests_same_client() {
                 responder
                     .respond(HttpResponse {
                         status: 200,
-                        headers: crate::api::Headers::new(),
+                        headers: crate::Headers::new(),
                         body: None,
                     })
                     .await
@@ -347,7 +341,7 @@ async fn test_multiple_requests_same_client() {
                 responder
                     .respond(HttpResponse {
                         status: 201,
-                        headers: crate::api::Headers::new(),
+                        headers: crate::Headers::new(),
                         body: Some(Content::Bytes(b"POST received".to_vec())),
                     })
                     .await
@@ -361,7 +355,7 @@ async fn test_multiple_requests_same_client() {
     let client_clone = client.clone();
     let client_task = tokio::spawn(async move {
         // Wait for connection
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         // Poll client events in background
         let bg_client = client_clone.clone();
@@ -377,7 +371,7 @@ async fn test_multiple_requests_same_client() {
         let req1 = HttpRequest {
             method: Method::Get,
             uri: "/req1".to_string(),
-            headers: crate::api::Headers::new(),
+            headers: crate::Headers::new(),
             body: None,
         };
 
@@ -386,7 +380,7 @@ async fn test_multiple_requests_same_client() {
         let req2 = HttpRequest {
             method: Method::Post,
             uri: "/req2_post".to_string(),
-            headers: crate::api::Headers::new(),
+            headers: crate::Headers::new(),
             body: Some(Content::Bytes(req2_body)),
         };
 
@@ -417,9 +411,9 @@ async fn test_multiple_requests_same_client() {
 
 #[tokio::test]
 async fn test_client_close() {
-    use crate::api::{Http3ClientEvent, Http3ServerEvent};
+    use crate::v2::{Http3ClientEvent, Http3ServerEvent};
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
     let close_reason = "client close";
 
     let server = std::sync::Arc::new(server);
@@ -434,7 +428,7 @@ async fn test_client_close() {
     let client = std::sync::Arc::new(client);
     let client_clone = client.clone();
     let client_task = tokio::spawn(async move {
-        let _ = timeout(Duration::from_secs(1), client_clone.connect()).await.unwrap().unwrap();
+        timeout(Duration::from_secs(1), client_clone.connect()).await.unwrap().unwrap();
     });
 
     let server_event = server_task.await.unwrap();
@@ -471,9 +465,9 @@ async fn test_client_close() {
 
 #[tokio::test]
 async fn test_server_close() {
-    use crate::api::{Http3ClientEvent, Http3ServerEvent};
+    use crate::v2::{Http3ClientEvent, Http3ServerEvent};
 
-    let (server, client1, client2) = setup_server_and_two_clients();
+    let (server, client1, client2) = setup_server_and_two_clients_v2();
     let close_reason = "client close";
 
     let server = std::sync::Arc::new(server);
@@ -488,7 +482,7 @@ async fn test_server_close() {
     let client1 = std::sync::Arc::new(client1);
     let client1_clone = client1.clone();
     let client1_task = tokio::spawn(async move {
-        let _ = timeout(Duration::from_secs(1), client1_clone.connect()).await.unwrap().unwrap();
+        timeout(Duration::from_secs(1), client1_clone.connect()).await.unwrap().unwrap();
     });
 
     let server_event1 = server_task1.await.unwrap();
@@ -509,7 +503,7 @@ async fn test_server_close() {
     let client2 = std::sync::Arc::new(client2);
     let client2_clone = client2.clone();
     let client2_task = tokio::spawn(async move {
-        let _ = timeout(Duration::from_secs(1), client2_clone.connect()).await.unwrap().unwrap();
+        timeout(Duration::from_secs(1), client2_clone.connect()).await.unwrap().unwrap();
     });
 
     let server_event2 = server_task2.await.unwrap();
@@ -560,16 +554,14 @@ async fn test_server_close() {
 }
 #[tokio::test]
 async fn test_file_transfer_over_http_request() {
-    use crate::api::{
-        Content, Http3ClientEvent, Http3ServerEvent, HttpRequest, HttpResponse, Method,
-        PeerConnectionEvent,
-    };
+    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
+    use crate::{Content, HttpRequest, HttpResponse, Method};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::io::AsyncReadExt;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
 
     let mut file_content = vec![0u8; 1024 * 100];
     for (i, byte) in file_content.iter_mut().enumerate() {
@@ -609,7 +601,7 @@ async fn test_file_transfer_over_http_request() {
                         body_handle = Some(tokio::spawn(async move {
                             let mut buf = Vec::new();
                             let mut progress_reader =
-                                crate::api::ProgressReader::new(server_body_reader, move |n| {
+                                crate::ProgressReader::new(server_body_reader, move |n| {
                                     progress_rx_clone.store(n, Ordering::SeqCst);
                                 });
                             let _ = progress_reader.read_to_end(&mut buf).await.unwrap();
@@ -636,8 +628,7 @@ async fn test_file_transfer_over_http_request() {
         }
 
         if let Some(responder) = responder_opt {
-            let response =
-                HttpResponse { status: 200, headers: crate::api::Headers::new(), body: None };
+            let response = HttpResponse { status: 200, headers: crate::Headers::new(), body: None };
             responder.respond(response).await.unwrap();
         }
 
@@ -648,7 +639,7 @@ async fn test_file_transfer_over_http_request() {
     let client_clone = client.clone();
 
     let client_task = tokio::spawn(async move {
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         let bg_client = client_clone.clone();
         let _bg = tokio::spawn(async move {
@@ -668,15 +659,15 @@ async fn test_file_transfer_over_http_request() {
             let _ = tokio::io::copy(&mut file, &mut writer).await;
         });
 
-        let progress_reader = crate::api::ProgressReader::new(reader, move |n| {
+        let progress_reader = crate::ProgressReader::new(reader, move |n| {
             progress_clone.store(n, Ordering::SeqCst);
         });
 
         let request = HttpRequest {
             method: Method::Post,
             uri: "/upload_progress".to_string(),
-            headers: crate::api::Headers::new(),
-            body: Some(Content::File(crate::api::BodyReader(Box::pin(progress_reader)))),
+            headers: crate::Headers::new(),
+            body: Some(Content::File(crate::BodyReader(Box::pin(progress_reader)))),
         };
 
         let client_clone_for_ctrl = client_clone.clone();
@@ -700,16 +691,14 @@ async fn test_file_transfer_over_http_request() {
 
 #[tokio::test]
 async fn test_file_transfer_over_http_response() {
-    use crate::api::{
-        Content, Http3ClientEvent, Http3ServerEvent, HttpRequest, HttpResponse, Method,
-        PeerConnectionEvent,
-    };
+    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
+    use crate::{Content, HttpRequest, HttpResponse, Method};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::io::AsyncReadExt;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
 
     let mut file_content = vec![0u8; 1024 * 100];
     for (i, byte) in file_content.iter_mut().enumerate() {
@@ -748,14 +737,14 @@ async fn test_file_transfer_over_http_response() {
                     let _ = tokio::io::copy(&mut file, &mut writer).await;
                 });
 
-                let progress_reader = crate::api::ProgressReader::new(reader, move |n| {
+                let progress_reader = crate::ProgressReader::new(reader, move |n| {
                     server_progress_clone.store(n, Ordering::SeqCst);
                 });
 
                 let response = HttpResponse {
                     status: 200,
-                    headers: crate::api::Headers::new(),
-                    body: Some(Content::File(crate::api::BodyReader(Box::pin(progress_reader)))),
+                    headers: crate::Headers::new(),
+                    body: Some(Content::File(crate::BodyReader(Box::pin(progress_reader)))),
                 };
 
                 responder.respond(response).await.unwrap();
@@ -769,7 +758,7 @@ async fn test_file_transfer_over_http_response() {
     let client_clone = client.clone();
 
     let client_task = tokio::spawn(async move {
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         let bg_client = client_clone.clone();
         let (ctrl_tx, mut ctrl_rx) = tokio::sync::mpsc::channel(1);
@@ -790,7 +779,7 @@ async fn test_file_transfer_over_http_response() {
         let request = HttpRequest {
             method: Method::Get,
             uri: "/download".to_string(),
-            headers: crate::api::Headers::new(),
+            headers: crate::Headers::new(),
             body: None,
         };
 
@@ -804,7 +793,7 @@ async fn test_file_transfer_over_http_response() {
             tokio::spawn(async move {
                 let mut received_body = Vec::new();
                 let mut progress_reader =
-                    crate::api::ProgressReader::new(client_body_reader, move |n| {
+                    crate::ProgressReader::new(client_body_reader, move |n| {
                         progress_clone_rx.store(n, Ordering::SeqCst);
                     });
                 let _ = progress_reader.read_to_end(&mut received_body).await.unwrap();
@@ -830,15 +819,13 @@ async fn test_file_transfer_over_http_response() {
 
 #[tokio::test]
 async fn test_long_polling() {
-    use crate::api::{
-        Content, Http3ClientEvent, Http3ServerEvent, HttpRequest, HttpResponse, Method,
-        PeerConnectionEvent,
-    };
+    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
+    use crate::{Content, HttpRequest, HttpResponse, Method};
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::io::AsyncReadExt;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
 
     let server = Arc::new(server);
     let server_clone = server.clone();
@@ -862,7 +849,7 @@ async fn test_long_polling() {
                     // Respond to normal request immediately
                     let response = HttpResponse {
                         status: 200,
-                        headers: crate::api::Headers::new(),
+                        headers: crate::Headers::new(),
                         body: Some(Content::Bytes(b"Normal response".to_vec())),
                     };
                     responder.respond(response).await.unwrap();
@@ -872,7 +859,7 @@ async fn test_long_polling() {
                         tokio::time::sleep(Duration::from_millis(100)).await;
                         let response_lp1 = HttpResponse {
                             status: 408,
-                            headers: crate::api::Headers::new(),
+                            headers: crate::Headers::new(),
                             body: Some(Content::Bytes(b"Timeout/Long poll data".to_vec())),
                         };
                         lp1.respond(response_lp1).await.unwrap();
@@ -891,7 +878,7 @@ async fn test_long_polling() {
     let client_clone = client.clone();
 
     let client_task = tokio::spawn(async move {
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         let bg_client = client_clone.clone();
         let _bg = tokio::spawn(async move {
@@ -906,7 +893,7 @@ async fn test_long_polling() {
         let request_lp1 = HttpRequest {
             method: Method::Get,
             uri: "/long_poll_1".to_string(),
-            headers: crate::api::Headers::new(),
+            headers: crate::Headers::new(),
             body: None,
         };
 
@@ -923,7 +910,7 @@ async fn test_long_polling() {
         let normal_request = HttpRequest {
             method: Method::Get,
             uri: "/normal_req".to_string(),
-            headers: crate::api::Headers::new(),
+            headers: crate::Headers::new(),
             body: None,
         };
 
@@ -955,7 +942,7 @@ async fn test_long_polling() {
         let request_lp3 = HttpRequest {
             method: Method::Get,
             uri: "/long_poll_2".to_string(),
-            headers: crate::api::Headers::new(),
+            headers: crate::Headers::new(),
             body: None,
         };
 
@@ -974,14 +961,12 @@ async fn test_long_polling() {
 
 #[tokio::test]
 async fn test_server_sends_control_message_to_client() {
-    use crate::api::{
-        Content, Http3ClientEvent, Http3ServerEvent, HttpRequest, HttpResponse, Method,
-        PeerConnectionEvent,
-    };
+    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
+    use crate::{Content, HttpRequest, HttpResponse, Method};
     use std::sync::Arc;
     use tokio::io::AsyncReadExt;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
 
     let server = Arc::new(server);
     let server_clone = server.clone();
@@ -1012,7 +997,7 @@ async fn test_server_sends_control_message_to_client() {
                 assert_eq!(request.uri, "/test");
                 let response = HttpResponse {
                     status: 200,
-                    headers: crate::api::Headers::new(),
+                    headers: crate::Headers::new(),
                     body: Some(Content::Bytes(b"HTTP Response".to_vec())),
                 };
                 responder.respond(response).await.unwrap();
@@ -1037,7 +1022,7 @@ async fn test_server_sends_control_message_to_client() {
     let client_clone = client.clone();
 
     let client_task = tokio::spawn(async move {
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         // 2. Receive server control message
         match client_clone.next_event().await {
@@ -1056,7 +1041,7 @@ async fn test_server_sends_control_message_to_client() {
         let request = HttpRequest {
             method: Method::Get,
             uri: "/test".to_string(),
-            headers: crate::api::Headers::new(),
+            headers: crate::Headers::new(),
             body: None,
         };
         let mut response = client_clone.send_request(request).await.unwrap();
@@ -1089,14 +1074,12 @@ async fn test_server_sends_control_message_to_client() {
 
 #[tokio::test]
 async fn test_client_sends_control_message_to_server() {
-    use crate::api::{
-        Content, Http3ClientEvent, Http3ServerEvent, HttpRequest, HttpResponse, Method,
-        PeerConnectionEvent,
-    };
+    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
+    use crate::{Content, HttpRequest, HttpResponse, Method};
     use std::sync::Arc;
     use tokio::io::AsyncReadExt;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
 
     let server = Arc::new(server);
     let server_clone = server.clone();
@@ -1127,7 +1110,7 @@ async fn test_client_sends_control_message_to_server() {
                 assert_eq!(request.uri, "/test");
                 let response = HttpResponse {
                     status: 200,
-                    headers: crate::api::Headers::new(),
+                    headers: crate::Headers::new(),
                     body: Some(Content::Bytes(b"HTTP Response".to_vec())),
                 };
                 responder.respond(response).await.unwrap();
@@ -1152,7 +1135,7 @@ async fn test_client_sends_control_message_to_server() {
     let client_clone = client.clone();
 
     let client_task = tokio::spawn(async move {
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         // 2. Client sends control message 1
         let message_c2s_1 = b"Control message from client 1".to_vec();
@@ -1171,7 +1154,7 @@ async fn test_client_sends_control_message_to_server() {
         let request = HttpRequest {
             method: Method::Get,
             uri: "/test".to_string(),
-            headers: crate::api::Headers::new(),
+            headers: crate::Headers::new(),
             body: None,
         };
         let mut response = client_clone.send_request(request).await.unwrap();
@@ -1204,14 +1187,15 @@ async fn test_client_sends_control_message_to_server() {
 
 #[tokio::test]
 async fn test_client_send_connect_request_fails() {
-    use crate::api::{Http3Error, HttpRequest, Method};
+    use crate::Http3Error;
+    use crate::{HttpRequest, Method};
 
-    let (_server, client) = setup_server_and_client();
+    let (_server, client) = setup_server_and_client_v2();
 
     let request = HttpRequest {
         method: Method::Connect,
         uri: "/any".to_string(),
-        headers: crate::api::Headers::new(),
+        headers: crate::Headers::new(),
         body: None,
     };
 
@@ -1222,10 +1206,10 @@ async fn test_client_send_connect_request_fails() {
 
 #[tokio::test]
 async fn test_control_message_coalescing() {
-    use crate::api::{Http3ServerEvent, PeerConnectionEvent};
+    use crate::v2::{Http3ServerEvent, PeerConnectionEvent};
     use std::sync::Arc;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
 
     let server = Arc::new(server);
     let server_clone = server.clone();
@@ -1253,7 +1237,7 @@ async fn test_control_message_coalescing() {
     let client_clone = client.clone();
 
     let client_task = tokio::spawn(async move {
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         for i in 0..count {
             let msg = format!("Message {i}").into_bytes();
@@ -1267,10 +1251,10 @@ async fn test_control_message_coalescing() {
 
 #[tokio::test]
 async fn test_control_message_fragmentation() {
-    use crate::api::{Http3ServerEvent, PeerConnectionEvent};
+    use crate::v2::{Http3ServerEvent, PeerConnectionEvent};
     use std::sync::Arc;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
 
     let size = 2000;
     let mut big_msg = Vec::with_capacity(size);
@@ -1301,7 +1285,7 @@ async fn test_control_message_fragmentation() {
     let client_clone = client.clone();
 
     let client_task = tokio::spawn(async move {
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         client_clone.send_control_message(&big_msg).await.unwrap();
     });
@@ -1312,10 +1296,10 @@ async fn test_control_message_fragmentation() {
 
 #[tokio::test]
 async fn test_control_message_interleaved() {
-    use crate::api::{Http3ServerEvent, PeerConnectionEvent};
+    use crate::v2::{Http3ServerEvent, PeerConnectionEvent};
     use std::sync::Arc;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
 
     let size = 1500;
     let mut big_msg = Vec::with_capacity(size);
@@ -1356,7 +1340,7 @@ async fn test_control_message_interleaved() {
     let client_clone = client.clone();
 
     let client_task = tokio::spawn(async move {
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         client_clone.send_control_message(&big_msg).await.unwrap();
         client_clone.send_control_message(&small_msg).await.unwrap();
@@ -1368,9 +1352,9 @@ async fn test_control_message_interleaved() {
 
 #[tokio::test]
 async fn test_client_send_control_message_too_large() {
-    use crate::api::Http3Error;
+    use crate::Http3Error;
 
-    let (_server, client) = setup_server_and_client();
+    let (_server, client) = setup_server_and_client_v2();
 
     let size = 3000;
     let mut big_msg = Vec::with_capacity(size);
@@ -1385,10 +1369,11 @@ async fn test_client_send_control_message_too_large() {
 
 #[tokio::test]
 async fn test_server_send_control_message_too_large() {
-    use crate::api::{Http3Error, Http3ServerEvent};
+    use crate::v2::Http3ServerEvent;
+    use crate::Http3Error;
     use std::sync::Arc;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
 
     let server = Arc::new(server);
     let server_clone = server.clone();
@@ -1414,7 +1399,7 @@ async fn test_server_send_control_message_too_large() {
     let client_clone = client.clone();
 
     let client_task = tokio::spawn(async move {
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
     });
 
     client_task.await.unwrap();
@@ -1422,12 +1407,11 @@ async fn test_server_send_control_message_too_large() {
 }
 #[tokio::test]
 async fn test_client_request_queueing_max_streams() {
-    use crate::api::{
-        Http3ClientEvent, Http3ServerEvent, HttpRequest, HttpResponse, Method, PeerConnectionEvent,
-    };
+    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
+    use crate::{HttpRequest, HttpResponse, Method};
     use std::sync::Arc;
 
-    let (server, client) = setup_server_and_client();
+    let (server, client) = setup_server_and_client_v2();
 
     let num_requests = 150; // MAX_CONCURRENT_STREAM_SIZE is 100
 
@@ -1445,7 +1429,7 @@ async fn test_client_request_queueing_max_streams() {
             if let PeerConnectionEvent::Request { responder, .. } = event {
                 request_count += 1;
                 let response =
-                    HttpResponse { status: 200, headers: crate::api::Headers::new(), body: None };
+                    HttpResponse { status: 200, headers: crate::Headers::new(), body: None };
                 responder.respond(response).await.unwrap();
                 if request_count == num_requests {
                     break;
@@ -1459,7 +1443,7 @@ async fn test_client_request_queueing_max_streams() {
     let client_clone = client.clone();
 
     let client_task = tokio::spawn(async move {
-        let _ = client_clone.connect().await.unwrap();
+        client_clone.connect().await.unwrap();
 
         let bg_client = client_clone.clone();
         let _bg = tokio::spawn(async move {
@@ -1475,7 +1459,7 @@ async fn test_client_request_queueing_max_streams() {
             let request = HttpRequest {
                 method: Method::Get,
                 uri: format!("/test/{i}"),
-                headers: crate::api::Headers::new(),
+                headers: crate::Headers::new(),
                 body: None,
             };
             let client_c = client_clone.clone();
@@ -1497,15 +1481,16 @@ async fn test_client_request_queueing_max_streams() {
     server_task.await.unwrap();
 }
 
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 #[tokio::test]
 async fn test_handshake_unauthenticated_exports_tls_keying_material_v2() {
-    use crate::api::Http3ServerEvent;
+    use crate::v2::Http3ServerEvent;
     use std::sync::Arc;
 
     let server_auth = crate::AuthMode::Unauthenticated;
     let client_auth = crate::AuthMode::Unauthenticated;
 
-    let (server, client) = setup_server_and_client_with_auth(server_auth, client_auth);
+    let (server, client) = setup_server_and_client_with_auth_v2(server_auth, client_auth);
 
     let server = Arc::new(server);
     let server_clone = server.clone();
@@ -1537,8 +1522,8 @@ async fn test_handshake_unauthenticated_exports_tls_keying_material_v2() {
 
 #[tokio::test]
 async fn test_client_connect_twice_fails() {
-    use crate::api::Http3Error;
-    let (server, client) = setup_server_and_client();
+    use crate::Http3Error;
+    let (server, client) = setup_server_and_client_v2();
     let client = Arc::new(client);
     let client_clone1 = client.clone();
     let client_clone2 = client.clone();
@@ -1563,8 +1548,8 @@ async fn test_client_connect_twice_fails() {
 
 #[tokio::test]
 async fn test_client_connect_failure_by_close() {
-    use crate::api::Http3Error;
-    let (server, client) = setup_server_and_client();
+    use crate::Http3Error;
+    let (server, client) = setup_server_and_client_v2();
     let client = Arc::new(client);
     let client_clone = client.clone();
 

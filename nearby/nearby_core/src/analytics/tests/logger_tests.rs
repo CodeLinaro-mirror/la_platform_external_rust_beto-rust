@@ -14,9 +14,9 @@
 
 use crate::analytics::{logger::AnalyticsLogger, AnalyticsEvent};
 use crate::{DiscoveryProtocol, ServiceId};
-use identity_common::definitions::VisibilityScope;
 use std::time::Instant;
 use tokio::time::{timeout, Duration};
+use unified_protocol_common::VisibilityScope;
 
 #[tokio::test(start_paused = true)]
 async fn test_log_and_subscribe() -> Result<(), Box<dyn std::error::Error>> {
@@ -27,7 +27,7 @@ async fn test_log_and_subscribe() -> Result<(), Box<dyn std::error::Error>> {
     let expected_protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
     let event = AnalyticsEvent::DiscoveryStarted {
         protocol: expected_protocol.clone(),
-        visibility_scope: VisibilityScope::Public,
+        visibility_scope: VisibilityScope::Everyone,
     };
     logger.log(event.clone());
 
@@ -42,7 +42,7 @@ async fn test_log_and_subscribe() -> Result<(), Box<dyn std::error::Error>> {
     let result_of_test =  match received_inner_record.event {
         AnalyticsEvent::DiscoveryStarted { protocol, visibility_scope } => {
             assert_eq!(protocol, expected_protocol, "Protocol mismatch");
-            assert_eq!(visibility_scope, VisibilityScope::Public, "Visibility scope mismatch");
+            assert_eq!(visibility_scope, VisibilityScope::Everyone, "Visibility scope mismatch");
             Ok(())
         }
         _ => Err(anyhow::anyhow!("Expected DiscoveryStarted event, but got a different variant: {received_inner_record:?}")),
@@ -58,7 +58,7 @@ async fn test_multiple_subscribers() -> Result<(), Box<dyn std::error::Error>> {
 
     let event = AnalyticsEvent::DiscoveryStarted {
         protocol: DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
-        visibility_scope: VisibilityScope::Public,
+        visibility_scope: VisibilityScope::Everyone,
     };
     logger.log(event.clone());
 

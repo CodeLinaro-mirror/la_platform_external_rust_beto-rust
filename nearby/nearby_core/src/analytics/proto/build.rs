@@ -27,7 +27,7 @@ fn main() {
     protobuf_codegen::CodeGen::new()
         .dependency(protobuf_well_known_types::get_dependency("protobuf_well_known_types"))
         .includes(["."].iter())
-        .inputs(proto_files)
+        .inputs(&proto_files)
         .generate_and_compile()
         .unwrap();
 }

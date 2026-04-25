@@ -102,6 +102,7 @@ async fn test_broadcast_update() {
             request.content.clone(),
         )]),
         encoding_type: ble::api::EncodingType::Base64,
+        is_connectable: false,
     };
     assert_eq!(last_call, BleFuncCall::StartAdvertise { request: expected_adv_req.clone() });
 

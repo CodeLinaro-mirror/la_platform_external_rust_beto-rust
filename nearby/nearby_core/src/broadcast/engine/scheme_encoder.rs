@@ -21,7 +21,7 @@
 //
 
 use crate::broadcast::{BroadcastEngineRequest, BroadcastEngineRequestPerIdentity};
-use crate::{DataElement, VisibilityLevel, VisibilityScope};
+use crate::{DataElement, VisibilityScope};
 use common::data_elements::{CoreDataElement, ServiceId};
 #[cfg(all(not(feature = "apple"), feature = "encrypted_identity"))]
 use std::cmp::{max, min};
@@ -39,17 +39,17 @@ use std::iter::once;
 /// final advertisement payloads for different mediums like BLE and mDNS.
 pub(super) struct SchemeEncoder<'a> {
     request: &'a BroadcastEngineRequest,
-    max_visibility_level: VisibilityLevel,
+    max_visibility_scope: VisibilityScope,
     extra_data_elements: Vec<CoreDataElement>,
 }
 
 impl<'a> SchemeEncoder<'a> {
     pub(super) fn new(
         request: &'a BroadcastEngineRequest,
-        max_visibility_level: VisibilityLevel,
+        max_visibility_scope: VisibilityScope,
         extra_data_elements: Vec<CoreDataElement>,
     ) -> Self {
-        Self { request, max_visibility_level, extra_data_elements }
+        Self { request, max_visibility_scope, extra_data_elements }
     }
 
     /// Generates the complete `EncodingScheme` based on the provided request and environment.
@@ -101,10 +101,10 @@ impl<'a> SchemeEncoder<'a> {
     fn legacy_public_encoding_request(&self) -> Option<Vec<CoreDataElement>> {
         let mut service_ids = vec![];
         for (visibility_scope, request) in self.request.services.iter() {
-            if *visibility_scope != VisibilityScope::Public {
+            if *visibility_scope != VisibilityScope::Everyone {
                 continue;
             }
-            if self.max_visibility_level >= VisibilityLevel::Public {
+            if self.max_visibility_scope >= VisibilityScope::Everyone {
                 service_ids.extend(request.legacy_services().copied());
             };
         }
@@ -129,10 +129,10 @@ impl<'a> SchemeEncoder<'a> {
         let mut service_ids = vec![];
         let mut data_elements = HashSet::new();
         for (visibility_scope, request) in self.request.services.iter() {
-            if *visibility_scope != VisibilityScope::Public {
+            if *visibility_scope != VisibilityScope::Everyone {
                 continue;
             }
-            if self.max_visibility_level >= VisibilityLevel::Public {
+            if self.max_visibility_scope >= VisibilityScope::Everyone {
                 service_ids.extend(request.services.iter().cloned());
                 data_elements.extend(request.data_elements.iter());
             };
@@ -155,26 +155,27 @@ impl<'a> SchemeEncoder<'a> {
     #[cfg(all(not(feature = "apple"), feature = "encrypted_identity"))]
     fn legacy_identity_based_encoding_request(
         &self,
-    ) -> Option<(VisibilityLevel, Vec<CoreDataElement>)> {
-        let mut limited_visibility_level = VisibilityLevel::SelfScope;
+    ) -> Option<(VisibilityScope, Vec<CoreDataElement>)> {
+        let mut limited_visibility_scope = VisibilityScope::SelfScope;
         let mut service_ids = vec![];
         for (visibility_scope, request) in self.request.services.iter() {
             let services_in_request: Vec<_> = request.legacy_services().copied().collect();
-            if visibility_scope.provider().is_some() || services_in_request.is_empty() {
-                // Legacy only supports Google-only identities.
+            if services_in_request.is_empty() {
                 continue;
             }
-            limited_visibility_level = max(limited_visibility_level, visibility_scope.level());
+            limited_visibility_scope = max(limited_visibility_scope, *visibility_scope);
             service_ids.extend(services_in_request);
         }
-        limited_visibility_level =
-            min(min(self.max_visibility_level, limited_visibility_level), VisibilityLevel::Contact);
+        limited_visibility_scope = min(
+            min(self.max_visibility_scope, limited_visibility_scope),
+            VisibilityScope::Contacts,
+        );
         if !service_ids.is_empty() {
             let mut data_elements = vec![Self::service_ids(&service_ids)];
             data_elements.extend(
                 self.extra_data_elements.iter().filter(|de| de.supports_short_format()).cloned(),
             );
-            Some((limited_visibility_level, data_elements))
+            Some((limited_visibility_scope, data_elements))
         } else {
             None
         }
@@ -194,12 +195,9 @@ impl<'a> SchemeEncoder<'a> {
         let mut visibility_service_map: HashMap<_, (Vec<ServiceId>, Vec<DataElement>)> =
             HashMap::new();
         for (visibility_scope, request) in self.request.services.iter() {
-            let limited_level = min(visibility_scope.level(), self.max_visibility_level);
+            let limited_scope = min(*visibility_scope, self.max_visibility_scope);
             for service_id in request.services.iter() {
-                let limited_visibility_scope = VisibilityScope::new(
-                    min(VisibilityLevel::Contact, limited_level),
-                    visibility_scope.provider(),
-                );
+                let limited_visibility_scope = min(VisibilityScope::Contacts, limited_scope);
                 let (service_ids, data_elements) = visibility_service_map
                     .entry(limited_visibility_scope)
                     .or_insert(Default::default());
@@ -257,6 +255,6 @@ impl From<&DataElement> for CoreDataElement {
 pub(super) struct EncodingScheme {
     pub(super) legacy_public: Option<Vec<CoreDataElement>>,
     pub(super) extended_public: Option<Vec<CoreDataElement>>,
-    pub(super) legacy_identity_based: Option<(VisibilityLevel, Vec<CoreDataElement>)>,
+    pub(super) legacy_identity_based: Option<(VisibilityScope, Vec<CoreDataElement>)>,
     pub(super) extended_identity_based: HashMap<VisibilityScope, Vec<CoreDataElement>>,
 }

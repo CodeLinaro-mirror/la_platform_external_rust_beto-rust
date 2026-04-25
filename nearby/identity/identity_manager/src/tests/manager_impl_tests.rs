@@ -21,8 +21,6 @@
 //
 //
 
-#[cfg(feature = "encrypted_identity")]
-use crate::api::Authentication;
 use crate::{
     api::IdentityManager,
     credentials::{
@@ -31,17 +29,11 @@ use crate::{
     identity_storage::{IdentityManagerPreferences, PreferencesManager},
     manager_impl::IdentityManagerImpl,
     tests::{fake_credentials::FakeCredentialsStorage, fake_preferences::FakePreferencesManager},
-    types::IdentityHandle,
+    types::{DeviceInfo, IdentityProviderConfig},
 };
 use async_trait::async_trait;
-use credential_proto::proto::{
-    DiscoveryCredential, VisibilityLevel as ProtoVisibilityLevel,
-    VisibilityScope as ProtoVisibilityScope,
-};
+use credential_proto::proto::{DiscoveryCredential, VisibilityScope as ProtoVisibilityScope};
 use crypto_provider_default::CryptoProviderImpl;
-use identity_common::definitions::{
-    DeviceInfo, IdentityProviderConfig, ProviderName, VisibilityLevel, VisibilityScope,
-};
 use identity_provider::api::{IdentityProvider, IdentityProviderError, IdentityProviderEvent};
 use mockall::mock;
 use rstest::*;
@@ -51,6 +43,7 @@ use std::{
     sync::{Arc, Mutex as StdMutex},
 };
 use tokio::sync::{broadcast, mpsc, watch, Mutex};
+use unified_protocol_common::{ProviderName, VisibilityScope};
 use up_adv::credential::book::CredentialBook as _;
 
 mock! {
@@ -70,7 +63,7 @@ mock! {
 
         async fn update_local_discovery_credentials(
             &self,
-            local_discovery_credentials: HashMap<VisibilityLevel, Vec<DiscoveryCredential>>,
+            local_discovery_credentials: HashMap<VisibilityScope, Vec<DiscoveryCredential>>,
         );
     }
 }
@@ -92,7 +85,7 @@ impl IdentityProvider for DroppingIdentityProvider {
 
     async fn update_local_discovery_credentials(
         &self,
-        _local_discovery_credentials: HashMap<VisibilityLevel, Vec<DiscoveryCredential>>,
+        _local_discovery_credentials: HashMap<VisibilityScope, Vec<DiscoveryCredential>>,
     ) {
     }
 
@@ -105,11 +98,11 @@ impl IdentityProvider for DroppingIdentityProvider {
     }
 }
 
-struct TestEnv {
-    identity_manager: IdentityManagerImpl<CryptoProviderImpl>,
-    credential_manager: Arc<CredentialManagerImpl<CryptoProviderImpl>>,
-    preferences_reader: watch::Receiver<IdentityManagerPreferences>,
-    _remote_discovery_credentials_rx: watch::Receiver<()>,
+pub(crate) struct TestEnv {
+    pub(crate) identity_manager: IdentityManagerImpl<CryptoProviderImpl>,
+    pub(crate) credential_manager: Arc<CredentialManagerImpl<CryptoProviderImpl>>,
+    pub(crate) preferences_reader: watch::Receiver<IdentityManagerPreferences>,
+    pub(crate) _remote_discovery_credentials_rx: watch::Receiver<()>,
 }
 
 impl TestEnv {
@@ -151,16 +144,16 @@ impl TestEnv {
 }
 
 #[fixture]
-async fn test_env() -> TestEnv {
+pub(crate) async fn test_env() -> TestEnv {
     TestEnv::new().await
 }
 
-async fn register_test_identity_provider(
+pub(crate) async fn register_test_identity_provider(
     provider_name: ProviderName,
     test_env: &mut TestEnv,
 ) -> (
     Option<mpsc::Sender<IdentityProviderEvent>>,
-    Vec<HashMap<VisibilityLevel, Vec<DiscoveryCredential>>>,
+    Vec<HashMap<VisibilityScope, Vec<DiscoveryCredential>>>,
 ) {
     let identity_manager = &mut test_env.identity_manager;
     let captured_event_sender = Arc::new(std::sync::Mutex::new(None));
@@ -189,7 +182,7 @@ async fn register_test_identity_provider(
 
     let config = IdentityProviderConfig {
         provider_name: provider_name.clone(),
-        visibility_levels: vec![VisibilityLevel::SelfScope, VisibilityLevel::Contact],
+        visibility_scopes: vec![VisibilityScope::SelfScope, VisibilityScope::Contacts],
     };
     identity_manager.register_identity_provider(Box::new(mock_provider), config);
 
@@ -213,11 +206,9 @@ async fn test_register_default_identity_provider(#[future] mut test_env: TestEnv
     assert_eq!(local_discovery_creds.len(), 1);
 
     // Check that credentials were generated on demand
-    let visibility_scope = VisibilityScope::SelfScope { provider: Some(provider_name.0) };
+    let visibility_scope = VisibilityScope::SelfScope;
     let credential_manager = test_env.credential_manager.clone();
-    assert!(credential_manager
-        .get_v0_broadcast_credential_with_salt(&visibility_scope.level())
-        .is_ok());
+    assert!(credential_manager.get_v0_broadcast_credential_with_salt(visibility_scope).is_ok());
     assert!(credential_manager.get_v1_broadcast_credentials(&visibility_scope).is_ok());
 }
 
@@ -229,7 +220,7 @@ async fn test_unregister_default_identity_provider(#[future] mut test_env: TestE
     let provider_name = ProviderName::default();
     let config = IdentityProviderConfig {
         provider_name: provider_name.clone(),
-        visibility_levels: vec![VisibilityLevel::SelfScope, VisibilityLevel::Contact],
+        visibility_scopes: vec![VisibilityScope::SelfScope, VisibilityScope::Contacts],
     };
 
     let identity_manager = &mut test_env.identity_manager;
@@ -238,12 +229,10 @@ async fn test_unregister_default_identity_provider(#[future] mut test_env: TestE
 
     // Check that credentials exist before sender is dropped.
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-    let visibility_level = VisibilityLevel::SelfScope;
+    let visibility_scope = VisibilityScope::SelfScope;
     {
         let credential_manager = test_env.credential_manager.clone();
-        assert!(credential_manager
-            .get_v0_broadcast_credential_with_salt(&visibility_level)
-            .is_ok());
+        assert!(credential_manager.get_v0_broadcast_credential_with_salt(visibility_scope).is_ok());
     }
 
     // Check that credentials were wiped out after sender is dropped.
@@ -252,7 +241,7 @@ async fn test_unregister_default_identity_provider(#[future] mut test_env: TestE
     {
         let credential_manager = test_env.credential_manager.clone();
         assert!(credential_manager
-            .get_v0_broadcast_credential_with_salt(&visibility_level)
+            .get_v0_broadcast_credential_with_salt(visibility_scope)
             .is_err());
     }
 }
@@ -286,9 +275,7 @@ async fn test_remote_credentials_synced_event_triggers_update(#[future] mut test
     cred.set_identity_token_short_salt_adv_hmac_key_v1([16; 32].to_vec());
     cred.set_identity_token_extended_salt_adv_hmac_key_v1([17; 32].to_vec());
     cred.set_encrypted_metadata_bytes_v1(b"v1_contact_meta2".to_vec());
-    let mut scope = ProtoVisibilityScope::new();
-    scope.set_level(ProtoVisibilityLevel::SelfGroup);
-    cred.set_visibility_scope(scope);
+    cred.set_visibility_scope(ProtoVisibilityScope::SelfGroup);
 
     let event = IdentityProviderEvent::RemoteCredentialsSynced { remote_credentials: vec![cred] };
     identity_provider_event_sender.send(event).await.unwrap();
@@ -334,7 +321,7 @@ async fn test_local_discovery_credentials_changed_event_triggers_update(
 
     let config = IdentityProviderConfig {
         provider_name: provider_name.clone(),
-        visibility_levels: vec![VisibilityLevel::SelfScope, VisibilityLevel::Contact],
+        visibility_scopes: vec![VisibilityScope::SelfScope, VisibilityScope::Contacts],
     };
 
     let identity_manager = &mut test_env.identity_manager;
@@ -364,7 +351,7 @@ async fn test_rotate_credentials_self_regenerates_device_id(#[future] mut test_e
 
     // Rotate self credentials
     sender
-        .send(IdentityProviderEvent::RotateCredentials(VisibilityLevel::SelfScope))
+        .send(IdentityProviderEvent::RotateCredentials(VisibilityScope::SelfScope))
         .await
         .unwrap();
 
@@ -379,7 +366,7 @@ async fn test_rotate_credentials_self_regenerates_device_id(#[future] mut test_e
     // Verify credentials are valid (replenished)
     let credential_manager = test_env.credential_manager.clone();
     assert!(credential_manager
-        .get_v0_broadcast_credential_with_salt(&VisibilityLevel::SelfScope)
+        .get_v0_broadcast_credential_with_salt(VisibilityScope::SelfScope)
         .is_ok());
 }
 
@@ -395,7 +382,7 @@ async fn test_rotate_credentials_non_self_preserves_device_id(#[future] mut test
     let initial_device_id = test_env.preferences_reader.borrow().device_id;
 
     // Rotate contacts credentials
-    sender.send(IdentityProviderEvent::RotateCredentials(VisibilityLevel::Contact)).await.unwrap();
+    sender.send(IdentityProviderEvent::RotateCredentials(VisibilityScope::Contacts)).await.unwrap();
 
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
@@ -408,28 +395,6 @@ async fn test_rotate_credentials_non_self_preserves_device_id(#[future] mut test
     // Verify credentials are valid (replenished)
     let credential_manager = test_env.credential_manager.clone();
     assert!(credential_manager
-        .get_v0_broadcast_credential_with_salt(&VisibilityLevel::Contact)
+        .get_v0_broadcast_credential_with_salt(VisibilityScope::Contacts)
         .is_ok());
-}
-
-#[rstest]
-#[tokio::test]
-#[serial]
-#[cfg(feature = "encrypted_identity")]
-async fn test_authenticator_sign_pipes_active_credential(#[future] mut test_env: TestEnv) {
-    let test_env = &mut test_env.await;
-    let provider_name = ProviderName::default();
-
-    // Register the identity provider which will have the mocked expect_sign
-    let (_, _) = register_test_identity_provider(provider_name.clone(), test_env).await;
-
-    let handle = IdentityHandle::new(
-        12345, // credential_id
-        provider_name.clone(),
-        VisibilityLevel::SelfScope,
-    );
-    let data = b"test_data";
-
-    let signature = test_env.identity_manager.sign(&handle, data);
-    assert_eq!(signature.unwrap(), vec![1, 2, 3]);
 }

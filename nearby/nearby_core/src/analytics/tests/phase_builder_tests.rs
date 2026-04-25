@@ -24,12 +24,12 @@ use core_analytics_proto::{
     DeviceType as DeviceTypeProto, DiscoverySession, PresenceClientLog, PresenceSession,
     PresenceSessionType, RangingProcess,
 };
-use identity_common::definitions::{FormFactor, VisibilityScope};
 use identity_manager::types::StableDeviceId;
 use log::error;
 use protobuf::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
+use unified_protocol_common::{FormFactor, VisibilityScope};
 
 #[test]
 fn test_connection_key_to_phase_id() -> Result<(), Box<dyn std::error::Error>> {
@@ -105,7 +105,7 @@ fn test_add_device_info() -> Result<(), Box<dyn std::error::Error>> {
             image_url: None,
             device_type: FormFactor::Phone,
             data_elements: HashSet::new(),
-            visibility_scope: VisibilityScope::Public,
+            visibility_scope: VisibilityScope::Everyone,
         },
         #[allow(clippy::expect_used)]
         start_time

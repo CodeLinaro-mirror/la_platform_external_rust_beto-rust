@@ -15,6 +15,7 @@
 #![allow(missing_docs, unused_results, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use crypto_provider::sha2::Sha256 as _;
 use crypto_provider::{CryptoProvider, CryptoRng};
 use crypto_provider_rustcrypto::RustCrypto;
 use ctr::cipher::{KeyIvInit as _, StreamCipher as _, StreamCipherSeek as _};
@@ -23,7 +24,6 @@ use ldt::{
     XorPadder,
 };
 use ldt_tbc::TweakableBlockCipher;
-use sha2::Digest as _;
 use std::marker;
 use subtle::ConstantTimeEq as _;
 use xts_aes::{XtsAes128, XtsAes256};
@@ -31,7 +31,7 @@ use xts_aes::{XtsAes128, XtsAes256};
 pub fn ldt_scan(c: &mut Criterion) {
     for &num_keys in &[1_usize, 10, 1000] {
         c.bench_function(&format!("LDT-XTS-AES-128/SHA-256/{num_keys} keys"), |b| {
-            let mut state = build_bench_state::<_, sha2::Sha256>(
+            let mut state = build_bench_state::<_, Sha256Wrapper<RustCrypto>>(
                 ldt_factory::<16, XtsAes128<RustCrypto>, Swap, DefaultPadder>(),
                 num_keys,
                 24,
@@ -39,7 +39,7 @@ pub fn ldt_scan(c: &mut Criterion) {
             b.iter(|| black_box(state.scan()));
         });
         c.bench_function(&format!("LDT-XTS-AES-128/SHA-256/XOR pad/{num_keys} keys"), |b| {
-            let mut state = build_bench_state::<_, sha2::Sha256>(
+            let mut state = build_bench_state::<_, Sha256Wrapper<RustCrypto>>(
                 ldt_factory::<
                     16,
                     XtsAes128<RustCrypto>,
@@ -52,7 +52,7 @@ pub fn ldt_scan(c: &mut Criterion) {
             b.iter(|| black_box(state.scan()));
         });
         c.bench_function(&format!("LDT-XTS-AES-256/SHA-256/{num_keys} keys",), |b| {
-            let mut state = build_bench_state::<_, sha2::Sha256>(
+            let mut state = build_bench_state::<_, Sha256Wrapper<RustCrypto>>(
                 ldt_factory::<16, XtsAes256<RustCrypto>, Swap, DefaultPadder>(),
                 num_keys,
                 24,
@@ -60,7 +60,8 @@ pub fn ldt_scan(c: &mut Criterion) {
             b.iter(|| black_box(state.scan()));
         });
         c.bench_function(&format!("AES-CTR-128/SHA-256/{num_keys} keys",), |b| {
-            let mut state = build_bench_state::<_, sha2::Sha256>(AesCtrFactory {}, num_keys, 24);
+            let mut state =
+                build_bench_state::<_, Sha256Wrapper<RustCrypto>>(AesCtrFactory {}, num_keys, 24);
             b.iter(|| black_box(state.scan()));
         });
         c.bench_function(&format!("LDT-XTS-AES-128/BLAKE2b-512/{num_keys} keys",), |b| {
@@ -299,31 +300,37 @@ trait ScanDigest {
     fn constant_time_compare(a: &Self::Output, b: &Self::Output) -> bool;
 }
 
-impl ScanDigest for sha2::Sha256 {
-    type Output = sha2::digest::generic_array::GenericArray<u8, sha2::digest::consts::U32>;
+struct Sha256Wrapper<C: CryptoProvider> {
+    buffer: Vec<u8>,
+    _phantom: marker::PhantomData<C>,
+}
+
+impl<C: CryptoProvider> ScanDigest for Sha256Wrapper<C> {
+    type Output = [u8; 32];
 
     fn new() -> Self {
-        <Self as sha2::digest::Digest>::new()
+        Self { buffer: Vec::new(), _phantom: marker::PhantomData }
     }
 
     fn reset(&mut self) {
-        <Self as sha2::digest::Digest>::reset(self)
+        self.buffer.clear();
     }
 
     fn new_output() -> Self::Output {
-        Self::Output::default()
+        [0; 32]
     }
 
     fn update(&mut self, data: &[u8]) {
-        <Self as sha2::digest::Digest>::update(self, data);
+        self.buffer.extend_from_slice(data);
     }
 
     fn finalize_and_reset(&mut self, out: &mut Self::Output) {
-        self.finalize_into_reset(out);
+        *out = C::Sha256::sha256(&self.buffer);
+        self.reset();
     }
 
     fn constant_time_compare(a: &Self::Output, b: &Self::Output) -> bool {
-        a.ct_eq(b).into()
+        C::constant_time_eq(a, b)
     }
 }
 
@@ -331,11 +338,11 @@ impl ScanDigest for blake2::Blake2b512 {
     type Output = blake2::digest::generic_array::GenericArray<u8, blake2::digest::consts::U64>;
 
     fn new() -> Self {
-        <Self as blake2::digest::Digest>::new()
+        blake2::digest::Digest::new()
     }
 
     fn reset(&mut self) {
-        <Self as blake2::digest::Digest>::reset(self)
+        blake2::digest::Digest::reset(self)
     }
 
     fn new_output() -> Self::Output {
@@ -343,11 +350,11 @@ impl ScanDigest for blake2::Blake2b512 {
     }
 
     fn update(&mut self, data: &[u8]) {
-        <Self as blake2::digest::Digest>::update(self, data)
+        blake2::digest::Digest::update(self, data)
     }
 
     fn finalize_and_reset(&mut self, out: &mut Self::Output) {
-        self.finalize_into_reset(out)
+        blake2::digest::FixedOutputReset::finalize_into_reset(self, out)
     }
 
     fn constant_time_compare(a: &Self::Output, b: &Self::Output) -> bool {
@@ -359,11 +366,11 @@ impl ScanDigest for blake2::Blake2s256 {
     type Output = blake2::digest::generic_array::GenericArray<u8, blake2::digest::consts::U32>;
 
     fn new() -> Self {
-        <Self as blake2::digest::Digest>::new()
+        blake2::digest::Digest::new()
     }
 
     fn reset(&mut self) {
-        <Self as blake2::digest::Digest>::reset(self)
+        blake2::digest::Digest::reset(self)
     }
 
     fn new_output() -> Self::Output {
@@ -371,11 +378,11 @@ impl ScanDigest for blake2::Blake2s256 {
     }
 
     fn update(&mut self, data: &[u8]) {
-        <Self as blake2::digest::Digest>::update(self, data)
+        blake2::digest::Digest::update(self, data)
     }
 
     fn finalize_and_reset(&mut self, out: &mut Self::Output) {
-        self.finalize_into_reset(out)
+        blake2::digest::FixedOutputReset::finalize_into_reset(self, out)
     }
 
     fn constant_time_compare(a: &Self::Output, b: &Self::Output) -> bool {

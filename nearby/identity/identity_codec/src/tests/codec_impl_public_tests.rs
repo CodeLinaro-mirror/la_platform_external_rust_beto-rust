@@ -18,11 +18,11 @@ use crate::{
 };
 use common::data_elements::{CoreDataElement, DeviceCapability, ServiceId};
 use crypto_provider_default::CryptoProviderImpl;
-use identity_common::definitions::{FormFactor, VisibilityLevel, VisibilityScope};
 use identity_manager::{api::IdentityManager, get_identity_manager_with_default_storage};
 use rstest::*;
 use std::collections::HashMap;
 use std::sync::Arc;
+use unified_protocol_common::{FormFactor, VisibilityScope};
 use up_adv::shared_data::MAX_DEVICE_NAME_LEN;
 
 struct TestEnv {
@@ -51,9 +51,8 @@ fn test_env() -> TestEnv {
 #[allow(clippy::panic, clippy::expect_used)]
 async fn test_v0_public_encode_decode_roundtrip(test_env: TestEnv) {
     // 1. Create encoding request for public visibility
-    let visibility_level = VisibilityLevel::Public;
     let request = EncodingRequest::V0 {
-        visibility: visibility_level,
+        visibility: VisibilityScope::Everyone,
         data_elements: vec![
             CoreDataElement::BleL2capCocPsm(125),
             CoreDataElement::ServiceIds(Vec::from([ServiceId::from(9)])),
@@ -130,7 +129,7 @@ async fn test_v1_public_encode_decode_roundtrip(test_env: TestEnv) {
         CoreDataElement::Capabilities(vec![DeviceCapability::Camera, DeviceCapability::Speaker]),
     ];
     let mut de_map = HashMap::new();
-    let _ = de_map.insert(VisibilityScope::Public, data_elements.clone());
+    let _ = de_map.insert(VisibilityScope::Everyone, data_elements.clone());
     let request = EncodingRequest::V1 { data_elements: de_map };
 
     let codec = test_env.codec;

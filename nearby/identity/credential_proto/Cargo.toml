@@ -6,9 +6,9 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-identity_common = { path = "../common" }
 protobuf.workspace = true
 protobuf-well-known-types.workspace = true
+unified_protocol_common.workspace = true
 
 [build-dependencies]
 protobuf-codegen.workspace = true

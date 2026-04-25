@@ -36,6 +36,7 @@ use std::sync::Arc;
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc::{Receiver, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex as AsyncMutex;
+use unified_protocol_common::AuthMode;
 
 /// The sender at UDP packet receiver to send packets to UDP transport
 pub type UdpPacketSender = UnboundedSender<(Vec<u8>, SocketAddr)>;
@@ -49,21 +50,28 @@ pub(crate) const COAP_CONTROL_OBSERVE_PATH: &str = "control_observer";
 pub(crate) const COAP_CONTROL_MESSAGE_PATH: &str = "control";
 
 /// Creates a new CoAP UDP client
-pub async fn new_udp_client(peer_addr: SocketAddr) -> std::io::Result<Box<dyn CoapClient>> {
+pub async fn new_udp_client(
+    peer_addr: SocketAddr,
+    _auth_mode: AuthMode,
+) -> std::io::Result<Box<dyn CoapClient>> {
     // let the OS choose the port
     let socket = match peer_addr {
         SocketAddr::V6(_) => UdpSocket::bind("[::]:0").await?,
         SocketAddr::V4(_) => UdpSocket::bind("0.0.0.0:0").await?,
     };
     let transport = UdpClientTransport { socket, peer_addr: Some(peer_addr) };
-    new_client(Box::new(transport), Role::UdpClient).await.map_err(std::io::Error::other)
+    new_client(Box::new(transport), Role::UdpClient, _auth_mode)
+        .await
+        .map_err(std::io::Error::other)
 }
 
 /// Creates a new CoAP client
 pub async fn new_client(
     transport: Box<dyn Transport>,
     role: Role,
+    _auth_mode: AuthMode,
 ) -> Result<Box<dyn CoapClient>, String> {
+    // TODO: handle _auth_mode
     Ok(Box::new(UpCoapClient::new(transport, role).await?))
 }
 
@@ -71,7 +79,9 @@ pub async fn new_client(
 pub async fn new_server(
     addr: SocketAddr,
     socket_receiver: Option<Receiver<Box<dyn Transport>>>,
+    _auth_mode: AuthMode,
 ) -> Result<Box<dyn CoapServer>, String> {
+    // TODO: handle _auth_mode
     Ok(Box::new(UpCoapServer::new(Some(addr), socket_receiver).await?))
 }
 

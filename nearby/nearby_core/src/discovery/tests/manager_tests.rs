@@ -26,7 +26,6 @@ use crate::{
 };
 use async_trait::async_trait;
 use futures::FutureExt;
-use identity_common::definitions::{ProviderName, VisibilityLevel};
 use identity_manager::types::IdentityHandle;
 use mockall::predicate::*;
 use std::collections::{HashMap, HashSet};
@@ -35,6 +34,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::time::sleep;
+use unified_protocol_common::ProviderName;
 
 // Fake RangingHandle for testing
 #[derive(Clone)]
@@ -70,7 +70,7 @@ fn presence_request(service_id: ServiceId) -> DiscoveryRequest {
     DiscoveryRequest::new(
         DiscoveryProtocol::Presence { service_id },
         DiscoveryPriority::Active,
-        VisibilityScope::SelfScope { provider: None },
+        VisibilityScope::SelfScope,
         None,
         HashSet::new(),
     )
@@ -336,11 +336,11 @@ async fn test_lookup_connection_prerequisites_found() {
         .connection_info_list
         .push(ConnectionInfo::Tcp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 });
     let identity_handle =
-        IdentityHandle::new(123, ProviderName::default(), VisibilityLevel::SelfScope);
+        IdentityHandle::new(123, ProviderName::default(), VisibilityScope::SelfScope);
     let device_properties = device_info.device_properties.as_mut().unwrap();
     let _ = device_properties
         .identity_handle_map
-        .insert(VisibilityScope::SelfScope { provider: None }, Some(identity_handle.clone()));
+        .insert(VisibilityScope::SelfScope, Some(identity_handle.clone()));
     let mut devices = HashMap::new();
     devices.insert(device_unique_id.clone(), device_info.clone());
     device_tx.send(devices).unwrap();

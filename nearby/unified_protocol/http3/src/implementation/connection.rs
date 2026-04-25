@@ -572,19 +572,19 @@ impl QuicheHttp3Connection {
         loop {
             match h3_conn.poll(quiche_conn) {
                 Ok((stream_id, event)) => match event {
-                    quiche::h3::Event::Headers { list, more_frames } => {
+                    quiche::h3::Event::Headers { list, more_frames: has_body } => {
                         if inner.is_server {
                             inner
                                 .handle_request_headers(
                                     stream_id,
                                     list,
-                                    more_frames,
+                                    has_body,
                                     h3_conn,
                                     quiche_conn,
                                 )
                                 .await?;
                         } else {
-                            inner.handle_response_headers(stream_id, list, more_frames).await?;
+                            inner.handle_response_headers(stream_id, list, has_body).await?;
                         }
                     }
                     quiche::h3::Event::Data => {
@@ -768,13 +768,13 @@ impl QuicheHttp3Connection {
 
     pub(crate) fn export_tls_keying_material(
         &mut self,
-        out_len: usize,
-        label: &str,
+        _out_len: usize,
+        _label: &str,
     ) -> Result<Vec<u8>, Http3Error> {
         #[cfg(not(any(feature = "blaze", feature = "soong")))]
         {
             let ssl: &mut boring::ssl::SslRef = self.quiche_conn.0.as_mut();
-            crate::implementation::auth::export_tls_keying_material(ssl, out_len, label)
+            crate::implementation::auth::export_tls_keying_material(ssl, _out_len, _label)
         }
         #[cfg(any(feature = "blaze", feature = "soong"))]
         {
@@ -782,7 +782,6 @@ impl QuicheHttp3Connection {
         }
     }
 
-    #[cfg(feature = "api_v2")]
     pub(crate) fn cancel_stream(&mut self, stream_id: u64) {
         let error_code = quiche::h3::WireErrorCode::RequestCancelled as u64;
         let _ = self.quiche_conn.stream_shutdown(stream_id, quiche::Shutdown::Read, error_code);

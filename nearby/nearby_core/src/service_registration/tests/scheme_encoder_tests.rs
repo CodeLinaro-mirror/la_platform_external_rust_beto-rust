@@ -60,11 +60,9 @@ fn test_public_encoding_legacy_vs_extended() {
 #[test]
 fn test_visibility_capping() {
     let mut requests = HashMap::new();
+    let _ = requests.insert(VisibilityScope::SelfScope, vec![create_service_info(2)]);
     let _ = requests.insert(VisibilityScope::Everyone, vec![create_service_info(1)]);
-    let _ = requests.insert(VisibilityScope::Private, vec![create_service_info(2)]);
-
-    // Cap to Private
-    let encoder = SchemeEncoderV2::new(&requests, VisibilityScope::Private);
+    let encoder = SchemeEncoderV2::new(&requests, VisibilityScope::SelfScope);
     let scheme = encoder.encoding_scheme();
 
     // Public ads should be gone
@@ -72,14 +70,14 @@ fn test_visibility_capping() {
     assert!(scheme.extended_public.is_none());
 
     // Identity-based should remain
-    assert!(scheme.extended_identity_based.contains_key(&VisibilityScope::Private));
+    assert!(scheme.extended_identity_based.contains_key(&VisibilityScope::SelfScope));
 }
 
 #[test]
 fn test_legacy_identity_based_visibility_logic() {
     let mut requests = HashMap::new();
-    // Suppose we request Private and Contacts (Contacts > Private)
-    let _ = requests.insert(VisibilityScope::Private, vec![create_service_info(1)]);
+    // Suppose we request SelfScope and Contacts (Contacts > SelfScope)
+    let _ = requests.insert(VisibilityScope::SelfScope, vec![create_service_info(1)]);
     let _ = requests.insert(VisibilityScope::Contacts, vec![create_service_info(2)]);
 
     // Cap to Contacts
@@ -87,13 +85,16 @@ fn test_legacy_identity_based_visibility_logic() {
     let scheme = encoder.encoding_scheme();
 
     // For legacy identity-based, it should be min(cap, max(requests))
-    // max(Private, Contacts) = Contacts. min(Contacts, Contacts) = Contacts.
+    // max(SelfScope, Contacts) = Contacts. min(Contacts, Contacts) = Contacts.
     let legacy_identity = scheme.legacy_identity_based.unwrap();
     assert!(legacy_identity.contains_key(&VisibilityScope::Contacts));
 
-    // If we cap to Private
-    let encoder = SchemeEncoderV2::new(&requests, VisibilityScope::Private);
+    // If we cap to SelfScope
+    let _ = requests.insert(VisibilityScope::SelfScope, vec![create_service_info(1)]);
+    let _ = requests.insert(VisibilityScope::Everyone, vec![create_service_info(2)]);
+    let encoder = SchemeEncoderV2::new(&requests, VisibilityScope::SelfScope);
     let scheme = encoder.encoding_scheme();
+
     let legacy_identity = scheme.legacy_identity_based.unwrap();
-    assert!(legacy_identity.contains_key(&VisibilityScope::Private));
+    assert!(legacy_identity.contains_key(&VisibilityScope::SelfScope));
 }

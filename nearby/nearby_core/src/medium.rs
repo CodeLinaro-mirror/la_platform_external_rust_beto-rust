@@ -36,7 +36,7 @@ use mdns::api::{
     MdnsDiscoveryError, MdnsDiscoveryHandle, MdnsDiscoveryRequest, MdnsRegistrationError,
     MdnsRegistrationHandle, MdnsRegistrationRequest,
 };
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "test-util"))]
 use mockall::automock;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
@@ -52,7 +52,7 @@ pub type MediumManagerImpl = manager::MediumManagerImpl;
 pub type ContentTypeHint = identity_codec::types::ContentTypeHint;
 /// Manages all physical communication mediums (e.g., BLE, Wi-Fi).
 #[async_trait]
-#[cfg_attr(any(test, feature = "testing"), automock)]
+#[cfg_attr(any(test, feature = "test-util"), automock)]
 pub trait MediumManager: Send + Sync {
     /// Updates the ongoing broadcasts across various mediums.
     async fn update_broadcast(
@@ -452,7 +452,7 @@ pub struct MediumWriter(pub Arc<AsyncMutex<Box<dyn AsyncWrite + Unpin + Send + S
 /// It allows for reading and writing data asynchronously.
 ///
 /// The socket is automatically closed when it is dropped.
-#[cfg_attr(any(test, feature = "testing"), automock)]
+#[cfg_attr(any(test, feature = "test-util"), automock)]
 #[async_trait]
 pub trait PhysicalSocket: Send + Sync {
     /// Returns the `ConnectionMedium` of the socket.

@@ -98,6 +98,7 @@ message FfiAdvertiseRequest {
   string uuid = 1;
   bytes data = 2;
   Priority priority = 3;
+  bool is_connectable = 4;
 }
 
 message FfiAdvertiseResult {

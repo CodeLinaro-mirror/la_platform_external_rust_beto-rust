@@ -71,7 +71,7 @@ mod impl_v2 {
 
         async fn broadcast_credentials_changed(
             &self,
-        ) -> Result<identity_common::definitions::VisibilityScope, IdentityManagerError> {
+        ) -> Result<VisibilityScope, IdentityManagerError> {
             self.identity_manager.broadcast_credentials_changed().await
         }
 

@@ -35,7 +35,6 @@ use identity_codec::errors::{DecodingWithVisibilityError, EncodingWithVisibility
 use identity_codec::types::{
     AdvertisementServiceData, ContentTypeHint, DecodedResult, EncodingRequest,
 };
-use identity_common::definitions::VisibilityScope;
 use identity_manager::errors::IdentityManagerError;
 use identity_manager::types::{
     BroadcastSessionId, IdentityHandle, StableDeviceId, BROADCAST_SESSION_ID_SIZE,
@@ -44,6 +43,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::tempdir;
 use tokio::sync::{mpsc, Mutex};
+use unified_protocol_common::VisibilityScope;
 
 // Mock Codec
 struct MockCodec {
