@@ -1,0 +1,18 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libcredential_proto",
+    crate_name: "credential_proto",
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    srcs: ["src/lib.rs"],
+    features: ["soong"],
+    rustlibs: [
+        "libcredential_rust_proto",
+        "libprotobuf_google",
+        "libunified_protocol_common",
+    ],
+}

@@ -1,0 +1,15 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libldt",
+    crate_name: "ldt",
+    defaults: ["beto_rust_defaults"],
+    srcs: ["src/lib.rs"],
+    rustlibs: [
+        "libcrypto_provider",
+        "libldt_tbc",
+    ],
+}

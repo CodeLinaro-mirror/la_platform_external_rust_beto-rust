@@ -1,0 +1,117 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+filegroup {
+    name: "core_analytics_proto_protos",
+    srcs: [
+        "presence_client_log.proto",
+        "presence_enums.proto",
+    ],
+}
+
+genrule {
+    name: "core_analytics_proto_generated_srcs",
+    tools: [
+        "aprotoc",
+    ],
+    cmd: "$(location aprotoc) " +
+        "-Iexternal/rust/beto-rust/nearby/nearby_core/src/analytics/proto " +
+        "-Iexternal/protobuf/src " +
+        "--rust_opt=experimental-codegen=enabled,kernel=cpp,crate_mapping=$(location :protobuf_well_known_types_mapping) " +
+        "$(locations :core_analytics_proto_protos) " +
+        "--rust_out=$(genDir)",
+    srcs: [
+        ":core_analytics_proto_protos",
+        ":libprotobuf-internal-protos",
+        ":protobuf_well_known_types_mapping",
+    ],
+    out: [
+        "generated.rs",
+        "presence_client_log.c.pb.rs",
+        "presence_client_log.pb.thunks.cc",
+        "presence_enums.c.pb.rs",
+        "presence_enums.pb.thunks.cc",
+    ],
+}
+
+cc_library_static {
+    name: "libcore_analytics_proto_thunk",
+    static_libs: [
+        "libprotobuf_cpp_api",
+        "libcore_analytics_proto_cpp_proto",
+    ],
+    shared_libs: ["libprotobuf-cpp-full"],
+    srcs: [
+        ":core_analytics_proto_generated_srcs",
+    ],
+    host_supported: false,
+}
+
+cc_library_static {
+    name: "libcore_analytics_proto_cpp_proto",
+    srcs: [
+        ":core_analytics_proto_protos",
+    ],
+    shared_libs: ["libprotobuf-cpp-full"],
+    proto: {
+        export_proto_headers: true,
+        canonical_path_from_root: false,
+        include_dirs: [
+            "external/protobuf/src",
+            "external/rust/beto-rust/nearby/nearby_core/src/analytics/proto",
+        ],
+    },
+    host_supported: false,
+}
+
+rust_library_rlib {
+    name: "libcore_analytics_rust_proto",
+    crate_name: "core_analytics_rust_proto",
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    srcs: [":core_analytics_proto_generated_srcs"],
+    rustlibs: [
+        "libprotobuf_google",
+        "libprotobuf_well_known_types",
+    ],
+    static_libs: [
+        "libcore_analytics_proto_cpp_proto",
+        "libprotobuf_cpp_api",
+    ],
+    whole_static_libs: [
+        "libcore_analytics_proto_thunk",
+    ],
+    shared_libs: [
+        "libprotobuf-cpp-full",
+    ],
+}
+
+rust_library_rlib {
+    name: "libcore_analytics_proto",
+    crate_name: "core_analytics_proto",
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    srcs: ["src/lib.rs"],
+    features: ["soong"],
+    rustlibs: [
+        "libcore_analytics_rust_proto",
+        "libprotobuf_google",
+        "libunified_protocol_common",
+    ],
+}

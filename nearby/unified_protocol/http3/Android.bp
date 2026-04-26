@@ -1,0 +1,27 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libhttp3",
+    crate_name: "http3",
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    srcs: ["src/lib.rs"],
+    features: [
+        "use_quiche_impl",
+        "api_v1",
+        "soong",
+    ],
+    rustlibs: [
+        "libquiche_static",
+        "librand-0.8",
+        "libthiserror",
+        "liblog_rust",
+        "libtokio",
+        "libtempfile",
+        "libunified_protocol_common",
+    ],
+    proc_macros: ["libasync_trait"],
+}

@@ -1,0 +1,12 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_protobuf {
+    name: "libup_wire_rust_proto",
+    crate_name: "up_wire_rust_proto",
+    protos: ["*.proto"],
+    source_stem: "up_wire_rust_proto",
+    host_supported: true,
+}

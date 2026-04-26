@@ -1,0 +1,17 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libcommon_nearby",
+    crate_name: "common",
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    srcs: ["src/lib.rs"],
+    rustlibs: [
+        "libcredential_proto",
+        "libthiserror",
+        "libup_adv",
+    ],
+}

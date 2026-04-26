@@ -1,0 +1,28 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libidentity_manager_nearby",
+    crate_name: "identity_manager",
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    srcs: ["src/lib.rs"],
+    rustlibs: [
+        "libcrypto_provider",
+        "libdevice_info",
+        "libidentity_provider_nearby",
+        "liblog_rust",
+        "libmockall",
+        "libnp_hkdf",
+        "libprotobuf_google",
+        "libserde_json",
+        "libstorage_beto",
+        "libthiserror",
+        "libtokio",
+        "libunified_protocol_common",
+        "libup_adv",
+    ],
+    proc_macros: ["libasync_trait"],
+}

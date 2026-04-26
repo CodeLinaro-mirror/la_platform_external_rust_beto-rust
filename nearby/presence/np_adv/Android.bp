@@ -1,0 +1,33 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libnp_adv",
+    crate_name: "np_adv",
+    defaults: ["beto_rust_defaults"],
+    srcs: ["src/lib.rs"],
+    features: [
+        "std",
+        "alloc",
+    ],
+    rustlibs: [
+        "libarray_view",
+        "libldt_np_adv",
+        "libldt",
+        "libnp_hkdf",
+        "libxts_aes",
+        "libcrypto_provider",
+        "libstrum",
+        "libnom",
+        "liblazy_static",
+        "libsink",
+        "libtinyvec",
+        "libthiserror",
+        "libitertools",
+    ],
+    proc_macros: [
+        "libstrum_macros",
+    ],
+}

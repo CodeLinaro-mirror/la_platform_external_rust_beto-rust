@@ -1,0 +1,11 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libarray_view",
+    crate_name: "array_view",
+    defaults: ["beto_rust_defaults"],
+    srcs: ["src/lib.rs"],
+}

@@ -1,0 +1,20 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libidentity_provider_nearby",
+    crate_name: "identity_provider",
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    srcs: ["src/lib.rs"],
+    rustlibs: [
+        "libcommon_nearby",
+        "libcredential_proto",
+        "libthiserror",
+        "libtokio",
+        "libunified_protocol_common",
+    ],
+    proc_macros: ["libasync_trait"],
+}

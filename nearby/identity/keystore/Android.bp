@@ -1,0 +1,21 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libkeystore_nearby",
+    crate_name: "keystore",
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    srcs: ["src/lib.rs"],
+    rustlibs: [
+        "libcrypto_provider",
+        "libhex",
+        "libserde",
+        "libserde_json",
+        "libstorage_beto",
+        "libthiserror",
+    ],
+    proc_macros: ["libserde_derive"],
+}

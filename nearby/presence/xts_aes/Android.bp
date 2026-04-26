@@ -1,0 +1,16 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libxts_aes",
+    crate_name: "xts_aes",
+    defaults: ["beto_rust_defaults"],
+    srcs: ["src/lib.rs"],
+    rustlibs: [
+        "libarray_ref",
+        "libcrypto_provider",
+        "libldt_tbc",
+    ],
+}
