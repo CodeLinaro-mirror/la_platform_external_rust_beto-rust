@@ -1,0 +1,27 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_ffi_shared {
+    name: "libukey2_c_ffi_shared",
+    stem: "libukey2_c_ffi",
+    crate_name: "ukey2_c_ffi",
+    defaults: ["beto_rust_defaults"],
+    srcs: ["src/lib.rs"],
+    features: [
+        "openssl",
+        "std",
+    ],
+    rlibs: [
+        "libcfg_if",
+        "libcrypto_provider_default",
+        "liblazy_static",
+        "liblock_adapter",
+        "liblog_rust",
+        "librand-0.8",
+        "librand_chacha-0.3",
+        "libukey2_connections",
+        "libukey2_rs",
+    ],
+}

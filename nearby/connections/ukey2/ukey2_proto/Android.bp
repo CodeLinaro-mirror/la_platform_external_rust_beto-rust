@@ -1,0 +1,19 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libukey2_proto",
+    crate_name: "ukey2_proto",
+    defaults: ["beto_rust_defaults"],
+    srcs: ["src/lib.rs"],
+    features: [
+        "default",
+        "soong",
+    ],
+    rustlibs: [
+        "libprotobuf",
+        "libukey2_all_proto",
+    ],
+}

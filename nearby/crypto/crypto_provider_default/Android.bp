@@ -1,0 +1,18 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libcrypto_provider_default",
+    crate_name: "crypto_provider_default",
+    defaults: ["beto_rust_defaults"],
+    srcs: ["src/lib.rs"],
+    features: ["boringssl"],
+    visibility: ["//external/rust/beto-rust:__subpackages__"],
+    rustlibs: [
+        "libcfg_if",
+        "libcrypto_provider",
+        "libcrypto_provider_boringssl",
+    ],
+}

@@ -1,0 +1,23 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libcrypto_provider",
+    crate_name: "crypto_provider",
+    defaults: ["beto_rust_defaults"],
+    visibility: ["//external/rust/beto-rust:__subpackages__"],
+    srcs: ["src/lib.rs"],
+    features: [
+        "std",
+        "alloc",
+        "default",
+        "gcm_siv",
+    ],
+    rustlibs: [
+        "libhex",
+        "librand-0.8",
+        "libtinyvec",
+    ],
+}

@@ -1,0 +1,18 @@
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libukey2_rs",
+    crate_name: "ukey2_rs",
+    defaults: ["beto_rust_defaults"],
+    srcs: ["src/lib.rs"],
+    rustlibs: [
+        "libcrypto_provider",
+        "libnum_bigint",
+        "liblog_rust",
+        "librand-0.8",
+        "libukey2_proto",
+    ],
+}
