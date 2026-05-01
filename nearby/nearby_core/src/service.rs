@@ -34,7 +34,8 @@ use crate::{
 };
 use async_trait::async_trait;
 use ble::api::BleApi;
-use crypto_provider_rustcrypto::RustCrypto;
+use crypto_provider::CryptoProvider;
+use crypto_provider_default::CryptoProviderImpl;
 use identity_codec::api::Codec;
 use identity_manager::api::IdentityManager;
 use identity_manager::types::DeviceInfo;
@@ -59,10 +60,10 @@ static IDENTITY_MANAGER: OnceLock<Arc<dyn IdentityManager>> = OnceLock::new();
 static CORE_SERVICE: OnceLock<Arc<BetoCoreService>> = OnceLock::new();
 
 /// Initializes the core service with the provided storage dependencies.
-pub fn init_with_storage<P, C>(prefs_storage: P, creds_storage: C) -> Result<(), BetoCoreError>
+pub fn init_with_storage<P, CD>(prefs_storage: P, creds_storage: CD) -> Result<(), BetoCoreError>
 where
     P: storage::PreferenceKeyValueStorage + 'static,
-    C: storage::DatabaseStorage + 'static,
+    CD: storage::DatabaseStorage + 'static,
 {
     BetoCoreService::init_with_storage(prefs_storage, creds_storage)
 }
@@ -76,11 +77,12 @@ struct ServiceDependencies {
     network_api: Option<Arc<dyn NetworkApi>>,
 }
 
-fn create_dependencies(identity_manager: Arc<dyn IdentityManager>) -> ServiceDependencies {
+fn create_dependencies<C: CryptoProvider + Sync + Send + 'static>(
+    identity_manager: Arc<dyn IdentityManager>,
+) -> ServiceDependencies {
     info!("Init analytics logger");
     init_logger();
-    let codec: Arc<dyn Codec> =
-        Arc::new(identity_codec::get_codec::<RustCrypto>(identity_manager.clone()));
+    let codec: Arc<dyn Codec> = Arc::new(identity_codec::get_codec::<C>(identity_manager.clone()));
 
     info!("Create BLE");
     // SAFETY: It's a fatal error if BLE can't be initialized.
@@ -130,7 +132,9 @@ fn create_dependencies(identity_manager: Arc<dyn IdentityManager>) -> ServiceDep
     }
 }
 
-fn create_service(service_dependencies: ServiceDependencies) -> BetoCoreService {
+fn create_service<C: CryptoProvider + Sync + 'static>(
+    service_dependencies: ServiceDependencies,
+) -> BetoCoreService {
     info!("Create Medium Manager");
     let medium_manager = Arc::new(MediumManagerImpl::new(
         service_dependencies.ble_api,
@@ -162,7 +166,7 @@ fn create_service(service_dependencies: ServiceDependencies) -> BetoCoreService 
 
     let registered_discovery_protocol_sender: Sender<HashSet<DiscoveryProtocol>> =
         Default::default();
-    let connection_manager = Arc::new(create_connection_manager(
+    let connection_manager = Arc::new(create_connection_manager::<C>(
         service_dependencies.codec.clone(),
         medium_manager.clone(),
         connection_info_listener,
@@ -269,14 +273,17 @@ impl BetoCoreService {
     /// This initializes both the `IdentityManager` and the core service itself.
     /// This must be called before `get()` is called for the first time.
     #[allow(dead_code, unused_variables)]
-    pub fn init_with_storage<P, C>(prefs_storage: P, creds_storage: C) -> Result<(), BetoCoreError>
+    pub fn init_with_storage<P, CD>(
+        prefs_storage: P,
+        creds_storage: CD,
+    ) -> Result<(), BetoCoreError>
     where
         P: storage::PreferenceKeyValueStorage + 'static,
-        C: storage::DatabaseStorage + 'static,
+        CD: storage::DatabaseStorage + 'static,
     {
         #[cfg(feature = "encrypted_identity")]
         let im = Arc::new(
-            identity_manager::get_identity_manager_with_storage::<RustCrypto, _, _>(
+            identity_manager::get_identity_manager_with_storage::<CryptoProviderImpl, _, _>(
                 prefs_storage,
                 creds_storage,
             )
@@ -285,12 +292,16 @@ impl BetoCoreService {
 
         #[cfg(not(feature = "encrypted_identity"))]
         let im = Arc::new(
-            identity_manager::get_identity_manager_with_storage::<RustCrypto, _>(prefs_storage)
-                .map_err(|e| BetoCoreError::InitializationError(format!("IM Error: {e:?}")))?,
+            identity_manager::get_identity_manager_with_storage::<CryptoProviderImpl, _>(
+                prefs_storage,
+            )
+            .map_err(|e| BetoCoreError::InitializationError(format!("IM Error: {e:?}")))?,
         );
 
         let _ = IDENTITY_MANAGER.set(im.clone());
-        let service = Arc::new(create_service(create_dependencies(im)));
+        let service = Arc::new(create_service::<CryptoProviderImpl>(create_dependencies::<
+            CryptoProviderImpl,
+        >(im)));
         CORE_SERVICE.set(service).map_err(|_| {
             BetoCoreError::InitializationError("Service already initialized".to_string())
         })
@@ -485,12 +496,13 @@ impl BetoCoreService {
 
         let registered_discovery_protocol_sender: Sender<HashSet<DiscoveryProtocol>> =
             Default::default();
-        let connection_manager = Arc::new(crate::connection::create_connection_manager(
-            codec.clone(),
-            medium_manager.clone(),
-            connection_info_listener,
-            registered_discovery_protocol_sender.subscribe(),
-        ));
+        let connection_manager =
+            Arc::new(crate::connection::create_connection_manager::<CryptoProviderImpl>(
+                codec.clone(),
+                medium_manager.clone(),
+                connection_info_listener,
+                registered_discovery_protocol_sender.subscribe(),
+            ));
 
         let broadcast_manager = Arc::new(crate::broadcast::manager::BroadcastManagerImpl::new(
             broadcast_engine.clone(),
@@ -526,8 +538,10 @@ impl BetoCoreService {
                     info!("Create default identity manager");
                     #[allow(clippy::expect_used)]
                     let im = Arc::new(
-                        identity_manager::get_identity_manager_with_default_storage::<RustCrypto>()
-                            .expect("Failed to get identity manager."),
+                        identity_manager::get_identity_manager_with_default_storage::<
+                            CryptoProviderImpl,
+                        >()
+                        .expect("Failed to get identity manager."),
                     );
                     let _ = IDENTITY_MANAGER.set(im.clone());
                     im
@@ -535,7 +549,9 @@ impl BetoCoreService {
 
                 // SAFETY: It's a fatal error if identity manager can't be created.
                 #[allow(clippy::expect_used)]
-                Arc::new(create_service(create_dependencies(identity_manager)))
+                Arc::new(create_service::<CryptoProviderImpl>(create_dependencies::<
+                    CryptoProviderImpl,
+                >(identity_manager)))
             })
             .clone()
     }
@@ -673,7 +689,7 @@ pub fn create_service_for_testing(
         wifi_utilities_api,
         network_api,
     };
-    create_service(dependencies)
+    create_service::<CryptoProviderImpl>(dependencies)
 }
 
 #[cfg(any(test, feature = "test-util"))]

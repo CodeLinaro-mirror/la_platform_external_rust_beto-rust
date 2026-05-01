@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test")
 
 package(
@@ -63,5 +64,16 @@ rust_test(
         "//third_party/rust/tempfile/v3:tempfile",
         "//third_party/rust/thiserror/v1:thiserror",
         "//third_party/rust/tokio/v1:tokio",
+    ],
+)
+
+check_dependencies(
+    name = "http3_dependencies_test",
+    of = [":http3"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

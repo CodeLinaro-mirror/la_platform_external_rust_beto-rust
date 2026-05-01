@@ -35,7 +35,10 @@ use crate::discovery::DiscoveryManagerV2;
 use crate::service_registration::ServiceRegistrationManagerV2;
 use crate::service_v2::discovery_handler::DiscoveredDeviceHandlerImpl;
 use crate::service_v2::registration_handler::RegisteredServiceImpl;
-use crate::session::SessionManagerV2;
+#[cfg(feature = "session_v1")]
+use crate::session::SessionManagerV1;
+#[cfg(feature = "session_v2")]
+use crate::session::{ClientSessionManager, ServerSessionManager};
 use crate::system_state::SystemStateProvider;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -45,22 +48,35 @@ use std::sync::Arc;
 pub struct BetoCoreServiceV2 {
     discovery_manager: Arc<dyn DiscoveryManagerV2>,
     registration_manager: Arc<dyn ServiceRegistrationManagerV2>,
-    session_manager: Arc<dyn SessionManagerV2>,
+    #[cfg(feature = "session_v1")]
+    session_manager: Arc<dyn SessionManagerV1>,
+    #[cfg(feature = "session_v2")]
+    client_session_manager: Arc<dyn ClientSessionManager>,
+    #[cfg(feature = "session_v2")]
+    server_session_manager: Arc<dyn ServerSessionManager>,
     _system_state_provider: Arc<dyn SystemStateProvider>,
 }
 
 impl BetoCoreServiceV2 {
     /// Creates a new `BetoCoreServiceV2`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         discovery_manager: Arc<dyn DiscoveryManagerV2>,
         registration_manager: Arc<dyn ServiceRegistrationManagerV2>,
-        session_manager: Arc<dyn SessionManagerV2>,
+        #[cfg(feature = "session_v1")] session_manager: Arc<dyn SessionManagerV1>,
+        #[cfg(feature = "session_v2")] client_session_manager: Arc<dyn ClientSessionManager>,
+        #[cfg(feature = "session_v2")] server_session_manager: Arc<dyn ServerSessionManager>,
         system_state_provider: Arc<dyn SystemStateProvider>,
     ) -> Self {
         Self {
             discovery_manager,
             registration_manager,
+            #[cfg(feature = "session_v1")]
             session_manager,
+            #[cfg(feature = "session_v2")]
+            client_session_manager,
+            #[cfg(feature = "session_v2")]
+            server_session_manager,
             _system_state_provider: system_state_provider,
         }
     }
@@ -81,7 +97,10 @@ impl DeviceToDeviceInteractionClient for BetoCoreServiceV2 {
         Ok(Box::new(RegisteredServiceImpl::new(
             service_id,
             self.registration_manager.clone(),
+            #[cfg(feature = "session_v1")]
             self.session_manager.clone(),
+            #[cfg(feature = "session_v2")]
+            self.server_session_manager.clone(),
         )))
     }
 
@@ -98,7 +117,10 @@ impl DeviceToDeviceInteractionClient for BetoCoreServiceV2 {
 
         Ok(Box::new(DiscoveredDeviceHandlerImpl::new(
             registry_receiver,
+            #[cfg(feature = "session_v1")]
             self.session_manager.clone(),
+            #[cfg(feature = "session_v2")]
+            self.client_session_manager.clone(),
             self.discovery_manager.clone(),
             service_id,
         )))

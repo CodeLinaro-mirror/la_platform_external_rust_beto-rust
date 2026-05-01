@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
 
 package(
@@ -47,5 +48,16 @@ rust_library(
         "//third_party/rust/mockall/v0_13:mockall",
         "//third_party/rust/thiserror/v2:thiserror",
         "//third_party/rust/tokio/v1:tokio",
+    ],
+)
+
+check_dependencies(
+    name = "identity_provider_dependencies_test",
+    of = [":identity_provider"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

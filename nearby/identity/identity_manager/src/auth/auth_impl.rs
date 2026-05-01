@@ -31,19 +31,19 @@ use crypto_provider::{hkdf::Hkdf, CryptoProvider, CryptoRng};
 #[async_trait]
 impl<C: CryptoProvider + Send + Sync + 'static> Authentication for IdentityManagerImpl<C> {
     fn sign(&self, handle: &IdentityHandle, data: &[u8]) -> Result<Vec<u8>, AuthenticationError> {
-        let providers_lock = self
-            .providers
-            .read()
-            .map_err(|_| AuthenticationError::AuthenticationSystemInternalError)?;
+        let provider = {
+            let providers_lock = self
+                .providers
+                .read()
+                .map_err(|_| AuthenticationError::AuthenticationSystemInternalError)?;
 
-        let provider = providers_lock
-            .get(&handle.provider_name)
-            .ok_or(AuthenticationError::ProviderNotFound)?;
+            providers_lock
+                .get(&handle.provider_name)
+                .ok_or(AuthenticationError::ProviderNotFound)?
+                .clone()
+        };
 
-        // TODO: migrate IdentityProvider::sign to take i64 credential_id
-        provider
-            .sign(handle.credential_id as i32, data)
-            .map_err(|_| AuthenticationError::SignatureFailure)
+        provider.sign(handle.credential_id, data).map_err(|_| AuthenticationError::SignatureFailure)
     }
 
     fn get_identity_proof(

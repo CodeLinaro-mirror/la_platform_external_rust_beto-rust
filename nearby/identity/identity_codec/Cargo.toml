@@ -27,6 +27,10 @@ ldt_np_adv = { workspace = true, optional = true }
 
 [dev-dependencies]
 rstest = "0.25.0"
+storage = { workspace = true, features = ["test-fake"] }
+tempfile = { workspace = true }
+identity_manager = { workspace = true, features = ["test-utils"] }
+serial_test = { workspace = true }
 crypto_provider_default = { path = "../../crypto/crypto_provider_default", features = ["std", "rustcrypto"] }
 crypto_provider = { path = "../../crypto/crypto_provider", features = ["test_vectors"] }
 tokio = { workspace = true }

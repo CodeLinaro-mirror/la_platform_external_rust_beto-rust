@@ -16,7 +16,6 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::panic)]
 
-use std::net::SocketAddr;
 use tokio::time::{timeout, Duration};
 use up_coap::*;
 
@@ -53,16 +52,16 @@ macro_rules! assert_and_get_coap_event {
     };
 }
 
-async fn setup(server_port: u16) -> (Box<dyn CoapClient>, Box<dyn CoapServer>) {
-    let server_addr = format!("127.0.0.1:{server_port}").parse::<SocketAddr>().unwrap();
-    let server = new_server(server_addr, None, AuthMode::Unauthenticated).await.unwrap();
-    let client = new_udp_client(server_addr, AuthMode::Unauthenticated).await.unwrap();
+async fn setup() -> (Box<dyn CoapClient>, Box<dyn CoapServer>) {
+    let addr = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let server = new_server(addr, None, AuthMode::Unauthenticated).await.unwrap();
+    let client = new_udp_client(addr, AuthMode::Unauthenticated).await.unwrap();
     (client, server)
 }
 
 #[tokio::test]
 async fn test_single_get_request() {
-    let (client, server) = setup(5000).await;
+    let (client, server) = setup().await;
 
     let request_payload = "coap request data";
     let uri_path = "uri/path";
@@ -89,7 +88,6 @@ async fn test_single_get_request() {
         assert_and_get_coap_event!(peer_conn.next_event(), PeerConnectionEvent::OnCoapRequest(..))
             .await
     {
-        println!("request received.");
         let req = handler.request();
         match req.payload() {
             Some(data) => {
@@ -110,7 +108,7 @@ async fn test_single_get_request() {
 
 #[tokio::test]
 async fn test_multiple_concurrent_get_requests() {
-    let (client, server) = setup(5003).await;
+    let (client, server) = setup().await;
     let client = std::sync::Arc::new(client);
     let request_payload = vec![0xffu8; 500];
     let response_payload = "ok";
@@ -163,7 +161,7 @@ async fn test_multiple_concurrent_get_requests() {
 
 #[tokio::test]
 async fn test_multiple_concurrent_get_requests_large_payload() {
-    let (client, server) = setup(5004).await;
+    let (client, server) = setup().await;
     let client = std::sync::Arc::new(client);
     let request_payload = vec![0xaau8; 5000];
     let response_payload = "ok";
@@ -218,7 +216,7 @@ async fn test_multiple_concurrent_get_requests_large_payload() {
 
 #[tokio::test]
 async fn test_client_control_message() {
-    let (client, server) = setup(5001).await;
+    let (client, server) = setup().await;
 
     let control_message = "a control message";
 
@@ -246,7 +244,7 @@ async fn test_client_control_message() {
 
 #[tokio::test]
 async fn test_server_control_message() {
-    let (client, server) = setup(5002).await;
+    let (client, server) = setup().await;
 
     let control_message = "a control message";
 

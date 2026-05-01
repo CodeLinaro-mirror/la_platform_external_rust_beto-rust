@@ -44,6 +44,7 @@ workspace = true
 
 [features]
 default = []
+blaze = []
 # This feature is an internal implementation detail.
 # It is used to enable code that handles raw private keys, which is a sensitive operation.
 # It should not be enabled directly by consumers of this crate.

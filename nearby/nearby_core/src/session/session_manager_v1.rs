@@ -17,18 +17,19 @@
 // See the License for the specific language governing permissions and
 //
 // limitations under the License.
-//
-//
+
+#![allow(dead_code)]
 
 use crate::api::{
-    AuthenticationResult, CoapRequest, CoapResponse, DeviceInfo, DeviceToDeviceError, FormFactor,
-    HighBandwidthClientSession, HttpRequest, HttpResponse, OptimizationProfile, PinCompareHandler,
-    ServerAuthenticationResult, ServerSession, ServerSessionEvent, ServiceId as ServiceIdV2,
-    Session, SessionConfig, SmallMessageClientSession, VisibilityScope, WebTransportSession,
+    AuthenticationResult, ClientSessionId, CoapRequest, CoapResponse, DeviceInfo,
+    DeviceToDeviceError, FormFactor, HighBandwidthClientSession, HttpRequest, HttpResponse,
+    OptimizationProfile, PinCompareHandler, ServerAuthenticationResult, ServerSession,
+    ServerSessionEvent, ServiceId as ServiceIdV2, Session, SessionConfig,
+    SmallMessageClientSession, VisibilityScope, WebTransportSession,
 };
 use crate::connection::ConnectionManager;
 use crate::discovery::{DeviceUniqueId, IdentityHandle};
-use crate::session::SessionManagerV2;
+use crate::session::SessionManagerV1;
 use crate::{
     ConnectionConstraints, ConnectionEvent, ConnectionHandle, ConnectionRequest,
     ConnectionTopologyConstraints, DiscoveryProtocol, ServiceId as ServiceIdV1,
@@ -212,7 +213,7 @@ impl SessionManagerImplV1 {
 }
 
 #[async_trait]
-impl SessionManagerV2 for SessionManagerImplV1 {
+impl SessionManagerV1 for SessionManagerImplV1 {
     async fn create_small_message_session(
         &self,
         service_id: ServiceIdV2,
@@ -367,6 +368,7 @@ impl HighBandwidthClientSession for ClientSessionImpl {
 struct ServerSessionImpl {
     handle: Box<dyn ConnectionHandle>,
     device: DeviceInfo,
+    client_session_id: ClientSessionId,
 }
 
 impl Debug for ServerSessionImpl {
@@ -377,7 +379,7 @@ impl Debug for ServerSessionImpl {
 
 impl ServerSessionImpl {
     fn new(handle: Box<dyn ConnectionHandle>, device: DeviceInfo) -> Self {
-        Self { handle, device }
+        Self { handle, device, client_session_id: ClientSessionId("dummy_session_id".into()) }
     }
 }
 
@@ -398,7 +400,15 @@ impl Session for ServerSessionImpl {}
 #[async_trait]
 impl ServerSession for ServerSessionImpl {
     fn box_clone(&self) -> Box<dyn ServerSession> {
-        Box::new(Self { handle: self.handle.box_clone(), device: self.device.clone() })
+        Box::new(Self {
+            handle: self.handle.box_clone(),
+            device: self.device.clone(),
+            client_session_id: self.client_session_id.clone(),
+        })
+    }
+
+    fn client_session_id(&self) -> &crate::api::ClientSessionId {
+        &self.client_session_id
     }
 
     fn device(&self) -> &DeviceInfo {
@@ -411,10 +421,6 @@ impl ServerSession for ServerSessionImpl {
 
     async fn server_session_event(&self) -> Option<ServerSessionEvent> {
         None
-    }
-
-    async fn close(self: Box<Self>) {
-        self.handle.close(None).await;
     }
 }
 

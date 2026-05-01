@@ -250,7 +250,9 @@ pub fn create_channel_manager(
     registered_discovery_protocol_listener: watch::Receiver<HashSet<DiscoveryProtocol>>,
 ) -> Box<dyn EndpointChannelManager> {
     create_channel_manager_with_creator::<
-        crate::connection::endpoint::channel_manager::CommunicationProtocolImplCreatorImpl,
+        crate::connection::endpoint::channel_manager::CommunicationProtocolImplCreatorImpl<
+            crypto_provider_default::CryptoProviderImpl,
+        >,
     >(
         identity_codec,
         medium_manager,

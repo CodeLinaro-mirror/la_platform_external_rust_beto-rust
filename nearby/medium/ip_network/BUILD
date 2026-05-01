@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test_suite")
 
 package(
@@ -75,5 +76,16 @@ rust_test_suite(
         ":ip_network",
         "//third_party/rust/futures/v0_3:futures",
         "//third_party/rust/tokio/v1:tokio",
+    ],
+)
+
+check_dependencies(
+    name = "ip_network_dependencies_test",
+    of = [":ip_network"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

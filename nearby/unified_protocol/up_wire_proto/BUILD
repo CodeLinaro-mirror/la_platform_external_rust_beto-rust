@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
 
 package(
@@ -24,7 +25,19 @@ rust_library(
     srcs = glob(["src/**/*.rs"]),
     crate_features = ["blaze"],
     deps = [
+        "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
         "//third_party/beto_core/nearby/unified_protocol/up_wire_proto/proto:up_wire_rust_proto",
         "//third_party/rust/protobuf/v3:protobuf",
+    ],
+)
+
+check_dependencies(
+    name = "up_wire_proto_dependencies_test",
+    of = [":up_wire_proto"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

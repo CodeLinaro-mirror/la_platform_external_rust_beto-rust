@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
 load("//third_party/protobuf/bazel:proto_library.bzl", "proto_library")
 load("//third_party/protobuf/rust:defs.bzl", "rust_proto_library")
@@ -50,5 +51,16 @@ rust_library(
     deps = [
         ":core_analytics_rust_proto",
         "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
+    ],
+)
+
+check_dependencies(
+    name = "core_analytics_proto_dependencies_test",
+    of = [":core_analytics_proto"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

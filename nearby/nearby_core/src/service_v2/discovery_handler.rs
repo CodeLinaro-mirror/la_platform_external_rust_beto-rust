@@ -26,7 +26,10 @@ use crate::api::{
     SessionConfig, SmallMessageClientSession,
 };
 use crate::discovery::{DeviceUniqueId, DiscoveredDeviceRegistry, DiscoveryManagerV2};
-use crate::session::SessionManagerV2;
+#[cfg(feature = "session_v2")]
+use crate::session::ClientSessionManager;
+#[cfg(feature = "session_v1")]
+use crate::session::SessionManagerV1;
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -45,7 +48,8 @@ impl DiscoveredDeviceHandlerImpl {
     /// Creates a new `DiscoveredDeviceHandlerImpl`.
     pub fn new(
         mut registry_receiver: watch::Receiver<HashMap<DeviceUniqueId, DiscoveredDeviceRegistry>>,
-        session_manager: Arc<dyn SessionManagerV2>,
+        #[cfg(feature = "session_v1")] session_manager: Arc<dyn SessionManagerV1>,
+        #[cfg(feature = "session_v2")] session_manager: Arc<dyn ClientSessionManager>,
         discovery_manager: Arc<dyn DiscoveryManagerV2>,
         service_id: ServiceId,
     ) -> Self {
@@ -55,15 +59,18 @@ impl DiscoveredDeviceHandlerImpl {
             service_id,
         ));
 
-        let update_task = tokio::spawn(async move {
-            loop {
-                let devices = {
-                    let registry = registry_receiver.borrow_and_update();
-                    Self::transform_registry(&registry, &session_manager, service_id)
-                };
-                tx.send_modify(|m| *m = devices);
-                if registry_receiver.changed().await.is_err() {
-                    break;
+        let update_task = tokio::spawn({
+            let session_manager = session_manager.clone();
+            async move {
+                loop {
+                    let devices = {
+                        let registry = registry_receiver.borrow_and_update();
+                        Self::transform_registry(&registry, &session_manager, service_id)
+                    };
+                    tx.send_modify(|m| *m = devices);
+                    if registry_receiver.changed().await.is_err() {
+                        break;
+                    }
                 }
             }
         });
@@ -73,7 +80,8 @@ impl DiscoveredDeviceHandlerImpl {
 
     fn transform_registry(
         registry: &HashMap<DeviceUniqueId, DiscoveredDeviceRegistry>,
-        session_manager: &Arc<dyn SessionManagerV2>,
+        #[cfg(feature = "session_v1")] session_manager: &Arc<dyn SessionManagerV1>,
+        #[cfg(feature = "session_v2")] session_manager: &Arc<dyn ClientSessionManager>,
         service_id: ServiceId,
     ) -> Vec<Arc<dyn DiscoveredDevice>> {
         registry
@@ -105,7 +113,10 @@ impl DiscoveredDeviceHandler for DiscoveredDeviceHandlerImpl {
 /// Implementation of [`DiscoveredDevice`] that represents a discovered nearby device.
 pub(crate) struct DiscoveredDeviceImpl {
     registry: DiscoveredDeviceRegistry,
-    session_manager: Arc<dyn SessionManagerV2>,
+    #[cfg(feature = "session_v1")]
+    session_manager: Arc<dyn SessionManagerV1>,
+    #[cfg(feature = "session_v2")]
+    session_manager: Arc<dyn ClientSessionManager>,
     service_id: ServiceId,
 }
 
@@ -113,7 +124,8 @@ impl DiscoveredDeviceImpl {
     /// Creates a new `DiscoveredDeviceImpl`.
     pub fn new(
         registry: DiscoveredDeviceRegistry,
-        session_manager: Arc<dyn SessionManagerV2>,
+        #[cfg(feature = "session_v1")] session_manager: Arc<dyn SessionManagerV1>,
+        #[cfg(feature = "session_v2")] session_manager: Arc<dyn ClientSessionManager>,
         service_id: ServiceId,
     ) -> Self {
         Self { registry, session_manager, service_id }

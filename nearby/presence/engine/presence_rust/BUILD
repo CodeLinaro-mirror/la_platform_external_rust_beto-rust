@@ -12,8 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test")
 load("//tools/build_defs/build_test:build_test.bzl", "build_test")
+
+package(default_applicable_licenses = ["//third_party/beto_core:license"])
 
 # Common dependencies for both np_discovery and np_discovery_dev.
 COMMON_DEPS = [
@@ -72,5 +75,16 @@ rust_test(
         "//third_party/rust/rstest/v0_17:rstest",
         "//third_party/rust/serde/v1:serde",
         "//third_party/rust/serde_json/v1:serde_json",
+    ],
+)
+
+check_dependencies(
+    name = "np_discovery_dependencies_test",
+    of = [":np_discovery"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

@@ -34,6 +34,10 @@ mod encode_v2_impl {
     use up_adv::extended::serialize::{AdvBuilder, SectionBuilder, UnencryptedSectionEncoder};
     use up_adv::ArrayVec;
 
+    /// Advertisement capacity after 4 bytes of BLE header are reserved from a
+    /// 31-byte advertisement.
+    pub const WAKEUP_ADV_MAX_LEN: usize = 27;
+
     impl<C: CryptoProvider + Send + Sync + 'static> CodecImpl<C>
     where
         C::CryptoRng: CryptoRng,
@@ -246,6 +250,11 @@ mod encode_v2_impl {
             section_builder.add_to_advertisement::<C>();
 
             let adv = builder.into_advertisement();
+            if adv.as_slice().len() > WAKEUP_ADV_MAX_LEN {
+                return Err(EncodingWithVisibilityError::from(
+                    up_adv::extended::serialize::AddDataElementError::InsufficientSpace,
+                ));
+            }
             Ok(vec![AdvertisementServiceData { data: adv.as_slice().to_vec() }])
         }
     }

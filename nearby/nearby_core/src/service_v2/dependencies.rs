@@ -29,10 +29,12 @@ use crate::service_registration::engine::BroadcastEngineV2Impl;
 use crate::service_registration::manager::ServiceRegistrationManagerV2Impl;
 use crate::service_registration::state_manager::StateManagerV2;
 use crate::service_v2::BetoCoreServiceV2;
+#[cfg(feature = "session_v2")]
+use crate::session::create_session_manager;
 use crate::system_state::SystemStateProvider;
 use crate::BetoCoreError;
 use ble::api::BleApi;
-use crypto_provider_rustcrypto::RustCrypto;
+use crypto_provider_default::CryptoProviderImpl;
 use identity_codec::api::Codec;
 use identity_codec::api_v2::CodecV2;
 use ip_network::api::NetworkApi;
@@ -51,11 +53,14 @@ use wifi_utilities::WifiMediumUtilities;
 
 /// Dependencies required to initialize a BetoCoreService V2.
 pub struct ServiceDependenciesV2 {
-    system_state_provider: Arc<dyn SystemStateProvider>,
-    medium_dependencies: MediumDependencies,
-    codec_v2: Arc<dyn CodecV2>,
-    // To be removed.
-    codec: Arc<dyn Codec>,
+    /// Provider for system state information.
+    pub system_state_provider: Arc<dyn SystemStateProvider>,
+    /// Dependencies for physical mediums.
+    pub medium_dependencies: MediumDependencies,
+    /// Codec for V2 identity operations.
+    pub codec_v2: Arc<dyn CodecV2>,
+    /// Codec for legacy identity operations.
+    pub codec: Arc<dyn Codec>,
 }
 
 impl ServiceDependenciesV2 {
@@ -74,7 +79,7 @@ impl ServiceDependenciesV2 {
         setup_common_file_paths(download_directory, local_app_data_dir);
         #[cfg(feature = "encrypted_identity")]
         let identity_manager = Arc::new(
-            identity_manager::get_identity_manager_with_storage::<RustCrypto, _, _>(
+            identity_manager::get_identity_manager_with_storage::<CryptoProviderImpl, _, _>(
                 identity_dependencies.preferences_storage,
                 identity_dependencies.credentials_storage,
             )
@@ -82,15 +87,15 @@ impl ServiceDependenciesV2 {
         );
         #[cfg(not(feature = "encrypted_identity"))]
         let identity_manager = Arc::new(
-            identity_manager::get_identity_manager_with_storage::<RustCrypto, _>(
+            identity_manager::get_identity_manager_with_storage::<CryptoProviderImpl, _>(
                 identity_dependencies.preferences_storage,
             )
             .map_err(|e| BetoCoreError::InitializationError(format!("{e:?}")))?,
         );
         let codec_v2: Arc<dyn CodecV2> =
-            Arc::new(identity_codec::get_codec_v2::<RustCrypto>(identity_manager.clone()));
+            Arc::new(identity_codec::get_codec_v2::<CryptoProviderImpl>(identity_manager.clone()));
         let codec: Arc<dyn Codec> =
-            Arc::new(identity_codec::get_codec::<RustCrypto>(identity_manager.clone()));
+            Arc::new(identity_codec::get_codec::<CryptoProviderImpl>(identity_manager.clone()));
         set_file_io(io_dependencies.file_io).map_err(|_| {
             BetoCoreError::InitializationError("File IO initialized twice.".to_string())
         })?;
@@ -101,7 +106,7 @@ impl ServiceDependenciesV2 {
     }
 
     /// Create a new ServiceDependenciesV2 for testing without initializing global IO.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn new_for_testing(
         system_state_provider: Arc<dyn SystemStateProvider>,
         medium_dependencies: MediumDependencies,
@@ -227,7 +232,7 @@ pub fn create_service_v2(service_dependencies: ServiceDependenciesV2) -> BetoCor
 
     let (registered_discovery_protocol_sender, registered_discovery_protocol_listener) =
         watch::channel(HashSet::new());
-    let connection_manager = Arc::new(create_connection_manager(
+    let _connection_manager = Arc::new(create_connection_manager::<CryptoProviderImpl>(
         service_dependencies.codec.clone(),
         medium_manager.clone(),
         connection_info_listener,
@@ -245,13 +250,23 @@ pub fn create_service_v2(service_dependencies: ServiceDependenciesV2) -> BetoCor
         registered_discovery_protocol_sender,
     ));
 
-    let session_manager =
-        crate::session::session_manager_v1::SessionManagerImplV1::new(connection_manager);
+    #[cfg(feature = "session_v2")]
+    let (client_session_manager, server_session_manager) =
+        create_session_manager(medium_manager.clone());
+
+    #[cfg(feature = "session_v1")]
+    let session_manager_v1 =
+        crate::session::session_manager_v1::SessionManagerImplV1::new(_connection_manager.clone());
 
     BetoCoreServiceV2::new(
         discovery_manager,
         registration_manager,
-        session_manager,
+        #[cfg(feature = "session_v1")]
+        session_manager_v1,
+        #[cfg(feature = "session_v2")]
+        client_session_manager,
+        #[cfg(feature = "session_v2")]
+        server_session_manager,
         system_state_provider,
     )
 }

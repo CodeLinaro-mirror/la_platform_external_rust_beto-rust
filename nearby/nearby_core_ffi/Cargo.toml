@@ -1,0 +1,52 @@
+[package]
+name = "nearby_core_ffi"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+nearby_core = { path = "../nearby_core", default-features = false, features = ["session_v1", "rustcrypto"] }
+credential_proto = { workspace = true }
+identity_provider = { workspace = true }
+async-trait = { workspace = true }
+uniffi = { workspace = true, features = ["tokio"] }
+tokio = { workspace = true, features = ["full"] }
+thiserror.workspace = true
+log.workspace = true
+ble.workspace = true
+mdns.workspace = true
+ip_network.workspace = true
+wifi_direct.workspace = true
+wifi_utilities.workspace = true
+storage = { workspace = true }
+identity_manager = { workspace = true }
+crypto_provider_rustcrypto = { workspace = true, features = ["std"] }
+unified_protocol_common = { workspace = true }
+
+[build-dependencies]
+uniffi = { workspace = true, features = ["build"] }
+
+[dev-dependencies]
+env_logger.workspace = true
+ble = { workspace = true }
+ip_network = { workspace = true }
+wifi_direct.workspace = true
+wifi_utilities.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+android_logger.workspace = true
+async-trait.workspace = true
+unified_protocol_common.workspace = true
+
+[features]
+encrypted_identity = ["nearby_core/encrypted_identity", "identity_manager/encrypted_identity"]
+default = []
+
+[lints]
+workspace = true
+
+[lib]
+name = "betocore"
+crate-type = ["lib", "staticlib", "cdylib"]

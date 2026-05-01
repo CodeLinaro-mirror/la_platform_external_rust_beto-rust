@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//java/com/google/devtools/staticanalysis/java/checker:build_defs.bzl", "android_library_with_nullness_check")
 load("//mobile/build:build_defs.bzl", "android_jni_library")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
@@ -109,5 +110,16 @@ build_test(
         ":np_java_ffi_rust_nocrypto",
         ":np_java_ffi_so",
         ":np_java_ffi",
+    ],
+)
+
+check_dependencies(
+    name = "np_java_ffi_rust_dependencies_test",
+    of = [":np_java_ffi_rust"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

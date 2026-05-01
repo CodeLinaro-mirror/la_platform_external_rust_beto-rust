@@ -45,6 +45,7 @@ use crate::discovery::{DeviceUniqueId, IdentityHandle};
 use crate::medium::{ConnectionInfo, MediumManager};
 use crate::{ConnectionHandle, ConnectionRequest, DiscoveryProtocol};
 use async_trait::async_trait;
+use crypto_provider::CryptoProvider;
 use identity_codec::api::Codec;
 #[cfg(any(test, feature = "test-util"))]
 use mockall::automock;
@@ -148,14 +149,14 @@ pub enum ConnectionError {
     #[error("Peer rejected the connection.")]
     RemoteRejected,
 }
-pub fn create_connection_manager(
+pub fn create_connection_manager<C: CryptoProvider + Sync + 'static>(
     identity_codec: Arc<dyn Codec>,
     medium_manager: Arc<dyn MediumManager>,
     connection_info_listener: watch::Receiver<HashMap<DeviceUniqueId, Vec<ConnectionInfo>>>,
     registered_discovery_protocol_listener: watch::Receiver<HashSet<DiscoveryProtocol>>,
 ) -> ConnectionManagerImpl {
     create_connection_manager_with_creator::<
-        crate::connection::endpoint::channel_manager::CommunicationProtocolImplCreatorImpl,
+        crate::connection::endpoint::channel_manager::CommunicationProtocolImplCreatorImpl<C>,
     >(
         identity_codec,
         medium_manager,

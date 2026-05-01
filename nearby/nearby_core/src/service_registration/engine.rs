@@ -149,7 +149,7 @@ impl<SM: BroadcastEngineStateManager + 'static> BroadcastEngineV2 for BroadcastE
     }
 
     async fn on_wake_up_state_changed(&self, state: WakeupScanState) {
-        info!("BroadcastEngineV2: on_wake_up_state_changed called");
+        info!("BroadcastEngineV2: on_wake_up_state_changed called with state: {state:?}");
         if let Err(e) =
             self.inner.with_state_manager_and_execute(|sm| sm.on_wake_up_state_changed(state)).await
         {

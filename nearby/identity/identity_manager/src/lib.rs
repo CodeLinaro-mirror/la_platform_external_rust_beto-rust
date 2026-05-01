@@ -26,6 +26,11 @@ pub mod types;
 
 // Internal crate modules:
 
+/// Protocol-specific binary fuse filter wrapper.
+#[cfg(feature = "blaze")]
+#[allow(dead_code)]
+pub(crate) mod fuse_filter;
+
 /// Implementation of Identity Manager with support for encrypted identity.
 #[cfg(feature = "encrypted_identity")]
 pub(crate) mod auth;
@@ -69,6 +74,32 @@ where
         preferences_storage,
         credentials_storage,
     )
+}
+
+/// Retrieves an instance of the identity manager for testing with isolated in-memory storage.
+#[cfg(all(feature = "test-utils", feature = "encrypted_identity"))]
+pub fn get_identity_manager_for_test<C>(
+) -> Result<impl api::IdentityManager + api::Authentication, IdentityManagerError>
+where
+    C: CryptoProvider + Sync + 'static,
+{
+    use crypto_provider::CryptoRng;
+    use std::path::PathBuf;
+    const UNIQUE_ID_SIZE: usize = 16;
+    const UNIQUE_ID_BASE_PATH: &str = "/fake";
+
+    let mut rng = C::CryptoRng::new();
+    let mut unique_id_bytes = [0u8; UNIQUE_ID_SIZE];
+    rng.fill(&mut unique_id_bytes);
+    let unique_id = format!("{:x}", u128::from_le_bytes(unique_id_bytes));
+
+    let pref_path = PathBuf::from(format!("{UNIQUE_ID_BASE_PATH}/preferences_{unique_id}.json"));
+    let db_path = PathBuf::from(format!("{UNIQUE_ID_BASE_PATH}/credentials_{unique_id}.db"));
+
+    let pref_storage = storage::get_store(pref_path);
+    let db_storage = storage::get_sqlite_database(db_path)?;
+
+    get_identity_manager_with_storage::<C, _, _>(pref_storage, db_storage)
 }
 
 /// Retrieves an instance of the identity manager with a store that supports a key-value abstraction.

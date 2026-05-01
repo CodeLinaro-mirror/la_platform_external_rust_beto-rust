@@ -62,7 +62,7 @@ fn test_new_discovery_phase() -> Result<(), Box<dyn std::error::Error>> {
     let flow_id = 12345;
     let expect_common =
         CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
-    let expected_visibility_scope = AnalyticsVisibilityScope::VisibilityScopePublic;
+    let expected_visibility_scope = AnalyticsVisibilityScope::VisibilityScopeEveryone;
 
     let result = AnalyticsPhaseBuilder::new_discovery_phase(
         phase_id,
@@ -94,7 +94,7 @@ fn test_add_device_info() -> Result<(), Box<dyn std::error::Error>> {
     let mut builder = AnalyticsPhaseBuilder::Discovery {
         common: expect_common.clone(),
         ranging_process: HashMap::new(),
-        visibility_scope: AnalyticsVisibilityScope::VisibilityScopePublic,
+        visibility_scope: AnalyticsVisibilityScope::VisibilityScopeEveryone,
     };
 
     builder.add_device_info(
@@ -137,7 +137,7 @@ fn test_add_device_info() -> Result<(), Box<dyn std::error::Error>> {
             );
             assert_eq!(
                 visibility_scope,
-                AnalyticsVisibilityScope::VisibilityScopePublic,
+                AnalyticsVisibilityScope::VisibilityScopeEveryone,
                 "visibility_scope mismatch"
             );
         }
@@ -166,7 +166,7 @@ fn test_finish_discovery_phase() -> Result<(), Box<dyn std::error::Error>> {
             flow_id,
         },
         ranging_process: HashMap::from([(123, ranging_process_proto)]),
-        visibility_scope: AnalyticsVisibilityScope::VisibilityScopePublic,
+        visibility_scope: AnalyticsVisibilityScope::VisibilityScopeEveryone,
     };
     let expect_common = CommonPhaseAttributes {
         phase_id: phase_id.clone(),
@@ -190,7 +190,7 @@ fn test_finish_discovery_phase() -> Result<(), Box<dyn std::error::Error>> {
             );
             assert_eq!(
                 visibility_scope,
-                AnalyticsVisibilityScope::VisibilityScopePublic,
+                AnalyticsVisibilityScope::VisibilityScopeEveryone,
                 "visibility_scope mismatch"
             );
         }
@@ -208,7 +208,7 @@ fn test_new_broadcast_phase() -> Result<(), Box<dyn std::error::Error>> {
     let flow_id = 12345;
     let expect_common =
         CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
-    let expected_visibility_scope = AnalyticsVisibilityScope::VisibilityScopePublic;
+    let expected_visibility_scope = AnalyticsVisibilityScope::VisibilityScopeEveryone;
 
     let result = AnalyticsPhaseBuilder::new_broadcast_phase(
         phase_id,
@@ -242,7 +242,7 @@ fn test_finish_broadcast_phase() -> Result<(), Box<dyn std::error::Error>> {
             end_time: None,
             flow_id,
         },
-        visibility_scope: AnalyticsVisibilityScope::VisibilityScopePublic,
+        visibility_scope: AnalyticsVisibilityScope::VisibilityScopeEveryone,
     };
     let expect_common = CommonPhaseAttributes {
         phase_id: phase_id.clone(),
@@ -257,7 +257,7 @@ fn test_finish_broadcast_phase() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(common, expect_common, "common attr mismatch");
             assert_eq!(
                 visibility_scope,
-                AnalyticsVisibilityScope::VisibilityScopePublic,
+                AnalyticsVisibilityScope::VisibilityScopeEveryone,
                 "visibility_scope mismatch"
             );
         }
@@ -761,7 +761,7 @@ fn test_into_clearcut_event_discovery() -> Result<(), Box<dyn std::error::Error>
     let builder = AnalyticsPhaseBuilder::Discovery {
         common: CommonPhaseAttributes { phase_id, start_time, end_time: Some(end_time), flow_id },
         ranging_process: HashMap::new(),
-        visibility_scope: AnalyticsVisibilityScope::VisibilityScopePublic,
+        visibility_scope: AnalyticsVisibilityScope::VisibilityScopeEveryone,
     };
 
     let result_log: PresenceClientLog = builder.into();
@@ -772,7 +772,7 @@ fn test_into_clearcut_event_discovery() -> Result<(), Box<dyn std::error::Error>
     expect_discovery_session.set_duration_millis(100);
     expect_discovery_session
         .visibility_scope_mut()
-        .push(AnalyticsVisibilityScope::VisibilityScopePublic);
+        .push(AnalyticsVisibilityScope::VisibilityScopeEveryone);
     let mut expect_session = PresenceSession::new();
     expect_session.set_discovery_session(expect_discovery_session);
     expect_log_proto.set_session(expect_session);
@@ -796,7 +796,7 @@ fn test_into_clearcut_event_broadcast() -> Result<(), Box<dyn std::error::Error>
             end_time: Some(end_time),
             flow_id,
         },
-        visibility_scope: AnalyticsVisibilityScope::VisibilityScopePublic,
+        visibility_scope: AnalyticsVisibilityScope::VisibilityScopeEveryone,
     };
 
     let result_log: PresenceClientLog = builder.into();
@@ -805,7 +805,8 @@ fn test_into_clearcut_event_broadcast() -> Result<(), Box<dyn std::error::Error>
     expect_log_proto.set_session_type(PresenceSessionType::BroadcastSession);
     let mut expect_broadcast_session = BroadcastSession::new();
     expect_broadcast_session.set_duration_millis(100);
-    expect_broadcast_session.set_visibility_scope(AnalyticsVisibilityScope::VisibilityScopePublic);
+    expect_broadcast_session
+        .set_visibility_scope(AnalyticsVisibilityScope::VisibilityScopeEveryone);
     let mut expect_session = PresenceSession::new();
     expect_session.set_broadcast_session(expect_broadcast_session);
     expect_log_proto.set_session(expect_session);

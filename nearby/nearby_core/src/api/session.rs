@@ -137,6 +137,10 @@ pub trait PinCompareHandler<S: Session>: Send + Sync + Debug {
     fn reject(self: Box<Self>);
 }
 
+/// Identifier for an individual client session.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ClientSessionId(pub String);
+
 /// Represents a server-side session, established when a client connects to a registered
 /// service.
 ///
@@ -146,6 +150,9 @@ pub trait PinCompareHandler<S: Session>: Send + Sync + Debug {
 pub trait ServerSession: Session {
     /// Clones the session into a new box.
     fn box_clone(&self) -> Box<dyn ServerSession>;
+
+    /// Returns the unique identifier for this client session.
+    fn client_session_id(&self) -> &ClientSessionId;
 
     /// Returns the device information associated with the remote client.
     fn device(&self) -> &DeviceInfo;
@@ -158,9 +165,6 @@ pub trait ServerSession: Session {
     /// This method waits for incoming requests (HTTP, CoAP, etc.) or state changes.
     /// Returns `None` if the session has ended or been closed.
     async fn server_session_event(&self) -> Option<ServerSessionEvent>;
-
-    /// Closes the session and releases resources.
-    async fn close(self: Box<Self>);
 }
 
 /// Events that can occur on a [`ServerSession`].
@@ -168,7 +172,7 @@ pub trait ServerSession: Session {
 /// These events represent incoming requests from a connected client.
 pub enum ServerSessionEvent {
     /// An incoming HTTP request.
-    Request(Box<dyn HttpRequestHandler>),
+    Http(Box<dyn HttpRequestHandler>),
     /// An incoming CoAP request.
     Coap(Box<dyn CoapRequestHandler>),
     /// An incoming WebTransport session request.

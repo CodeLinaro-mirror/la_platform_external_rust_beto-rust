@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
 
 package(
@@ -28,4 +29,15 @@ rust_library(
         "default",
     ],
     deps = [],
+)
+
+check_dependencies(
+    name = "system_features_dependencies_test",
+    of = [":system_features"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
+    ],
 )

@@ -45,7 +45,7 @@ pub fn visibility_scope_to_proto(visibility: VisibilityScope) -> proto::Visibili
         VisibilityScope::Family => proto::VisibilityScope::FamilyGroup,
         VisibilityScope::Organization => proto::VisibilityScope::OrganizationGroup,
         VisibilityScope::Contacts => proto::VisibilityScope::ContactsGroup,
-        VisibilityScope::Everyone => proto::VisibilityScope::Public,
+        VisibilityScope::Everyone => proto::VisibilityScope::Everyone,
     }
 }
 
@@ -69,7 +69,7 @@ pub fn proto_to_visibility_scope(
         proto::VisibilityScope::FamilyGroup => Ok(VisibilityScope::Family),
         proto::VisibilityScope::OrganizationGroup => Ok(VisibilityScope::Organization),
         proto::VisibilityScope::ContactsGroup => Ok(VisibilityScope::Contacts),
-        proto::VisibilityScope::Public => Ok(VisibilityScope::Everyone),
+        proto::VisibilityScope::Everyone => Ok(VisibilityScope::Everyone),
         _ => Err(ParseError),
     }
 }

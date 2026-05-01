@@ -20,11 +20,11 @@ use crate::{
 use common::data_elements::{CoreDataElement, DeviceCapability, ServiceId};
 use crypto_provider_default::CryptoProviderImpl;
 use identity_manager::api::IdentityManager;
-use identity_manager::get_identity_manager_with_default_storage;
 use identity_manager::types::StableDeviceId;
 use identity_manager::types::{DeviceInfo, IdentityProviderConfig};
 use identity_provider::fake_provider::FakeIdentityProvider;
 use rstest::*;
+use serial_test::serial;
 use std::{collections::HashMap, sync::Arc};
 use unified_protocol_common::{ProviderName, VisibilityScope};
 
@@ -34,10 +34,11 @@ struct TestEnv {
 }
 
 impl TestEnv {
+    #[allow(clippy::unwrap_used)]
     async fn new() -> Self {
-        #[allow(clippy::unwrap_used)]
-        let identity_manager =
-            Arc::new(get_identity_manager_with_default_storage::<CryptoProviderImpl>().unwrap());
+        let identity_manager = Arc::new(
+            identity_manager::get_identity_manager_for_test::<CryptoProviderImpl>().unwrap(),
+        );
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
         let codec = CodecImpl::new(identity_manager.clone());
@@ -82,6 +83,7 @@ async fn test_env() -> TestEnv {
 
 #[rstest]
 #[tokio::test]
+#[serial]
 #[allow(clippy::panic, clippy::unwrap_used)]
 async fn test_v0_private_encode_decode_roundtrip(#[future] test_env: TestEnv) {
     let mut test_env = test_env.await;
@@ -120,6 +122,7 @@ async fn test_v0_private_encode_decode_roundtrip(#[future] test_env: TestEnv) {
 
 #[rstest]
 #[tokio::test]
+#[serial]
 #[allow(clippy::panic, clippy::expect_used, clippy::unwrap_used)]
 async fn test_v1_private_encode_decode_roundtrip(#[future] test_env: TestEnv) {
     let mut test_env = test_env.await;
@@ -183,6 +186,7 @@ async fn test_v1_private_encode_decode_roundtrip(#[future] test_env: TestEnv) {
 
 #[rstest]
 #[tokio::test]
+#[serial]
 #[allow(clippy::panic, clippy::expect_used, clippy::unwrap_used)]
 async fn test_v1_multi_provider_encode_decode_roundtrip(#[future] test_env: TestEnv) {
     let mut test_env_lock = test_env.await;

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test_suite")
 load("//tools/build_defs/build_test:build_test.bzl", "build_test")
 
@@ -71,5 +72,16 @@ build_test(
     name = "storage_build_test",
     targets = [
         ":storage",
+    ],
+)
+
+check_dependencies(
+    name = "storage_dependencies_test",
+    of = [":storage"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

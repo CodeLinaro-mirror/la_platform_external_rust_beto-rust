@@ -58,11 +58,7 @@ impl IdentityProvider for FakeIdentityProvider {
         *self.event_sender.lock().unwrap() = Some(event_sender);
     }
 
-    fn sign(
-        &self,
-        _broadcast_credential_id: i32,
-        _data: &[u8],
-    ) -> Result<Vec<u8>, IdentityProviderError> {
+    fn sign(&self, _credential_id: i64, _data: &[u8]) -> Result<Vec<u8>, IdentityProviderError> {
         unimplemented!()
     }
 
@@ -70,7 +66,8 @@ impl IdentityProvider for FakeIdentityProvider {
     async fn update_local_discovery_credentials(
         &self,
         local_discovery_credentials: HashMap<VisibilityScope, Vec<DiscoveryCredential>>,
-    ) {
+    ) -> Result<(), IdentityProviderError> {
         *self.local_credentials.lock().unwrap() = local_discovery_credentials;
+        Ok(())
     }
 }

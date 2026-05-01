@@ -24,7 +24,10 @@ use crate::api::{
     DeviceToDeviceError, QrCodeData, RegisteredService, ServerAuthenticationResult, ServiceId,
 };
 use crate::service_registration::ServiceRegistrationManagerV2;
-use crate::session::SessionManagerV2;
+#[cfg(feature = "session_v2")]
+use crate::session::ServerSessionManager;
+#[cfg(feature = "session_v1")]
+use crate::session::SessionManagerV1;
 use async_trait::async_trait;
 use std::sync::Arc;
 use tokio::sync::oneshot;
@@ -36,7 +39,10 @@ use tokio::task::JoinHandle;
 pub(crate) struct RegisteredServiceImpl {
     service_id: ServiceId,
     registration_manager: Arc<dyn ServiceRegistrationManagerV2>,
-    session_manager: Arc<dyn SessionManagerV2>,
+    #[cfg(feature = "session_v1")]
+    session_manager: Arc<dyn SessionManagerV1>,
+    #[cfg(feature = "session_v2")]
+    session_manager: Arc<dyn ServerSessionManager>,
     wakeup_monitoring_task: Arc<JoinHandle<()>>,
     wakeup_receiver: Receiver<bool>,
 }
@@ -54,7 +60,8 @@ impl RegisteredServiceImpl {
     pub fn new(
         service_id: ServiceId,
         registration_manager: Arc<dyn ServiceRegistrationManagerV2>,
-        session_manager: Arc<dyn SessionManagerV2>,
+        #[cfg(feature = "session_v1")] session_manager: Arc<dyn SessionManagerV1>,
+        #[cfg(feature = "session_v2")] session_manager: Arc<dyn ServerSessionManager>,
     ) -> Self {
         let mut manager_receiver = registration_manager.on_wakeup_observed();
         let (tx, rx) = tokio::sync::watch::channel(manager_receiver.borrow().contains(&service_id));

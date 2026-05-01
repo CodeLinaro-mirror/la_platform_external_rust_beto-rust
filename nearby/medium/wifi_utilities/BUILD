@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
 
 package(
@@ -42,10 +43,22 @@ rust_library(
         "//third_party/rust/cfg_if/v1:cfg_if",
         "//third_party/rust/log/v0_4:log",
         "//third_party/rust/thiserror/v2:thiserror",
+        "//third_party/rust/tokio/v1:tokio",
     ] + select({
         "//third_party/bazel_platforms/os:android": [
             "//third_party/beto_core/nearby/nearby_core_ffi:uniffi",
         ],
         "//conditions:default": [],
     }),
+)
+
+check_dependencies(
+    name = "wifi_utilities_dependencies_test",
+    of = [":wifi_utilities"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
+    ],
 )

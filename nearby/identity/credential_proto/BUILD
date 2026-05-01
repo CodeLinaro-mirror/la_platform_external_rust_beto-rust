@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
 
 package(
@@ -30,5 +31,16 @@ rust_library(
     deps = [
         "//third_party/beto_core/nearby/identity/credential_proto/proto:credential_rust_proto",
         "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
+    ],
+)
+
+check_dependencies(
+    name = "credential_proto_dependencies_test",
+    of = [":credential_proto"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

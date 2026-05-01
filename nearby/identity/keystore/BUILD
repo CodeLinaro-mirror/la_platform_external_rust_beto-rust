@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
 
 package(
@@ -33,5 +34,16 @@ rust_library(
         "//third_party/rust/serde/v1:serde",
         "//third_party/rust/serde_json/v1:serde_json",
         "//third_party/rust/thiserror/v2:thiserror",
+    ],
+)
+
+check_dependencies(
+    name = "keystore_dependencies_test",
+    of = [":keystore"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

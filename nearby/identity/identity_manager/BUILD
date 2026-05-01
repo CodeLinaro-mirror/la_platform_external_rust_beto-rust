@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test")
 load("//tools/build_defs/build_test:build_test.bzl", "build_test")
 
@@ -30,31 +31,32 @@ config_setting(
     flag_values = {"//third_party/beto_core/nearby:enable_encrypted_identity": "True"},
 )
 
-# go/keep-sorted start
-],
 _COMMON_DEPS = [
+    # go/keep-sorted start
     "//third_party/beto_core/common/device_info",
     "//third_party/beto_core/common/storage",
-    "//third_party/beto_core/nearby/crypto/crypto_provider",
     "//third_party/beto_core/nearby/common",
+    "//third_party/beto_core/nearby/crypto/crypto_provider",
     "//third_party/beto_core/nearby/identity/credential_proto",
     "//third_party/beto_core/nearby/identity/keystore",
     "//third_party/beto_core/nearby/presence/ldt_np_adv",
+    "//third_party/beto_core/nearby/presence/np_hkdf",
     "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
     "//third_party/beto_core/nearby/unified_protocol/up_adv",
-    "//third_party/beto_core/nearby/presence/np_hkdf",
+    "//third_party/protobuf/rust:protobuf",
     "//third_party/rust/arc_swap/v1:arc_swap",
     "//third_party/rust/base64/v0_22:base64",
     "//third_party/rust/chrono/v0_4:chrono",
     "//third_party/rust/futures/v0_3:futures",
     "//third_party/rust/log/v0_4:log",
-    "//third_party/protobuf/rust:protobuf",
     "//third_party/rust/rand/v0_8:rand",
     "//third_party/rust/serde/v1:serde",
     "//third_party/rust/serde_json/v1:serde_json",
     "//third_party/rust/thiserror/v2:thiserror",
-    "//third_party/rust/tokio/v1:tokio"
-# go/keep-sorted end
+    "//third_party/rust/tokio/v1:tokio",
+    "//third_party/rust/xorfilter_rs/v0_5:xorfilter",
+    # go/keep-sorted end
+]
 
 rust_library(
     name = "identity_manager",
@@ -63,6 +65,7 @@ rust_library(
         "raw_private_key_permit",
         "std",
         "test-fake",
+        "blaze",
     ] + select({
         ":tidepool_enabled": ["tidepool"],
         "//conditions:default": [],
@@ -91,6 +94,7 @@ rust_library(
         "std",
         "test-utils",
         "test-fake",
+        "blaze",
     ] + select({
         ":tidepool_enabled": ["tidepool"],
         "//conditions:default": [],
@@ -123,5 +127,16 @@ build_test(
     name = "identity_manager_build_test",
     targets = [
         ":identity_manager",
+    ],
+)
+
+check_dependencies(
+    name = "identity_manager_dependencies_test",
+    of = [":identity_manager"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

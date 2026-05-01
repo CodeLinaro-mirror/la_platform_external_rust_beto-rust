@@ -67,6 +67,7 @@ use crate::discovery::DeviceUniqueId;
 use crate::medium::{ConnectionInfo, ConnectionMedium, MediumManager};
 use crate::{AlreadySubscribed, ConnectionConstraints, ConnectionFailureCause, DiscoveryProtocol};
 use async_trait::async_trait;
+use crypto_provider::CryptoProvider;
 use identity_codec::api::Codec;
 use log::{info, warn};
 use std::collections::{HashMap, HashSet};
@@ -81,8 +82,10 @@ pub(super) type DefaultDeviceConnection =
     DeviceConnectionImpl<OutgoingDeviceLinkImpl, IncomingDeviceLinkImpl>;
 
 #[allow(dead_code)]
-pub(super) type DefaultEndpointChannelManager =
-    EndpointChannelManagerImpl<DefaultDeviceConnection, CommunicationProtocolImplCreatorImpl>;
+pub(super) type DefaultEndpointChannelManager = EndpointChannelManagerImpl<
+    DefaultDeviceConnection,
+    CommunicationProtocolImplCreatorImpl<crypto_provider_default::CryptoProviderImpl>,
+>;
 
 /// Implementation of `EndpointChannelManager` using a generic `DeviceConnection`.
 ///
@@ -702,9 +705,13 @@ pub trait CommunicationProtocolImplCreator: Send + Sync + Clone + 'static {
 }
 
 #[derive(Clone)]
-pub struct CommunicationProtocolImplCreatorImpl {}
+pub struct CommunicationProtocolImplCreatorImpl<C: CryptoProvider> {
+    phantom: std::marker::PhantomData<C>,
+}
 
-impl CommunicationProtocolImplCreator for CommunicationProtocolImplCreatorImpl {
+impl<C: CryptoProvider + Sync + 'static> CommunicationProtocolImplCreator
+    for CommunicationProtocolImplCreatorImpl<C>
+{
     fn create(
         communication_protocol: CommunicationProtocol,
         identity_codec: Arc<dyn Codec>,
@@ -714,9 +721,11 @@ impl CommunicationProtocolImplCreator for CommunicationProtocolImplCreatorImpl {
         let download_dir = common_file_paths.download_directory();
         let protocol_impl = match communication_protocol {
             CommunicationProtocol::Unified => {
-                UpCommunicationProtocolImpl::new(identity_codec, download_dir.clone())
+                UpCommunicationProtocolImpl::<C>::new(identity_codec, download_dir.clone())
             }
         };
         Box::new(protocol_impl)
     }
 }
+
+impl<C: CryptoProvider> CommunicationProtocolImplCreatorImpl<C> {}

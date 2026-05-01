@@ -25,7 +25,10 @@ use crate::discovery::{DeviceUniqueId, DiscoveredDeviceRegistry, MockDiscoveryMa
 use crate::service_registration::MockServiceRegistrationManagerV2;
 use crate::service_v2::registration_handler::RegisteredServiceImpl;
 use crate::service_v2::BetoCoreServiceV2;
-use crate::session::MockSessionManagerV2;
+#[cfg(feature = "session_v1")]
+use crate::session::MockSessionManagerV1;
+#[cfg(feature = "session_v2")]
+use crate::session::{MockClientSessionManager, MockServerSessionManager};
 use crate::system_state::MockSystemStateProvider;
 use identity_manager::types::StableDeviceId;
 use std::collections::{HashMap, HashSet};
@@ -38,7 +41,12 @@ use unified_protocol_common::FormFactor;
 async fn test_register_service_delegation() {
     let mock_discovery = Arc::new(MockDiscoveryManagerV2::new());
     let mut mock_registration = MockServiceRegistrationManagerV2::new();
-    let mock_session = Arc::new(MockSessionManagerV2::new());
+    #[cfg(feature = "session_v2")]
+    let mock_client_session = Arc::new(MockClientSessionManager::new());
+    #[cfg(feature = "session_v2")]
+    let mock_server_session = Arc::new(MockServerSessionManager::new());
+    #[cfg(feature = "session_v1")]
+    let mock_session_v1 = Arc::new(MockSessionManagerV1::new());
     let mock_system_state = Arc::new(MockSystemStateProvider::new());
 
     let service_id = ServiceId::new(1);
@@ -63,7 +71,12 @@ async fn test_register_service_delegation() {
     let service = BetoCoreServiceV2::new(
         mock_discovery,
         Arc::new(mock_registration),
-        mock_session,
+        #[cfg(feature = "session_v1")]
+        mock_session_v1,
+        #[cfg(feature = "session_v2")]
+        mock_client_session,
+        #[cfg(feature = "session_v2")]
+        mock_server_session,
         mock_system_state,
     );
 
@@ -75,7 +88,12 @@ async fn test_register_service_delegation() {
 async fn test_start_discovery_and_handler() {
     let mut mock_discovery = MockDiscoveryManagerV2::new();
     let mock_registration = Arc::new(MockServiceRegistrationManagerV2::new());
-    let mock_session = Arc::new(MockSessionManagerV2::new());
+    #[cfg(feature = "session_v2")]
+    let mock_client_session = Arc::new(MockClientSessionManager::new());
+    #[cfg(feature = "session_v2")]
+    let mock_server_session = Arc::new(MockServerSessionManager::new());
+    #[cfg(feature = "session_v1")]
+    let mock_session_v1 = Arc::new(MockSessionManagerV1::new());
     let mock_system_state = Arc::new(MockSystemStateProvider::new());
 
     let discovery_config = DiscoveryConfig::new(ServiceId::new(1), VisibilityScope::Everyone);
@@ -87,7 +105,12 @@ async fn test_start_discovery_and_handler() {
     let service = BetoCoreServiceV2::new(
         Arc::new(mock_discovery),
         mock_registration,
-        mock_session,
+        #[cfg(feature = "session_v1")]
+        mock_session_v1,
+        #[cfg(feature = "session_v2")]
+        mock_client_session,
+        #[cfg(feature = "session_v2")]
+        mock_server_session,
         mock_system_state,
     );
 
@@ -120,7 +143,10 @@ async fn test_start_discovery_and_handler() {
 
 #[tokio::test(start_paused = true)]
 async fn test_discovered_device_session_creation() {
-    let mut mock_session = MockSessionManagerV2::new();
+    #[cfg(feature = "session_v2")]
+    let mut mock_client_session = MockClientSessionManager::new();
+    #[cfg(feature = "session_v1")]
+    let mut mock_client_session = MockSessionManagerV1::new();
 
     let device_unique_id = DeviceUniqueId::Stable(StableDeviceId::new([1u8; 16]));
     let device_info = DeviceInfo::new(1, "test_device".to_string(), false, None, FormFactor::Phone);
@@ -136,7 +162,7 @@ async fn test_discovered_device_session_creation() {
     let device_unique_id_clone = device_unique_id.clone();
     let service_id = ServiceId::new(1);
 
-    mock_session
+    mock_client_session
         .expect_create_small_message_session()
         .withf(move |sid, duid, handle, config| {
             sid == &service_id
@@ -148,9 +174,12 @@ async fn test_discovered_device_session_creation() {
         .times(1)
         .returning(|_, _, _, _| Err(DeviceToDeviceError::DiscoveryFailure("test".to_string())));
 
-    let mock_session_arc = Arc::new(mock_session);
+    let mock_session_arc = Arc::new(mock_client_session);
     let device = crate::service_v2::discovery_handler::DiscoveredDeviceImpl::new(
         registry_entry,
+        #[cfg(feature = "session_v1")]
+        mock_session_arc.clone(),
+        #[cfg(feature = "session_v2")]
         mock_session_arc.clone(),
         service_id,
     );
@@ -163,7 +192,12 @@ async fn test_discovered_device_session_creation() {
 async fn test_discovery_handler_close() {
     let mut mock_discovery = MockDiscoveryManagerV2::new();
     let mock_registration = Arc::new(MockServiceRegistrationManagerV2::new());
-    let mock_session = Arc::new(MockSessionManagerV2::new());
+    #[cfg(feature = "session_v2")]
+    let mock_client_session = Arc::new(MockClientSessionManager::new());
+    #[cfg(feature = "session_v2")]
+    let mock_server_session = Arc::new(MockServerSessionManager::new());
+    #[cfg(feature = "session_v1")]
+    let mock_session_v1 = Arc::new(MockSessionManagerV1::new());
     let mock_system_state = Arc::new(MockSystemStateProvider::new());
 
     let service_id = ServiceId::new(1);
@@ -186,7 +220,12 @@ async fn test_discovery_handler_close() {
     let service = BetoCoreServiceV2::new(
         Arc::new(mock_discovery),
         mock_registration,
-        mock_session,
+        #[cfg(feature = "session_v1")]
+        mock_session_v1,
+        #[cfg(feature = "session_v2")]
+        mock_client_session,
+        #[cfg(feature = "session_v2")]
+        mock_server_session,
         mock_system_state,
     );
 
@@ -197,7 +236,10 @@ async fn test_discovery_handler_close() {
 #[tokio::test(start_paused = true)]
 async fn test_registered_service_delegation() {
     let mut mock_registration = MockServiceRegistrationManagerV2::new();
-    let mut mock_session = MockSessionManagerV2::new();
+    #[cfg(feature = "session_v2")]
+    let mut mock_server_session = MockServerSessionManager::new();
+    #[cfg(feature = "session_v1")]
+    let mut mock_server_session = MockSessionManagerV1::new();
     let service_id = ServiceId::new(1);
 
     mock_registration
@@ -215,7 +257,7 @@ async fn test_registered_service_delegation() {
         .times(1)
         .returning(|_| ());
 
-    mock_session
+    mock_server_session
         .expect_next_server_session()
         .withf(move |sid| sid == &service_id)
         .times(1)
@@ -245,8 +287,14 @@ async fn test_registered_service_delegation() {
     let (_tx, rx) = watch::channel(HashSet::new());
     mock_registration.expect_on_wakeup_observed().times(1).returning(move || rx.clone());
 
-    let handler =
-        RegisteredServiceImpl::new(service_id, Arc::new(mock_registration), Arc::new(mock_session));
+    let handler = RegisteredServiceImpl::new(
+        service_id,
+        Arc::new(mock_registration),
+        #[cfg(feature = "session_v1")]
+        Arc::new(mock_server_session),
+        #[cfg(feature = "session_v2")]
+        Arc::new(mock_server_session),
+    );
 
     assert!(handler.request_temporary_public_visibility().await.is_ok());
     handler.cancel_temporary_public_visibility().await;
@@ -273,7 +321,10 @@ async fn test_registered_service_unregister() {
     let handler = RegisteredServiceImpl::new(
         service_id,
         Arc::new(mock_registration),
-        Arc::new(MockSessionManagerV2::new()),
+        #[cfg(feature = "session_v1")]
+        Arc::new(MockSessionManagerV1::new()),
+        #[cfg(feature = "session_v2")]
+        Arc::new(MockServerSessionManager::new()),
     );
     Box::new(handler).unregister().await;
 }
@@ -289,7 +340,10 @@ async fn test_registered_service_on_wakeup_observed() {
     let handler = RegisteredServiceImpl::new(
         service_id,
         Arc::new(mock_registration),
-        Arc::new(MockSessionManagerV2::new()),
+        #[cfg(feature = "session_v1")]
+        Arc::new(MockSessionManagerV1::new()),
+        #[cfg(feature = "session_v2")]
+        Arc::new(MockServerSessionManager::new()),
     );
     let mut wakeup_rx = handler.on_wakeup_observed();
 

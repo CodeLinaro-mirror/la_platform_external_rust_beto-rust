@@ -25,7 +25,9 @@ pub mod medium;
 #[cfg(any(test, feature = "test-util"))]
 pub mod protocol;
 #[cfg(any(test, feature = "test-util"))]
-pub mod simulator;
+#[cfg(any(test, feature = "test-util"))]
+pub mod virtual_env;
+#[cfg(any(test, feature = "test-util"))]
 use crate::discovery::{DeviceProperties, DeviceUniqueId, DiscoveredDeviceInfo};
 use crate::medium::utils::AsyncWriter;
 use crate::medium::{ConnectionMedium, MediumReader, MediumWriter, MockPhysicalSocket};
@@ -160,3 +162,5 @@ pub fn create_mock_socket() -> MockPhysicalSocket {
     socket.expect_medium().return_const(ConnectionMedium::BleL2cap);
     socket
 }
+pub mod simulator;
+pub mod virtual_mediums;

@@ -28,7 +28,7 @@ mod analytics;
 /// Public Beto Core API.
 pub mod api;
 mod broadcast;
-#[cfg(any(test, feature = "test-util"))]
+#[cfg(any(test, feature = "test-util", feature = "testing"))]
 #[doc(hidden)]
 #[allow(
     missing_docs,
@@ -43,14 +43,14 @@ mod broadcast;
 pub mod connection;
 #[cfg(not(any(test, feature = "test-util")))]
 mod connection;
-#[cfg(any(test, feature = "test-util"))]
+#[cfg(any(test, feature = "test-util", feature = "testing"))]
 #[doc(hidden)]
 #[allow(missing_docs, dead_code, unused_imports)]
 pub mod discovery;
 #[cfg(not(any(test, feature = "test-util")))]
 mod discovery;
 
-#[cfg(any(test, feature = "test-util"))]
+#[cfg(any(test, feature = "test-util", feature = "testing"))]
 #[doc(hidden)]
 #[allow(
     missing_docs,
@@ -64,7 +64,7 @@ mod discovery;
 )]
 pub mod fakes;
 #[allow(unused)]
-#[cfg(any(test, feature = "test-util"))]
+#[cfg(any(test, feature = "test-util", feature = "testing"))]
 #[doc(hidden)]
 #[allow(
     missing_docs,
@@ -80,7 +80,7 @@ pub mod medium;
 #[cfg(not(any(test, feature = "test-util")))]
 mod medium;
 mod ranging;
-#[cfg(any(test, feature = "test-util"))]
+#[cfg(any(test, feature = "test-util", feature = "testing"))]
 #[doc(hidden)]
 #[allow(
     missing_docs,
@@ -107,7 +107,21 @@ use async_trait::async_trait;
 pub use identity_manager::types::DeviceInfo as LocalDeviceInfo;
 #[cfg(feature = "encrypted_identity")]
 pub use service::register_identity_provider;
-pub use service::{init_with_storage, update_device_info};
+
+/// Initializes the core service with the provided storage dependencies.
+pub fn init_with_storage<P, C>(prefs_storage: P, creds_storage: C) -> Result<(), BetoCoreError>
+where
+    P: storage::PreferenceKeyValueStorage + 'static,
+    C: storage::DatabaseStorage + 'static,
+{
+    service::init_with_storage(prefs_storage, creds_storage)
+}
+
+/// Updates the device information for metadata generation.
+pub async fn update_device_info(device_info: LocalDeviceInfo) -> Result<(), BetoCoreError> {
+    service::update_device_info(device_info).await
+}
+
 use std::collections::HashSet;
 use std::fmt::Debug;
 use std::net::IpAddr;

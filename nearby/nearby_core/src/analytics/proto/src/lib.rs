@@ -59,10 +59,12 @@ pub trait VisibilityScopeConverter {
 impl VisibilityScopeConverter for VisibilityScope {
     fn to_analytics_visibility_scope(self) -> AnalyticsVisibilityScope {
         match self {
-            VisibilityScope::Everyone => AnalyticsVisibilityScope::VisibilityScopePublic,
+            VisibilityScope::Everyone => AnalyticsVisibilityScope::VisibilityScopeEveryone,
             VisibilityScope::SelfScope => AnalyticsVisibilityScope::VisibilityScopeSelfGroup,
             VisibilityScope::Family => AnalyticsVisibilityScope::VisibilityScopeFamilyGroup,
-            VisibilityScope::Organization => AnalyticsVisibilityScope::VisibilityScopeManagedGroup,
+            VisibilityScope::Organization => {
+                AnalyticsVisibilityScope::VisibilityScopeOrganizationGroup
+            }
             VisibilityScope::Contacts => AnalyticsVisibilityScope::VisibilityScopeContactsGroup,
         }
     }

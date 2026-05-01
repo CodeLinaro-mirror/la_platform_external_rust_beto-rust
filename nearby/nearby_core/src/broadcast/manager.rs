@@ -223,7 +223,7 @@ impl BroadcastManagerImpl {
         }
 
         if let BroadcastProtocol::Presence { visibility_scope, .. } = &request.protocol {
-            if *visibility_scope != crate::VisibilityScope::Public {
+            if *visibility_scope != crate::VisibilityScope::Everyone {
                 return Err(BroadcastError::ApplePublicVisibilityRequired);
             }
         }

@@ -28,6 +28,7 @@ use crate::medium::{MediumScanPriority, ScanEvent, ScanId, ScanMedium};
 use crate::system_state::ScreenState;
 
 use identity_codec::api_v2::CodecV2;
+use log::debug;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -138,6 +139,7 @@ impl DiscoveryEngineStateManager for DiscoveryEngineStateManagerImpl {
     }
 
     fn on_scan_event(&mut self, event: ScanEvent) {
+        debug!("DiscoveryEngineStateManagerImpl: Received scan event: {event:?}");
         match event {
             ScanEvent::Discovered { id, result } => {
                 if let Some(discovered_event) =

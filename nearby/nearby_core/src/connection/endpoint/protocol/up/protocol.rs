@@ -49,6 +49,7 @@ use crate::medium::{Network, ServerSocket};
 use crate::{AlreadySubscribed, DiscoveryProtocol};
 use async_trait::async_trait;
 use common::data_elements::ServiceId;
+use crypto_provider::CryptoProvider;
 use http3::v1::{new_server_with_packet_io, Http3Client, Http3Server};
 use http3::{Headers, Http3ConnectionEvent, HttpResponse, Method, PeerInfo};
 use identity_codec::api::Codec;
@@ -107,7 +108,7 @@ struct PinInfo {
 
 /// The Unified Protocol (UP) communication protocol implementation.
 /// Handles connection setup, handshake, and data transfer over HTTP/3.
-pub(crate) struct UpCommunicationProtocolImpl {
+pub(crate) struct UpCommunicationProtocolImpl<C: CryptoProvider> {
     #[allow(unused)]
     identity_codec: Arc<dyn Codec>,
     received_files_base_path: PathBuf,
@@ -120,9 +121,10 @@ pub(crate) struct UpCommunicationProtocolImpl {
         >,
     >,
     session_registry: SharedSessionRegistry,
+    phantom: std::marker::PhantomData<C>,
 }
 
-impl UpCommunicationProtocolImpl {
+impl<C: CryptoProvider> UpCommunicationProtocolImpl<C> {
     pub fn new(identity_codec: Arc<dyn Codec>, received_files_base_path: PathBuf) -> Self {
         info!(
             "UpCommunicationProtocolImpl::new called with received_files_base_path: {received_files_base_path:?}"
@@ -132,6 +134,7 @@ impl UpCommunicationProtocolImpl {
             received_files_base_path,
             active_connections: Arc::new(AsyncMutex::new(HashMap::new())),
             session_registry: Arc::new(AsyncMutex::new(HashMap::new())),
+            phantom: std::marker::PhantomData,
         }
     }
 
@@ -211,7 +214,9 @@ impl UpCommunicationProtocolImpl {
 }
 
 #[async_trait]
-impl CommunicationProtocolImpl for UpCommunicationProtocolImpl {
+impl<C: CryptoProvider + Sync + 'static> CommunicationProtocolImpl
+    for UpCommunicationProtocolImpl<C>
+{
     fn communication_protocol(&self) -> CommunicationProtocol {
         CommunicationProtocol::Unified
     }
@@ -255,7 +260,7 @@ impl CommunicationProtocolImpl for UpCommunicationProtocolImpl {
         .map_err(|e| ProtocolImplError::Http3Error(e.to_string()))?;
         let server = Arc::from(server);
 
-        Ok(Box::new(UpServerImpl::new(
+        Ok(Box::new(UpServerImpl::<C>::new(
             server,
             local_addr,
             self.received_files_base_path.clone(),
@@ -348,7 +353,7 @@ impl CommunicationProtocolImpl for UpCommunicationProtocolImpl {
         // TODO: Send handshake data passed from upper layer.
 
         // TODO: doing PIN generation only once per physical connection (e.g. during connection establishment).
-        let pin_code = utils::client_side_pin_code_generation(
+        let pin_code = utils::client_side_pin_code_generation::<C>(
             &client,
             pin_info.pin_event_rx.clone(),
             pin_info.tls_binder.clone(),
@@ -415,7 +420,7 @@ impl CommunicationProtocolImpl for UpCommunicationProtocolImpl {
     }
 }
 
-struct UpServerImpl {
+struct UpServerImpl<C: CryptoProvider> {
     new_connections_receiver: Option<
         mpsc::Receiver<(DeviceUniqueId, Box<dyn ServiceConnection>, ProtocolAuthenticationResult)>,
     >,
@@ -425,9 +430,10 @@ struct UpServerImpl {
     active_state_receiver: watch::Receiver<ServerActiveState>,
     local_addr: SocketAddr,
     session_registry: SharedSessionRegistry,
+    phantom: std::marker::PhantomData<C>,
 }
 
-impl UpServerImpl {
+impl<C: CryptoProvider> UpServerImpl<C> {
     /// Creates a new `UpServerImpl` instance.
     ///
     /// # Arguments
@@ -494,7 +500,7 @@ impl UpServerImpl {
                     }
                     event = server_clone.event() => {
                         match event {
-                            Some(event) => handle_server_event(
+                            Some(event) => handle_server_event::<C>(
                                 event,
                                 shared_state.clone(),
                                 new_connections_sender.clone(),
@@ -523,12 +529,13 @@ impl UpServerImpl {
             active_state_receiver,
             local_addr,
             session_registry,
+            phantom: std::marker::PhantomData,
         }
     }
 }
 
 #[async_trait]
-impl Server for UpServerImpl {
+impl<C: CryptoProvider + Sync + 'static> Server for UpServerImpl<C> {
     fn incoming_connections(&mut self) -> Result<IncomingConnectionReceiver, AlreadySubscribed> {
         info!("UpServerImpl::incoming_connections called");
         self.new_connections_receiver.take().ok_or(AlreadySubscribed {})
@@ -598,7 +605,7 @@ async fn create_and_notify_service_connection(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn handle_server_event(
+async fn handle_server_event<C: CryptoProvider>(
     event: Http3ConnectionEvent,
     shared_state: Arc<ServerSharedState>,
     new_connections_sender: mpsc::Sender<(
@@ -797,7 +804,7 @@ async fn handle_server_event(
                             let peer_info_clone = peer_info.clone();
 
                             drop(tokio::spawn(async move {
-                                match utils::server_side_pin_code_generation(
+                                match utils::server_side_pin_code_generation::<C>(
                                     server_clone,
                                     peer_info_clone,
                                     pin_event_rx,

@@ -17,6 +17,7 @@
 # This file may contain manual changes; re-generate with care.
 # See also go/thirdpartyrust.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//mobile/build:build_defs.bzl", "android_jni_library")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
 load("//third_party/bazel_skylib/rules:build_test.bzl", "build_test")
@@ -87,5 +88,16 @@ android_library(
     data = ["libldt_np_jni.so"],
     visibility = [
         "//javatests/com/google/android/gmscore/integ/modules/nearby/src/com/google/android/gms/nearby/presence/util/ldtwrapper:__subpackages__",
+    ],
+)
+
+check_dependencies(
+    name = "ldt_np_jni_rust_dependencies_test",
+    of = [":ldt_np_jni_rust"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

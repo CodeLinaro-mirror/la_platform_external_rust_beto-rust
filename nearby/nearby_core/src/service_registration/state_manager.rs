@@ -30,6 +30,7 @@ use crate::system_state::ScreenState;
 use identity_codec::api_v2::{CodecV2, ConnectivityConfig};
 use identity_codec::errors::EncodingWithVisibilityError;
 use identity_codec::types::{AdvertisementFormat, ContentTypeHint};
+use log::debug;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -289,6 +290,7 @@ impl BroadcastEngineStateManager for StateManagerV2 {
         if self.screen_state == state {
             return Ok(None);
         }
+        debug!("BroadcastEngineStateManager: Screen state changed to {state:?}");
         self.screen_state = state;
         self.refresh(true)
     }

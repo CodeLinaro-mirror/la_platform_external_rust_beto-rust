@@ -327,7 +327,10 @@ impl<C: CryptoProvider + Send + Sync + 'static> IdentityManagerImpl<C> {
                                     })
                                     .collect();
 
-                            provider.update_local_discovery_credentials(discovery_credentials).await;
+                            if let Err(err) = provider.update_local_discovery_credentials(discovery_credentials).await {
+                                log::error!("Failed to update local discovery credentials for {cloned_provider_name:?} with: {err:?}");
+                                return;
+                            }
 
                             if let Err(err) = cloned_cred_manager.save_primed_credentials(&cloned_provider_name, local_credential_book) {
                                 log::error!("Failed to save primed credentials for {cloned_provider_name:?} with: {err:?}");

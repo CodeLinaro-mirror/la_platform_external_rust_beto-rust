@@ -193,7 +193,7 @@ pub(crate) async fn send_register_request(
     }
 }
 
-pub(crate) async fn client_side_pin_code_generation(
+pub(crate) async fn client_side_pin_code_generation<C: CryptoProvider>(
     shared_client: &SharedHttpClient,
     pin_event_rx: Arc<AsyncMutex<mpsc::Receiver<PinComparisonEvent>>>,
     tls_binder: Vec<u8>,
@@ -294,27 +294,20 @@ pub(crate) async fn client_side_pin_code_generation(
         }
     };
 
-    // TODO: consider if crypto_provider_rustcrypto::RustCrypto should be configurable via the
-    // `UpCommunicationProtocolImpl` struct to support other providers in the future.
     // Verify commitment
-    let expected_commitment =
-        calculate_commitment::<crypto_provider_rustcrypto::RustCrypto>(&tls_binder, &server_nonce);
+    let expected_commitment = calculate_commitment::<C>(&tls_binder, &server_nonce);
     if server_nonce_commitment != expected_commitment {
         return Err(ProtocolImplError::IoError("Server nonce commitment mismatch".to_string()));
     }
 
     // Derive PIN
-    let pin_code = derive_pin::<crypto_provider_rustcrypto::RustCrypto>(
-        &tls_binder,
-        &client_nonce,
-        &server_nonce,
-    );
+    let pin_code = derive_pin::<C>(&tls_binder, &client_nonce, &server_nonce);
 
     info!("client_side_pin_code_generation generate pin code {pin_code:?}");
     Ok(pin_code)
 }
 
-pub(crate) async fn server_side_pin_code_generation(
+pub(crate) async fn server_side_pin_code_generation<C: CryptoProvider>(
     server: Arc<dyn Http3Server>,
     peer_info: PeerInfo,
     pin_event_rx: Arc<AsyncMutex<mpsc::Receiver<PinComparisonEvent>>>,
@@ -322,8 +315,7 @@ pub(crate) async fn server_side_pin_code_generation(
 ) -> Result<String, ProtocolImplError> {
     info!("server_side_pin_code_generation send pin comparison commitment");
     let server_nonce = generate_nonce();
-    let commitment =
-        calculate_commitment::<crypto_provider_rustcrypto::RustCrypto>(&tls_binder, &server_nonce);
+    let commitment = calculate_commitment::<C>(&tls_binder, &server_nonce);
 
     {
         let msg = messages::serialize_pin_compare_commitment(&commitment);
@@ -376,11 +368,7 @@ pub(crate) async fn server_side_pin_code_generation(
             .map_err(|e| ProtocolImplError::Http3Error(e.to_string()))?;
     }
 
-    let pin_code = derive_pin::<crypto_provider_rustcrypto::RustCrypto>(
-        &tls_binder,
-        &client_nonce,
-        &server_nonce,
-    );
+    let pin_code = derive_pin::<C>(&tls_binder, &client_nonce, &server_nonce);
 
     info!("server_side_pin_code_generation generate pin {pin_code:?}");
     Ok(pin_code)

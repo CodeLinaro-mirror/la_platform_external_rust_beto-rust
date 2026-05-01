@@ -30,6 +30,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use common::data_elements::ServiceId;
+use crypto_provider_rustcrypto::RustCrypto;
 use identity_codec::api::Codec;
 use identity_codec::errors::{DecodingWithVisibilityError, EncodingWithVisibilityError};
 use identity_codec::types::{
@@ -122,8 +123,10 @@ async fn test_up_protocol_multiplexing_and_file_transfer() {
     let temp_dir = tempdir().unwrap();
     let received_files_path = temp_dir.path().to_path_buf();
 
-    let server_proto =
-        UpCommunicationProtocolImpl::new(Arc::new(MockCodec::new()), received_files_path.clone());
+    let server_proto = UpCommunicationProtocolImpl::<RustCrypto>::new(
+        Arc::new(MockCodec::new()),
+        received_files_path.clone(),
+    );
 
     let server_socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let server_addr = server_socket.local_addr().unwrap();
@@ -135,7 +138,7 @@ async fn test_up_protocol_multiplexing_and_file_transfer() {
         server.incoming_connections().expect("Failed to get incoming connections");
 
     // Setup Client
-    let client_proto = UpCommunicationProtocolImpl::new(
+    let client_proto = UpCommunicationProtocolImpl::<RustCrypto>::new(
         Arc::new(MockCodec::new()),
         PathBuf::from("/tmp"), // Client doesn't receive files in this test
     );
@@ -382,8 +385,10 @@ async fn test_up_protocol_socket_connection() {
     // Setup Server
     let _temp_dir = tempdir().unwrap();
     let received_files_path = _temp_dir.path().to_path_buf();
-    let server_proto =
-        UpCommunicationProtocolImpl::new(Arc::new(MockCodec::new()), received_files_path.clone());
+    let server_proto = UpCommunicationProtocolImpl::<RustCrypto>::new(
+        Arc::new(MockCodec::new()),
+        received_files_path.clone(),
+    );
 
     let (socket_tx, socket_rx) = mpsc::channel(1);
     let mut server = server_proto
@@ -399,8 +404,10 @@ async fn test_up_protocol_socket_connection() {
     let _ = socket_tx.send(server_socket).await;
 
     // Setup Client
-    let client_proto =
-        UpCommunicationProtocolImpl::new(Arc::new(MockCodec::new()), PathBuf::from("/tmp"));
+    let client_proto = UpCommunicationProtocolImpl::<RustCrypto>::new(
+        Arc::new(MockCodec::new()),
+        PathBuf::from("/tmp"),
+    );
 
     // Client Connect
     let (mut client_service_conn, auth_result) = client_proto
@@ -487,7 +494,7 @@ async fn test_up_protocol_migration_ble_to_wifi() {
         // 1. Setup Server Protocol (Shared State)
         let temp_dir = tempdir().unwrap();
         let received_files_path = temp_dir.path().to_path_buf();
-        let server_proto = UpCommunicationProtocolImpl::new(
+        let server_proto = UpCommunicationProtocolImpl::<RustCrypto>::new(
             Arc::new(MockCodec::new()),
             received_files_path.clone(),
         );
@@ -502,8 +509,10 @@ async fn test_up_protocol_migration_ble_to_wifi() {
             server1.incoming_connections().expect("Failed to get incoming connections 1");
 
         // 3. Setup Client
-        let client_proto =
-            UpCommunicationProtocolImpl::new(Arc::new(MockCodec::new()), PathBuf::from("/tmp"));
+        let client_proto = UpCommunicationProtocolImpl::<RustCrypto>::new(
+            Arc::new(MockCodec::new()),
+            PathBuf::from("/tmp"),
+        );
 
         // 4. Connect Client (Initial Link - Custom)
         let (client_rw, server_rw) = tokio::io::duplex(4096);

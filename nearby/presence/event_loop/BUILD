@@ -12,8 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test_suite")
 load("//tools/build_defs/build_test:build_test.bzl", "build_test")
+
+package(default_applicable_licenses = ["//third_party/beto_core:license"])
 
 rust_library(
     name = "event_loop",
@@ -44,5 +47,16 @@ build_test(
     name = "build_test",
     targets = [
         ":event_loop",
+    ],
+)
+
+check_dependencies(
+    name = "event_loop_dependencies_test",
+    of = [":event_loop"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

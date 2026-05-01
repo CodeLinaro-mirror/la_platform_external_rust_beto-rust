@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test")
 load("//tools/build_defs/build_test:build_test.bzl", "build_test")
 
@@ -65,14 +66,14 @@ rust_library(
         "//third_party/rust/uuid/v1:uuid",
     ] + select({
         "//third_party/bazel_platforms/os:android": [
-            "//third_party/rust/ascii85/v0_2:ascii85",
+            "//third_party/beto_core/nearby/common/ascii85",
             "//third_party/rust/base64/v0_22:base64",
             "//third_party/rust/hex/v0_4:hex",
         ],
         "//third_party/bazel_platforms/os:ios": [
             "//third_party/apple_frameworks:CoreBluetooth",
             "//third_party/apple_frameworks:Foundation",
-            "//third_party/rust/ascii85/v0_2:ascii85",
+            "//third_party/beto_core/nearby/common/ascii85",
             "//third_party/rust/base64/v0_22:base64",
             "//third_party/rust/dispatch2/v0_3:dispatch2",
             "//third_party/rust/hex/v0_4:hex",
@@ -83,7 +84,7 @@ rust_library(
         "//third_party/bazel_platforms/os:macos": [
             "//third_party/apple_frameworks:CoreBluetooth",
             "//third_party/apple_frameworks:Foundation",
-            "//third_party/rust/ascii85/v0_2:ascii85",
+            "//third_party/beto_core/nearby/common/ascii85",
             "//third_party/rust/base64/v0_22:base64",
             "//third_party/rust/dispatch2/v0_3:dispatch2",
             "//third_party/rust/hex/v0_4:hex",
@@ -146,14 +147,14 @@ rust_library(
         "//third_party/rust/uuid/v1:uuid",
     ] + select({
         "//third_party/bazel_platforms/os:android": [
-            "//third_party/rust/ascii85/v0_2:ascii85",
+            "//third_party/beto_core/nearby/common/ascii85",
             "//third_party/rust/base64/v0_22:base64",
             "//third_party/rust/hex/v0_4:hex",
         ],
         "//third_party/bazel_platforms/os:ios": [
             "//third_party/apple_frameworks:CoreBluetooth",
             "//third_party/apple_frameworks:Foundation",
-            "//third_party/rust/ascii85/v0_2:ascii85",
+            "//third_party/beto_core/nearby/common/ascii85",
             "//third_party/rust/base64/v0_22:base64",
             "//third_party/rust/dispatch2/v0_3:dispatch2",
             "//third_party/rust/hex/v0_4:hex",
@@ -164,7 +165,7 @@ rust_library(
         "//third_party/bazel_platforms/os:macos": [
             "//third_party/apple_frameworks:CoreBluetooth",
             "//third_party/apple_frameworks:Foundation",
-            "//third_party/rust/ascii85/v0_2:ascii85",
+            "//third_party/beto_core/nearby/common/ascii85",
             "//third_party/rust/base64/v0_22:base64",
             "//third_party/rust/dispatch2/v0_3:dispatch2",
             "//third_party/rust/hex/v0_4:hex",
@@ -224,14 +225,14 @@ rust_test(
         "//third_party/rust/uuid/v1:uuid",
     ] + select({
         "//third_party/bazel_platforms/os:android": [
-            "//third_party/rust/ascii85/v0_2:ascii85",
+            "//third_party/beto_core/nearby/common/ascii85",
             "//third_party/rust/base64/v0_22:base64",
             "//third_party/rust/hex/v0_4:hex",
         ],
         "//third_party/bazel_platforms/os:ios": [
             "//third_party/apple_frameworks:CoreBluetooth",
             "//third_party/apple_frameworks:Foundation",
-            "//third_party/rust/ascii85/v0_2:ascii85",
+            "//third_party/beto_core/nearby/common/ascii85",
             "//third_party/rust/base64/v0_22:base64",
             "//third_party/rust/dispatch2/v0_3:dispatch2",
             "//third_party/rust/hex/v0_4:hex",
@@ -242,7 +243,7 @@ rust_test(
         "//third_party/bazel_platforms/os:macos": [
             "//third_party/apple_frameworks:CoreBluetooth",
             "//third_party/apple_frameworks:Foundation",
-            "//third_party/rust/ascii85/v0_2:ascii85",
+            "//third_party/beto_core/nearby/common/ascii85",
             "//third_party/rust/base64/v0_22:base64",
             "//third_party/rust/dispatch2/v0_3:dispatch2",
             "//third_party/rust/hex/v0_4:hex",
@@ -258,5 +259,16 @@ build_test(
     name = "ble_build_test",
     targets = [
         ":ble",
+    ],
+)
+
+check_dependencies(
+    name = "ble_dependencies_test",
+    of = [":ble"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

@@ -57,14 +57,14 @@ mock! {
 
         fn sign(
             &self,
-            broadcast_credential_id: i32,
+            credential_id: i64,
             data: &[u8],
         ) -> Result<Vec<u8>, IdentityProviderError>;
 
         async fn update_local_discovery_credentials(
             &self,
             local_discovery_credentials: HashMap<VisibilityScope, Vec<DiscoveryCredential>>,
-        );
+        ) -> Result<(), IdentityProviderError>;
     }
 }
 
@@ -86,14 +86,11 @@ impl IdentityProvider for DroppingIdentityProvider {
     async fn update_local_discovery_credentials(
         &self,
         _local_discovery_credentials: HashMap<VisibilityScope, Vec<DiscoveryCredential>>,
-    ) {
+    ) -> Result<(), IdentityProviderError> {
+        Ok(())
     }
 
-    fn sign(
-        &self,
-        _broadcast_credential_id: i32,
-        _data: &[u8],
-    ) -> Result<Vec<u8>, IdentityProviderError> {
+    fn sign(&self, _credential_id: i64, _data: &[u8]) -> Result<Vec<u8>, IdentityProviderError> {
         Ok(vec![])
     }
 }
@@ -176,6 +173,7 @@ pub(crate) async fn register_test_identity_provider(
     let _ = mock_provider.expect_update_local_discovery_credentials().times(1..).returning(
         move |creds| {
             captured_creds_clone.lock().unwrap().push(creds);
+            Ok(())
         },
     );
     let _ = mock_provider.expect_sign().returning(|_, _| Ok(vec![1, 2, 3]));
@@ -316,6 +314,7 @@ async fn test_local_discovery_credentials_changed_event_triggers_update(
     let _ = mock_provider.expect_update_local_discovery_credentials().times(2).returning(
         move |creds| {
             captured_creds_clone.lock().unwrap().push(creds);
+            Ok(())
         },
     );
 

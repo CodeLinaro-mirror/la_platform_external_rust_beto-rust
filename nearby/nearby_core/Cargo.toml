@@ -26,9 +26,9 @@ wifi_direct.workspace = true
 wifi_utilities.workspace = true
 log.workspace = true
 crypto_provider = { workspace = true, features = ["std", "alloc"] }
-crypto_provider_rustcrypto = { workspace = true, features = ["std"] }
-analytics_logger = { path = "../../common/1p_internal/clearcut/analytics_logger", optional = true }
-clearcut_logger = { path = "../../common/1p_internal/clearcut/internal/clearcut_logger", features = ["local-server-example"], optional = true }
+crypto_provider_default = { workspace = true, default-features = false, features = ["std"] }
+analytics_logger = { path = "../../../../ambient/mdp/foundations/rust/first_party/clearcut/analytics_logger", optional = true }
+clearcut_logger = { path = "../../../../ambient/mdp/foundations/rust/first_party/clearcut/internal/clearcut_logger", features = ["local-server-example"], optional = true }
 up_wire_proto.workspace = true
 base64.workspace = true
 protobuf.workspace = true
@@ -38,6 +38,7 @@ chrono = { workspace = true, features = ["std"] }
 tempfile = "3.10.1"
 rand.workspace = true
 hex.workspace = true
+up_coap = { version = "0.1.0", path = "../unified_protocol/up_coap" }
 
 [dev-dependencies]
 futures.workspace = true
@@ -50,6 +51,7 @@ identity_provider = { workspace = true, features = ["test-utils"] }
 
 
 ble = {workspace = true, features = ["testing"]}
+crypto_provider_rustcrypto = { workspace = true, features = ["std"] }
 serial_test.workspace = true
 tokio = {workspace = true, features = ["full", "test-util"]}
 system_features = { path = "../unified_protocol/system_features" }
@@ -59,23 +61,27 @@ system_features = { path = "../unified_protocol/system_features" }
 uuid = { version = "1.11.0", features = ["v4"] }
 
 [features]
-default = ["encrypted_identity"]
+default = ["encrypted_identity", "session_v1", "rustcrypto"]
 clearcut_analytics = ["dep:clearcut_logger", "dep:analytics_logger"]
 apple = []
 encrypted_identity = ["identity_codec/encrypted_identity"]
-blaze=[]
-soong=[]
+blaze = []
+soong = []
 testing = ["test-util"]
-test-util = ["mockall", "identity_codec/test-utils", "identity_manager/test-utils"]
+test-util = ["mockall", "identity_codec/test-utils", "identity_manager/test-utils", "testing"]
+session_v1 = []
+session_v2 = []
+rustcrypto = ["crypto_provider_default/rustcrypto"]
+boringssl = ["crypto_provider_default/boringssl"]
 
 [lints]
 workspace = true
 
 [[test]]
-name = "connection_integration_tests"
-path = "tests/connection_integration_tests.rs"
+name = "one_to_many_tests"
 required-features = ["test-util"]
 
 [[test]]
-name = "one_to_many_tests"
-required-features = ["test-util"]
+name = "v2_integration_test"
+path = "tests/v2_integration_tests.rs"
+required-features = ["testing"]

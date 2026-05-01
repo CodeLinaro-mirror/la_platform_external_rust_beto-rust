@@ -187,6 +187,33 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    #[allow(clippy::panic, clippy::expect_used, clippy::indexing_slicing)]
+    async fn test_v2_public_wakeup_large_id(test_env: TestEnv) {
+        // Use a large service ID that results in a large varint.
+        // As we saw, u128::MAX results in an error because it exceeds the 27-byte limit.
+        let service_id = ServiceId::from_u128(u128::MAX);
+
+        // Encode wakeup
+        let encode_result = test_env.codec.encode_wakeup(VisibilityScope::Everyone, service_id);
+
+        match encode_result {
+            Ok(adv_list) => {
+                assert!(adv_list[0].data.len() <= 27);
+            }
+            Err(e) => match e {
+                crate::errors::EncodingWithVisibilityError::InvalidV1EncodingRequest {
+                    source:
+                        crate::errors::InvalidV1EncodingRequest::V1AdvError(
+                            up_adv::extended::serialize::AddDataElementError::InsufficientSpace,
+                        ),
+                } => {}
+                _ => panic!("Expected InsufficientSpace error, got {:?}", e),
+            },
+        }
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn test_v2_set_active_service_ids(test_env: TestEnv) {
         let mut active_ids = HashSet::new();
         let _ = active_ids.insert(ServiceId::new(1));

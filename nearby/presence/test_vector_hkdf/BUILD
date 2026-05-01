@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
 
 package(
@@ -33,5 +34,16 @@ rust_library(
     deps = [
         "//third_party/beto_core/nearby/crypto/crypto_provider",
         "//third_party/beto_core/nearby/crypto/crypto_provider_default",
+    ],
+)
+
+check_dependencies(
+    name = "test_vector_hkdf_dependencies_test",
+    of = [":test_vector_hkdf"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

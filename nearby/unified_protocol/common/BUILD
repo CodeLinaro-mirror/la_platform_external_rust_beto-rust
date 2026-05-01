@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test")
 
 package(
@@ -37,4 +38,15 @@ rust_library(
 rust_test(
     name = "unified_protocol_common_test",
     crate = ":unified_protocol_common",
+)
+
+check_dependencies(
+    name = "unified_protocol_common_dependencies_test",
+    of = [":unified_protocol_common"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
+    ],
 )

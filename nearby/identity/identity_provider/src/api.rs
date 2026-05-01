@@ -37,6 +37,8 @@ pub enum IdentityProviderEvent {
 pub enum IdentityProviderError {
     /// Failed to sign data.
     SignFailure,
+    /// Failed to update local discovery credentials.
+    UpdateFailure,
 }
 
 /// Identity Provider trait.
@@ -48,11 +50,7 @@ pub trait IdentityProvider: Send + Sync {
     async fn on_provider_registered(&mut self, event_sender: mpsc::Sender<IdentityProviderEvent>);
 
     /// Signs the given data using the broadcast credential with the given id.
-    fn sign(
-        &self,
-        broadcast_credential_id: i32,
-        data: &[u8],
-    ) -> Result<Vec<u8>, IdentityProviderError>;
+    fn sign(&self, credential_id: i64, data: &[u8]) -> Result<Vec<u8>, IdentityProviderError>;
 
     /// Request the identity provider update its local discovery credentials.
     /// The provider must:
@@ -63,5 +61,5 @@ pub trait IdentityProvider: Send + Sync {
     async fn update_local_discovery_credentials(
         &self,
         local_discovery_credentials: HashMap<VisibilityScope, Vec<DiscoveryCredential>>,
-    );
+    ) -> Result<(), IdentityProviderError>;
 }

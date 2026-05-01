@@ -16,6 +16,8 @@ load("//third_party/bazel_rules/rules_cc/cc:cc_binary.bzl", "cc_binary")
 load("//third_party/bazel_rules/rules_cc/cc:cc_library.bzl", "cc_library")
 load("//third_party/bazel_rules/rules_cc/cc:cc_test.bzl", "cc_test")
 
+package(default_applicable_licenses = ["//third_party/beto_core:license"])
+
 cc_library(
     name = "np_cpp_ffi",
     srcs = [
@@ -89,6 +91,7 @@ cc_library(
 cc_test(
     name = "np_cpp_fuzzers",
     srcs = ["fuzz/deserialization_fuzzer.cc"],
+    tags = ["noautofuzz"],
     deps = [
         ":np_cpp_ffi",
         ":shared_util",

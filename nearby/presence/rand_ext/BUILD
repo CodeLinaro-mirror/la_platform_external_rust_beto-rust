@@ -17,6 +17,7 @@
 # This file may contain manual changes; re-generate with care.
 # See also go/thirdpartyrust.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test")
 load("//tools/build_defs/build_test:build_test.bzl", "build_test")
 
@@ -62,5 +63,16 @@ build_test(
     name = "rand-ext_build_test",
     targets = [
         ":rand_ext",
+    ],
+)
+
+check_dependencies(
+    name = "rand_ext_dependencies_test",
+    of = [":rand_ext"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

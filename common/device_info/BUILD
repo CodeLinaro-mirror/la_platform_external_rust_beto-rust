@@ -14,6 +14,7 @@
 
 # TODO: b/411712484 - Add Windows build support.
 
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_binary", "rust_library")
 load("//tools/build_defs/build_test:build_test.bzl", "build_test")
 
@@ -63,5 +64,16 @@ build_test(
     targets = [
         ":device_info",
         ":examples/device_info_dumper",
+    ],
+)
+
+check_dependencies(
+    name = "device_info_dependencies_test",
+    of = [":device_info"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )
