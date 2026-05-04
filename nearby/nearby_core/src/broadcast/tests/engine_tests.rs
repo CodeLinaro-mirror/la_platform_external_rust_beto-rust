@@ -26,7 +26,6 @@ use crate::broadcast::engine::{
 use crate::broadcast::{
     server_id, BroadcastEngine, BroadcastEngineRequest, BroadcastEngineRequestPerIdentity,
 };
-use crate::connection::CommunicationProtocol;
 use crate::discovery::fast_init_adv::{DiscoveryType, FastInitAdv};
 use crate::medium::{BroadcastMedium, ConnectionServerId, ContentTypeHint};
 use crate::medium::{
@@ -83,7 +82,6 @@ fn setup(screen_state: ScreenState, _is_charging: bool) -> TestHarness {
         ConnectionServerType::L2cap,
         ConnectionServerType::Gatt,
         ConnectionServerType::Udp,
-        ConnectionServerType::Tcp,
     ]);
 
     setup_default_expectations(&mut identity_codec);
@@ -227,14 +225,8 @@ async fn set_request_starts_servers_and_broadcasts() {
         .in_sequence(&mut seq)
         .returning(|_, _| Box::pin(async { Ok(()) }));
     let expected_servers = HashMap::from([
-        (
-            server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-            (CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-        ),
-        (
-            server_id(CommunicationProtocol::Unified, ConnectionServerType::Udp),
-            (CommunicationProtocol::Unified, ConnectionServerType::Udp),
-        ),
+        (server_id(ConnectionServerType::L2cap), ConnectionServerType::L2cap),
+        (server_id(ConnectionServerType::Udp), ConnectionServerType::Udp),
     ]);
     harness
         .medium_manager
@@ -247,11 +239,11 @@ async fn set_request_starts_servers_and_broadcasts() {
             Box::pin(async {
                 Ok(HashMap::from([
                     (
-                        server_id(CommunicationProtocol::Unified, ConnectionServerType::Udp),
+                        server_id(ConnectionServerType::Udp),
                         ConnectionServerInfo::Udp { server_port: 1234 },
                     ),
                     (
-                        server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap),
+                        server_id(ConnectionServerType::L2cap),
                         ConnectionServerInfo::L2cap { psm: 123 },
                     ),
                 ]))
@@ -319,10 +311,8 @@ async fn set_request_with_screen_locked_uses_low_power_broadcast() {
         .times(1)
         .in_sequence(&mut seq)
         .returning(|_, _| Box::pin(async { Ok(()) }));
-    let expected_servers = HashMap::from([(
-        server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-        (CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-    )]);
+    let expected_servers =
+        HashMap::from([(server_id(ConnectionServerType::L2cap), ConnectionServerType::L2cap)]);
     harness
         .medium_manager
         .expect_update_connection_server()
@@ -397,14 +387,8 @@ async fn screen_locking_downgrades_broadcast() {
         .in_sequence(&mut seq)
         .returning(|_, _| Box::pin(async { Ok(()) }));
     let expected_servers_unlocked = HashMap::from([
-        (
-            server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-            (CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-        ),
-        (
-            server_id(CommunicationProtocol::Unified, ConnectionServerType::Udp),
-            (CommunicationProtocol::Unified, ConnectionServerType::Udp),
-        ),
+        (server_id(ConnectionServerType::L2cap), ConnectionServerType::L2cap),
+        (server_id(ConnectionServerType::Udp), ConnectionServerType::Udp),
     ]);
     harness
         .medium_manager
@@ -433,10 +417,8 @@ async fn screen_locking_downgrades_broadcast() {
 
     // --- Downgrade Expectations (Screen Locked) ---
     // 1. Servers are stopped.
-    let expected_servers_locked = HashMap::from([(
-        server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-        (CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-    )]);
+    let expected_servers_locked =
+        HashMap::from([(server_id(ConnectionServerType::L2cap), ConnectionServerType::L2cap)]);
     harness
         .medium_manager
         .expect_update_connection_server()
@@ -446,7 +428,7 @@ async fn screen_locking_downgrades_broadcast() {
         .returning(|_| {
             Box::pin(async {
                 Ok(HashMap::from([(
-                    server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap),
+                    server_id(ConnectionServerType::L2cap),
                     ConnectionServerInfo::L2cap { psm: 1235 },
                 )]))
             })
@@ -519,11 +501,11 @@ async fn screen_locking_downgrades_broadcast() {
 }
 
 fn create_default_server_config(
-    reqs: HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>,
+    reqs: HashMap<ConnectionServerId, ConnectionServerType>,
 ) -> HashMap<ConnectionServerId, ConnectionServerInfo> {
     let server_configs = reqs
         .iter()
-        .filter_map(|(id, (_, req))| match req {
+        .filter_map(|(id, req)| match req {
             ConnectionServerType::L2cap => Some((*id, ConnectionServerInfo::L2cap { psm: 123 })),
             ConnectionServerType::Udp => {
                 Some((*id, ConnectionServerInfo::Udp { server_port: 1234 }))
@@ -541,7 +523,7 @@ async fn dedupe_hint_rotates_on_foreground_transition_after_timeout() {
     harness.medium_manager.expect_update_connection_server().returning(|_| {
         Box::pin(async {
             Ok(HashMap::from([(
-                server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap),
+                server_id(ConnectionServerType::L2cap),
                 ConnectionServerInfo::L2cap { psm: 1235 },
             )]))
         })
@@ -664,10 +646,10 @@ async fn credential_invalidation_triggers_rebroadcast() {
                         (
                             id,
                             match config {
-                                (_, ConnectionServerType::L2cap) => {
+                                ConnectionServerType::L2cap => {
                                     ConnectionServerInfo::L2cap { psm: 123 }
                                 }
-                                (_, ConnectionServerType::Udp) => {
+                                ConnectionServerType::Udp => {
                                     ConnectionServerInfo::Udp { server_port: 1234 }
                                 }
                                 _ => unreachable!(),
@@ -735,14 +717,8 @@ async fn fast_init_detection_upgrades_to_foreground_broadcast() {
 
     // --- Initial Setup (Background mode) ---
     let expected_servers = HashMap::from([
-        (
-            server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-            (CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-        ),
-        (
-            server_id(CommunicationProtocol::Unified, ConnectionServerType::Udp),
-            (CommunicationProtocol::Unified, ConnectionServerType::Udp),
-        ),
+        (server_id(ConnectionServerType::L2cap), ConnectionServerType::L2cap),
+        (server_id(ConnectionServerType::Udp), ConnectionServerType::Udp),
     ]);
     harness
         .medium_manager
@@ -845,14 +821,8 @@ async fn stopping_broadcast_triggers_instant_on_lost() {
         .in_sequence(&mut seq)
         .returning(|_, _| Box::pin(async { Ok(()) }));
     let expected_servers = HashMap::from([
-        (
-            server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-            (CommunicationProtocol::Unified, ConnectionServerType::L2cap),
-        ),
-        (
-            server_id(CommunicationProtocol::Unified, ConnectionServerType::Udp),
-            (CommunicationProtocol::Unified, ConnectionServerType::Udp),
-        ),
+        (server_id(ConnectionServerType::L2cap), ConnectionServerType::L2cap),
+        (server_id(ConnectionServerType::Udp), ConnectionServerType::Udp),
     ]);
     harness
         .medium_manager

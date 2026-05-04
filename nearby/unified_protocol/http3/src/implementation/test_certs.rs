@@ -87,6 +87,7 @@ YDOdR5nEULPK
 "#;
 
 // server_key.pem
+#[allow(dead_code)]
 pub(crate) const TEST_SERVER_KEY: &str = r#"
 -----BEGIN PRIVATE KEY-----
 MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCmjkwwTUfefEbq
@@ -119,6 +120,7 @@ zkXkNH4TXMsO4uGQGDMtI5A=
 "#;
 
 // server_certificate.pem
+#[allow(dead_code)]
 pub(crate) const TEST_SERVER_CERT: &str = r#"
 -----BEGIN CERTIFICATE-----
 MIIDEDCCAfigAwIBAgIUffaSh/9yQU6uqPQtwfn261MaasswDQYJKoZIhvcNAQEL

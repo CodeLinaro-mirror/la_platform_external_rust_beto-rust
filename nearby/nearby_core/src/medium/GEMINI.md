@@ -62,9 +62,9 @@ This section details the implementation of connection-oriented operations and ne
 *   **Implementation**: Delegates to `ServerState`.
 *   **Behavior (Snapshot + Updates)**:
     *   `ServerState` aggregates snapshots from all its sub-states (`L2capServerState`, `TcpServerState`, etc.).
-    *   The subscriber receives `BroadcastingActiveSockets` handles for all existing open ports immediately.
+    *   The subscriber receives `IncomingConnectionListener` handles for all existing open ports immediately.
     *   Subsequent calls to `update_connection_server` that open new ports will notify the subscriber.
-*   **Liveness**: Similar to networks, each `BroadcastingActiveSockets` handle contains a `watch::Receiver<bool>` that signals when that specific server socket is closed.
+*   **Liveness**: Similar to networks, each `IncomingConnectionListener` handle contains an `active_state: watch::Receiver<bool>` that signals when that specific server socket is closed.
 
 ## 5. How to Extend
 

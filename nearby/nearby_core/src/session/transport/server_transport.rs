@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 pub(crate) enum IncomingPeerConnection {
     Http3(Box<dyn http3::v2::PeerConnection>),
-    #[cfg(not(feature = "blaze"))]
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     Coap(Box<dyn up_coap::PeerConnection>),
 }
 
@@ -43,7 +43,7 @@ pub(crate) struct PeerConnectionEvent {
 
 pub(crate) struct PeerTransportServerImpl {
     pub(crate) http3_peer_connection: Option<Box<dyn http3::v2::PeerConnection>>,
-    #[cfg(not(feature = "blaze"))]
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     pub(crate) coap_peer_connection: Option<Box<dyn up_coap::PeerConnection>>,
 }
 
@@ -51,7 +51,7 @@ impl PeerTransportServerImpl {
     pub(crate) fn new() -> Self {
         Self {
             http3_peer_connection: None,
-            #[cfg(not(feature = "blaze"))]
+            #[cfg(not(any(feature = "blaze", feature = "soong")))]
             coap_peer_connection: None,
         }
     }

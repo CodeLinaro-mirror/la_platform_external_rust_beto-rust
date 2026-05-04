@@ -30,7 +30,6 @@ use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::{TcpListener as TokioTcpListener, UdpSocket};
 use tokio::sync::{
     mpsc::{self, unbounded_channel, UnboundedReceiver},
     watch,
@@ -38,6 +37,10 @@ use tokio::sync::{
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use unified_protocol_common::NetworkIO;
+use unified_protocol_common::UdpSocket;
+use wifi_aware::{
+    WifiAwareConfig, WifiAwareError, WifiAwareMedium, WifiAwareNetworkInfo, WifiAwarePeer,
+};
 
 // -----------------------------------------------------------------------------
 // Virtual Network IO
@@ -52,31 +55,26 @@ pub struct VirtualNetworkIO {}
 
 #[async_trait]
 impl NetworkIO for VirtualNetworkIO {
-    async fn bind_udp_socket(&self, addr: SocketAddr) -> Result<UdpSocket, std::io::Error> {
+    async fn bind_udp_socket(
+        &self,
+        addr: SocketAddr,
+    ) -> Result<Arc<dyn UdpSocket>, std::io::Error> {
         let local_ip = CURRENT_DEVICE_IP.try_with(|ip| *ip).unwrap_or(addr.ip());
         let bind_addr = SocketAddr::new(local_ip, addr.port());
-        UdpSocket::bind(bind_addr).await
+        let socket = tokio::net::UdpSocket::bind(bind_addr).await?;
+        Ok(Arc::new(socket))
     }
 
     async fn bind_and_connect(
         &self,
         local_addr: SocketAddr,
         remote_addr: SocketAddr,
-    ) -> Result<UdpSocket, std::io::Error> {
+    ) -> Result<Arc<dyn UdpSocket>, std::io::Error> {
         let local_ip = CURRENT_DEVICE_IP.try_with(|ip| *ip).unwrap_or(local_addr.ip());
         let bind_addr = SocketAddr::new(local_ip, local_addr.port());
-        let socket = UdpSocket::bind(bind_addr).await?;
+        let socket = tokio::net::UdpSocket::bind(bind_addr).await?;
         socket.connect(remote_addr).await?;
-        Ok(socket)
-    }
-
-    async fn bind_tcp_listener(
-        &self,
-        addr: SocketAddr,
-    ) -> Result<TokioTcpListener, std::io::Error> {
-        let local_ip = CURRENT_DEVICE_IP.try_with(|ip| *ip).unwrap_or(addr.ip());
-        let bind_addr = SocketAddr::new(local_ip, addr.port());
-        TokioTcpListener::bind(bind_addr).await
+        Ok(Arc::new(socket))
     }
 }
 
@@ -556,6 +554,88 @@ impl wifi_direct::WifiDirectMedium for VirtualWifiDirectMedium {
         &mut self,
         _token: wifi_direct::WifiDirectGroupToken,
     ) -> Result<(), wifi_direct::WifiDirectError> {
+        Ok(())
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Virtual Wi-Fi Aware Medium
+// -----------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct VirtualWifiAwareMedium {
+    #[allow(dead_code)]
+    env: Arc<VirtualEnvironment>,
+    #[allow(dead_code)]
+    local_ip: IpAddr,
+}
+
+impl VirtualWifiAwareMedium {
+    pub fn new(env: Arc<VirtualEnvironment>, local_ip: IpAddr) -> Self {
+        Self { env, local_ip }
+    }
+}
+
+#[async_trait]
+impl WifiAwareMedium for VirtualWifiAwareMedium {
+    async fn start_publishing(
+        &mut self,
+        _config: WifiAwareConfig,
+        _cancellation_token: CancellationToken,
+    ) -> Result<(), WifiAwareError> {
+        Ok(())
+    }
+
+    async fn stop_publishing(&mut self) -> Result<(), WifiAwareError> {
+        Ok(())
+    }
+
+    async fn start_accepting_connections(
+        &mut self,
+        _config: WifiAwareConfig,
+        _cancellation_token: CancellationToken,
+    ) -> Result<mpsc::Receiver<WifiAwareNetworkInfo>, WifiAwareError> {
+        Err(WifiAwareError::NotAvailable)
+    }
+
+    async fn establish_nan_data_path(
+        &mut self,
+        _config: WifiAwareConfig,
+        _cancellation_token: CancellationToken,
+    ) -> Result<WifiAwareNetworkInfo, WifiAwareError> {
+        Err(WifiAwareError::NotAvailable)
+    }
+
+    async fn stop_accepting_connections(&mut self) -> Result<(), WifiAwareError> {
+        Ok(())
+    }
+
+    async fn start_subscribing(
+        &mut self,
+        _config: WifiAwareConfig,
+        _cancellation_token: CancellationToken,
+    ) -> Result<WifiAwarePeer, WifiAwareError> {
+        Err(WifiAwareError::NotAvailable)
+    }
+
+    async fn stop_subscribing(&mut self) -> Result<(), WifiAwareError> {
+        Ok(())
+    }
+
+    async fn initiate_connection(
+        &mut self,
+        _peer: WifiAwarePeer,
+        _config: WifiAwareConfig,
+        _cancellation_token: CancellationToken,
+    ) -> Result<WifiAwareNetworkInfo, WifiAwareError> {
+        Err(WifiAwareError::NotAvailable)
+    }
+
+    async fn stop_connection(&mut self) -> Result<(), WifiAwareError> {
+        Ok(())
+    }
+
+    async fn shutdown(&mut self) -> Result<(), WifiAwareError> {
         Ok(())
     }
 }

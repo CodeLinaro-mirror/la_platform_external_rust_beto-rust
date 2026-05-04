@@ -21,9 +21,11 @@
 #![allow(dead_code)]
 #![allow(unused_variables)]
 
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
+use crate::api::{CoapRequest, CoapResponse};
 use crate::api::{
-    CoapRequest, CoapResponse, DeviceToDeviceError, HighBandwidthClientSession, HttpRequest,
-    HttpResponse, OptimizationProfile, Session, SmallMessageClientSession, WebTransportSession,
+    DeviceToDeviceError, HighBandwidthClientSession, HttpRequest, HttpResponse,
+    OptimizationProfile, Session, SmallMessageClientSession, WebTransportSession,
 };
 use crate::session::transport::client_transport::PeerTransportClientImpl as PeerTransportClient;
 use async_trait::async_trait;
@@ -38,6 +40,7 @@ impl Session for SmallMessageClientSessionImpl {}
 
 #[async_trait]
 impl SmallMessageClientSession for SmallMessageClientSessionImpl {
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     async fn send_request(
         &self,
         _request: CoapRequest,
@@ -53,7 +56,7 @@ impl SmallMessageClientSession for SmallMessageClientSessionImpl {
     }
 
     async fn close(self: Box<Self>) {
-        let client = self.peer_transport_client.lock().await;
+        let _client = self.peer_transport_client.lock().await;
         // Depending on whether close consumes `self`, we might need to handle this differently.
         // Assuming close is `&mut self` or we extract it.
         // Actually `PeerTransportClient::close` takes `self` in our previous signature:
@@ -72,6 +75,7 @@ impl Session for HighBandwidthClientSessionImpl {}
 
 #[async_trait]
 impl SmallMessageClientSession for HighBandwidthClientSessionImpl {
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     async fn send_request(
         &self,
         _request: CoapRequest,
@@ -106,6 +110,7 @@ impl HighBandwidthClientSession for HighBandwidthClientSessionImpl {
         todo!()
     }
 
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     async fn split_small_message_session(
         &self,
     ) -> Result<Box<dyn SmallMessageClientSession>, DeviceToDeviceError> {

@@ -24,7 +24,7 @@
 
 package com.google.android.gms.nearby.common
 
-import android.os.ParcelFileDescriptor
+import android.content.Context
 import android.util.Log
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -35,45 +35,41 @@ import java.net.InetSocketAddress
  *
  * This class is used to perform socket operations on Android.
  */
-class AndroidSocket : PlatformSocket {
+class AndroidSocketProvider(private val context: Context) : PlatformSocketProvider {
 
-  override fun bindUdpSocket(addr: String): ParcelFileDescriptor? {
+  override fun bindUdpSocket(addr: String): PlatformUdpSocket? {
     var socket: DatagramSocket? = null
-    return try {
+    try {
       val socketAddress = parseAddress(addr)
       socket = DatagramSocket(null)
       socket.reuseAddress = true
       socket.bind(socketAddress)
-      val pfd = ParcelFileDescriptor.fromDatagramSocket(socket)
-      pfd.dup()
+      return AndroidUdpSocket(context, socket)
     } catch (e: Exception) {
       Log.e(TAG, "Failed to bind UDP socket to $addr", e)
-      return null
     } finally {
       socket?.close()
     }
+    return null
   }
 
-  override fun bindAndConnectUdpSocket(
-    localAddr: String,
-    remoteAddr: String,
-  ): ParcelFileDescriptor? {
+  override fun bindAndConnectUdpSocket(localAddr: String, remoteAddr: String): PlatformUdpSocket? {
     var socket: DatagramSocket? = null
-    return try {
+    try {
       val localSocketAddress = parseAddress(localAddr)
       val remoteSocketAddress = parseAddress(remoteAddr)
       socket = DatagramSocket(null)
       socket.reuseAddress = true
       socket.bind(localSocketAddress)
       socket.connect(remoteSocketAddress)
-      val pfd = ParcelFileDescriptor.fromDatagramSocket(socket)
-      pfd.dup()
+      return AndroidUdpSocket(context, socket)
     } catch (e: Exception) {
       Log.e(TAG, "Failed to bind and connect UDP socket from $localAddr to $remoteAddr", e)
-      return null
     } finally {
       socket?.close()
     }
+
+    return null
   }
 
   private fun parseAddress(addr: String): InetSocketAddress {

@@ -776,7 +776,12 @@ impl QuicheHttp3Connection {
             let ssl: &mut boring::ssl::SslRef = self.quiche_conn.0.as_mut();
             crate::implementation::auth::export_tls_keying_material(ssl, _out_len, _label)
         }
-        #[cfg(any(feature = "blaze", feature = "soong"))]
+        #[cfg(feature = "blaze")]
+        {
+            let ssl_ptr = self.quiche_conn.0.as_mut() as *mut bssl_sys::SSL;
+            crate::implementation::auth::export_tls_keying_material(ssl_ptr, _out_len, _label)
+        }
+        #[cfg(feature = "soong")]
         {
             Ok(vec![])
         }

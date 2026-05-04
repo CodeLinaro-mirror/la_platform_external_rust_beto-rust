@@ -87,24 +87,7 @@ pub trait ConnectionManager: Send + Sync {
         &self,
     ) -> Option<(DiscoveryProtocol, Box<dyn ConnectionHandle>)>;
 }
-/// The communication protocol used for the connection.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, Hash)]
-pub enum CommunicationProtocol {
-    /// Unified protocol.
-    #[default]
-    Unified,
-}
-impl From<&DiscoveryProtocol> for CommunicationProtocol {
-    /// Converts a `DiscoveryProtocol` to a `CommunicationProtocol`.
-    ///
-    /// TODO: This is a temporary implementation that will be updated to support
-    /// other communication protocols in the future.
-    fn from(value: &DiscoveryProtocol) -> Self {
-        match value {
-            DiscoveryProtocol::Presence { .. } => CommunicationProtocol::Unified,
-        }
-    }
-}
+
 /// Represents errors that can occur during connection establishment.
 #[derive(Debug, Error, Clone, Eq, PartialEq)]
 pub enum ConnectionError {

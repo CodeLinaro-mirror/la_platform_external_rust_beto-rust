@@ -20,9 +20,15 @@
 //
 //
 
-#[cfg(target_os = "android")]
-/// Android-related definitions.
-pub mod android;
+cfg_if::cfg_if! {
+    if #[cfg(feature = "jni")] {
+        /// JNI-related definitions.
+        pub mod android_jni;
+    } else if #[cfg(target_os = "android")] {
+        /// Android-related definitions.
+        pub mod android;
+    }
+}
 
 #[allow(dead_code, clippy::unwrap_used)]
 #[cfg(test)]

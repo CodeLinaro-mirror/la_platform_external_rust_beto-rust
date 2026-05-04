@@ -20,7 +20,7 @@
 //
 //
 
-use crate::connection::{CommunicationProtocol, ConnectionError};
+use crate::connection::ConnectionError;
 use crate::fakes::{MockReadResult, MockReader, MockWriter};
 use crate::medium::manager::{
     MediumManagerImpl, BLE_RESULT_LOST_TIMEOUT_MILLIS, NC_BLE_SERVICE_DATA_UUID,
@@ -78,6 +78,7 @@ async fn test_broadcast_update() {
         ble_api.clone(),
         Some(mdns_api),
         Some(wifidirect_api),
+        None, // wifi_aware_api
         Some(wifi_utilities_api),
         network_api,
     );
@@ -139,6 +140,7 @@ async fn test_broadcast_update_failed() {
         ble_api.clone(),
         Some(mdns_api),
         Some(wifidirect_api),
+        None, // wifi_aware_api
         Some(wifi_utilities_api),
         network_api,
     );
@@ -168,6 +170,7 @@ async fn test_broadcast_update_mdns_medium() {
         ble_api.clone(),
         Some(mdns_api.clone()),
         Some(wifidirect_api),
+        None, // wifi_aware_api
         Some(wifi_utilities_api),
         network_api,
     );
@@ -194,6 +197,7 @@ async fn test_l2cap_server_start_incoming_connection_then_stop() {
         ble_api.clone(),
         Some(mdns_api),
         Some(wifidirect_api),
+        None, // wifi_aware_api
         Some(wifi_utilities_api),
         network_api,
     );
@@ -204,7 +208,7 @@ async fn test_l2cap_server_start_incoming_connection_then_stop() {
     let server_info_list = manager
         .update_connection_server(HashMap::from([(
             ConnectionServerId(1),
-            (CommunicationProtocol::Unified, ConnectionServerType::L2cap),
+            ConnectionServerType::L2cap,
         )]))
         .await
         .unwrap();
@@ -226,10 +230,10 @@ async fn test_l2cap_server_start_incoming_connection_then_stop() {
 
     // Verify that we receive the incoming socket.
     let mut receiver = manager.active_server_sockets().unwrap();
-    let active_socket = receiver.recv().await.unwrap();
-    assert_eq!(active_socket.communication_protocol, CommunicationProtocol::Unified);
+    let mut active_socket = receiver.recv().await.unwrap();
 
-    let mut incoming_socket = match active_socket.server_socket {
+    let server_socket = active_socket.take_server_socket().unwrap();
+    let mut incoming_socket = match server_socket {
         crate::medium::ServerSocket::Custom(mut rx) => rx.recv().await.unwrap(),
         _ => panic!("Expected Custom ServerSocket"),
     };
@@ -248,6 +252,89 @@ async fn test_l2cap_server_start_incoming_connection_then_stop() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn test_server_active_state_changes_on_stop() {
+    let ble_api = Arc::new(FakeBleApi::new());
+    let mdns_api = Arc::new(FakeMdnsApi::new());
+    let wifidirect_api: Arc<Mutex<dyn WifiDirectMedium>> =
+        Arc::new(Mutex::new(FakeWifiDirectMedium::new()));
+    let wifi_utilities_api = Arc::new(FakeWifiMediumUtilities::new());
+    let network_api: Option<Arc<dyn NetworkApi>> = Some(Arc::new(FakeNetworkApi::new()));
+    let manager = MediumManagerImpl::new(
+        ble_api.clone(),
+        Some(mdns_api),
+        Some(wifidirect_api),
+        None, // wifi_aware_api
+        Some(wifi_utilities_api),
+        network_api,
+    );
+    let psm = 123;
+    let (l2cap_server, _connection_event_sender) = FakeL2capServer::new(psm);
+    ble_api.set_start_l2cap_listening_result(Ok(Box::new(l2cap_server)));
+
+    manager
+        .update_connection_server(HashMap::from([(
+            ConnectionServerId(1),
+            ConnectionServerType::L2cap,
+        )]))
+        .await
+        .unwrap();
+
+    // Receive the active socket.
+    let mut receiver = manager.active_server_sockets().unwrap();
+    let active_socket = receiver.recv().await.unwrap();
+
+    let mut active_state = active_socket.active_state();
+    assert!(*active_state.borrow());
+
+    // Stop the server.
+    manager.update_connection_server(HashMap::new()).await.unwrap();
+
+    // Verify broadcast state changes to false.
+    active_state.changed().await.unwrap();
+    assert!(!*active_state.borrow());
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_udp_server_active_state_changes_on_stop() {
+    let ble_api = Arc::new(FakeBleApi::new());
+    let mdns_api = Arc::new(FakeMdnsApi::new());
+    let wifidirect_api: Arc<Mutex<dyn WifiDirectMedium>> =
+        Arc::new(Mutex::new(FakeWifiDirectMedium::new()));
+    let wifi_utilities_api = Arc::new(FakeWifiMediumUtilities::new());
+    let network_api: Option<Arc<dyn NetworkApi>> = Some(Arc::new(FakeNetworkApi::new()));
+    let manager = MediumManagerImpl::new(
+        ble_api.clone(),
+        Some(mdns_api),
+        Some(wifidirect_api),
+        None, // wifi_aware_api
+        Some(wifi_utilities_api),
+        network_api,
+    );
+
+    manager
+        .update_connection_server(HashMap::from([(
+            ConnectionServerId(1),
+            ConnectionServerType::Udp,
+        )]))
+        .await
+        .unwrap();
+
+    // Receive the active socket.
+    let mut receiver = manager.active_server_sockets().unwrap();
+    let active_socket = receiver.recv().await.unwrap();
+
+    let mut active_state = active_socket.active_state();
+    assert!(*active_state.borrow());
+
+    // Stop the server.
+    manager.update_connection_server(HashMap::new()).await.unwrap();
+
+    // Verify broadcast state changes to false.
+    active_state.changed().await.unwrap();
+    assert!(!*active_state.borrow());
+}
+
+#[tokio::test(start_paused = true)]
 async fn test_connect_l2cap_success() {
     let ble_api = Arc::new(FakeBleApi::new());
     let mdns_api = Arc::new(FakeMdnsApi::new());
@@ -259,6 +346,7 @@ async fn test_connect_l2cap_success() {
         ble_api.clone(),
         Some(mdns_api),
         Some(wifidirect_api),
+        None, // wifi_aware_api
         Some(wifi_utilities_api),
         network_api,
     );
@@ -307,6 +395,7 @@ async fn test_connect_l2cap_cancellation() {
         ble_api.clone(),
         Some(mdns_api),
         Some(wifidirect_api),
+        None, // wifi_aware_api
         Some(wifi_utilities_api),
         network_api,
     );
@@ -359,6 +448,7 @@ async fn test_scan_discover_update_and_lost() {
         ble_api.clone(),
         Some(mdns_api),
         Some(wifidirect_api),
+        None, // wifi_aware_api
         Some(wifi_utilities_api),
         network_api,
     );

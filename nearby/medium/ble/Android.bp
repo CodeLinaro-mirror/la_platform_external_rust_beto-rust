@@ -1,0 +1,58 @@
+// Copyright 2025 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+//
+// you may not use this file except in compliance with the License.
+//
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+//
+// distributed under the License is distributed on an "AS IS" BASIS,
+//
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+//
+
+package {
+    default_visibility: [
+        "//external/rust/beto-rust/nearby:__subpackages__",
+        "//packages/modules/BetterTogether:__subpackages__",
+    ],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_library_rlib {
+    name: "libble",
+    crate_name: "ble",
+    defaults: ["beto_rust_defaults"],
+    apex_available: [
+        "com.android.bettertogether",
+    ],
+    min_sdk_version: "apex_inherit",
+    host_supported: false,
+    srcs: ["src/lib.rs"],
+    features: [
+        "std",
+        "jni",
+    ],
+    rustlibs: [
+        "libcfg_if",
+        "liblog_rust",
+        "libthiserror",
+        "libtokio",
+        "libtokio_stream",
+        "libuuid",
+        "libbitflags",
+        "libjni_legacy",
+        "libprotobuf_google",
+        "libnearby_ble_ffi_rust_proto",
+        "libascii85_nearby",
+    ],
+    proc_macros: ["libasync_trait"],
+}

@@ -29,9 +29,7 @@ use crate::medium::MediumCapability;
 use protobuf::{Parse, Serialize};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use up_wire_proto::proto::{
-    self, medium_capability, upgrade_capability, upgrade_credentials, MediumJoined,
-    SessionMigrationRequest, SessionMigrationResponse, UpPacket, UpgradeRequest,
-    WifiDirectCapabilities, WifiDirectCredentials,
+    self, medium_capability, upgrade_capability, upgrade_credentials, UpPacket,
 };
 
 pub(crate) const UP_DATA_PATH: &str = "/data";
@@ -60,18 +58,18 @@ pub(crate) const HEADER_PARENT_FOLDER: &str = "X-Nearby-Parent-Folder";
 pub(crate) const HEADER_CONTENT_LENGTH: &str = "Content-Length";
 
 pub fn serialize_upgrade_request(capability: UpgradeCapability, nonce: i64) -> Vec<u8> {
-    let mut req = UpgradeRequest::new();
+    let mut packet = UpPacket::new();
+    let mut mut_packet = packet.as_mut();
+    let mut req = mut_packet.upgrade_request_mut();
     req.set_nonce(nonce);
     req.set_capability(to_proto_upgrade_capability(capability));
-
-    let mut packet = UpPacket::new();
-    packet.set_upgrade_request(req);
     packet.serialize().unwrap_or_default()
 }
 
 pub(crate) fn deserialize_up_packet(data: &[u8]) -> Option<UpControlEvent> {
     let packet = UpPacket::parse(data).ok()?;
-    match packet.body() {
+    let view = packet.as_view();
+    match view.body() {
         proto::up_packet::BodyOneof::UpgradeRequest(req) => {
             let capability = from_proto_upgrade_capability(req.capability().to_owned())?;
             Some(UpControlEvent::BwmNegotiationEvent(BwmNegotiationEvent::UpgradeRequest {
@@ -129,23 +127,21 @@ pub(crate) fn deserialize_up_packet(data: &[u8]) -> Option<UpControlEvent> {
 }
 
 pub fn serialize_session_migration_request(device_id: &[u8]) -> Vec<u8> {
-    let mut req = SessionMigrationRequest::new();
-    req.set_device_id(device_id.to_vec());
     let mut packet = UpPacket::new();
-    packet.set_session_migration_request(req);
+    packet.as_mut().session_migration_request_mut().set_device_id(device_id.to_vec());
     packet.serialize().unwrap_or_default()
 }
 
 pub fn serialize_session_migration_response(success: bool) -> Vec<u8> {
-    let mut resp = SessionMigrationResponse::new();
-    resp.set_success(success);
     let mut packet = UpPacket::new();
-    packet.set_session_migration_response(resp);
+    packet.as_mut().session_migration_response_mut().set_success(success);
     packet.serialize().unwrap_or_default()
 }
 
 pub fn serialize_upgrade_response(response: UpgradeResponse) -> Vec<u8> {
-    let mut resp = proto::UpgradeResponse::new();
+    let mut packet = UpPacket::new();
+    let mut mut_packet = packet.as_mut();
+    let mut resp = mut_packet.upgrade_response_mut();
     match response {
         UpgradeResponse::Join => {
             resp.set_type(proto::upgrade_response::ResponseType::Join);
@@ -162,76 +158,69 @@ pub fn serialize_upgrade_response(response: UpgradeResponse) -> Vec<u8> {
             resp.set_type(proto::upgrade_response::ResponseType::Reject);
         }
     }
-    let mut packet = UpPacket::new();
-    packet.set_upgrade_response(resp);
     packet.serialize().unwrap_or_default()
 }
 
 pub fn serialize_medium_joined(socket_addr: SocketAddr) -> Vec<u8> {
-    let mut joined = MediumJoined::new();
+    let mut packet = UpPacket::new();
+    let mut mut_packet = packet.as_mut();
+    let mut joined = mut_packet.medium_joined_mut();
     joined.set_port(socket_addr.port() as i32);
     match socket_addr.ip() {
         IpAddr::V4(addr) => joined.set_ip_address(addr.octets().to_vec()),
         IpAddr::V6(addr) => joined.set_ip_address(addr.octets().to_vec()),
     }
-    let mut packet = UpPacket::new();
-    packet.set_medium_joined(joined);
     packet.serialize().unwrap_or_default()
 }
 
 pub fn serialize_initiate_pin_compare() -> Vec<u8> {
-    let msg = proto::InitiatePinCompare::new();
     let mut packet = UpPacket::new();
-    packet.set_initiate_pin_compare(msg);
+    let _ = packet.as_mut().initiate_pin_compare_mut();
     packet.serialize().unwrap_or_default()
 }
 
 pub fn serialize_pin_compare_commitment(server_nonce_commitment: &[u8]) -> Vec<u8> {
-    let mut msg = proto::PinCompareCommitment::new();
-    msg.set_server_nonce_commitment(server_nonce_commitment.to_vec());
     let mut packet = UpPacket::new();
-    packet.set_pin_compare_commitment(msg);
+    packet
+        .as_mut()
+        .pin_compare_commitment_mut()
+        .set_server_nonce_commitment(server_nonce_commitment.to_vec());
     packet.serialize().unwrap_or_default()
 }
 
 pub fn serialize_continue_pin_compare(client_nonce: &[u8]) -> Vec<u8> {
-    let mut msg = proto::ContinuePinCompare::new();
-    msg.set_client_nonce(client_nonce.to_vec());
     let mut packet = UpPacket::new();
-    packet.set_continue_pin_compare(msg);
+    packet.as_mut().continue_pin_compare_mut().set_client_nonce(client_nonce.to_vec());
     packet.serialize().unwrap_or_default()
 }
 
 pub fn serialize_pin_compare_response(server_nonce: &[u8]) -> Vec<u8> {
-    let mut msg = proto::PinCompareResponse::new();
-    msg.set_server_nonce(server_nonce.to_vec());
     let mut packet = UpPacket::new();
-    packet.set_pin_compare_response(msg);
+    packet.as_mut().pin_compare_response_mut().set_server_nonce(server_nonce.to_vec());
     packet.serialize().unwrap_or_default()
 }
 
 fn to_proto_upgrade_capability(cap: UpgradeCapability) -> proto::UpgradeCapability {
     let mut proto_msg = proto::UpgradeCapability::new();
+    let mut mut_msg = proto_msg.as_mut();
     match cap {
         UpgradeCapability::Supported { medium_capabilities, supports_hosting } => {
-            let mut supported = proto::Supported::new();
+            let mut supported = mut_msg.supported_mut();
             supported.set_supports_hosting(supports_hosting);
             supported.set_medium_capabilities(
                 medium_capabilities.into_iter().map(to_proto_medium_capability),
             );
-            proto_msg.set_supported(supported);
         }
         UpgradeCapability::HasExistingNetwork(creds) => {
-            let mut existing = proto::HasExistingNetwork::new();
-            existing.set_credentials(to_proto_upgrade_credentials(creds));
-            proto_msg.set_has_existing_network(existing);
+            mut_msg.has_existing_network_mut().set_credentials(to_proto_upgrade_credentials(creds));
         }
     }
     proto_msg
 }
 
 fn from_proto_upgrade_capability(proto_msg: proto::UpgradeCapability) -> Option<UpgradeCapability> {
-    match proto_msg.kind() {
+    let view = proto_msg.as_view();
+    match view.kind() {
         upgrade_capability::KindOneof::Supported(supported) => Some(UpgradeCapability::Supported {
             supports_hosting: supported.supports_hosting(),
             medium_capabilities: supported
@@ -250,24 +239,25 @@ fn from_proto_upgrade_capability(proto_msg: proto::UpgradeCapability) -> Option<
 
 fn to_proto_medium_capability(cap: MediumCapability) -> proto::MediumCapability {
     let mut proto_msg = proto::MediumCapability::new();
+    let mut mut_msg = proto_msg.as_mut();
     match cap {
         MediumCapability::WifiDirect { usable_channels, current_ap_frequency } => {
-            proto_msg.set_medium_type(medium_capability::MediumType::WifiDirect);
-            let mut wd_proto = WifiDirectCapabilities::new();
+            mut_msg.set_medium_type(medium_capability::MediumType::WifiDirect);
+            let mut wd_proto = mut_msg.wifi_direct_mut();
             wd_proto.set_usable_channels(usable_channels.iter().map(|&c| c as i32));
             if let Some(freq) = current_ap_frequency {
                 wd_proto.set_current_ap_frequency(freq as i32);
             }
-            proto_msg.set_wifi_direct(wd_proto);
         }
     }
     proto_msg
 }
 
 fn from_proto_medium_capability(proto_msg: proto::MediumCapability) -> Option<MediumCapability> {
-    match proto_msg.medium_type() {
+    let view = proto_msg.as_view();
+    match view.medium_type() {
         medium_capability::MediumType::WifiDirect => {
-            let wd = proto_msg.wifi_direct();
+            let wd = view.wifi_direct();
             Some(MediumCapability::WifiDirect {
                 usable_channels: wd.usable_channels().into_iter().map(|c| c as u32).collect(),
                 current_ap_frequency: if wd.current_ap_frequency() != 0 {
@@ -283,13 +273,13 @@ fn from_proto_medium_capability(proto_msg: proto::MediumCapability) -> Option<Me
 
 fn to_proto_upgrade_credentials(creds: UpgradeCredentials) -> proto::UpgradeCredentials {
     let mut proto_msg = proto::UpgradeCredentials::new();
+    let mut mut_msg = proto_msg.as_mut();
     match creds {
         UpgradeCredentials::WifiDirect { ssid, password, frequency } => {
-            let mut wd = WifiDirectCredentials::new();
+            let mut wd = mut_msg.wifi_direct_mut();
             wd.set_ssid(ssid);
             wd.set_password(password);
             wd.set_frequency(frequency as i32);
-            proto_msg.set_wifi_direct(wd);
         }
         UpgradeCredentials::WifiAware => {
             // Placeholder: Not implemented in proto yet
@@ -301,7 +291,8 @@ fn to_proto_upgrade_credentials(creds: UpgradeCredentials) -> proto::UpgradeCred
 fn from_proto_upgrade_credentials(
     proto_msg: proto::UpgradeCredentials,
 ) -> Option<UpgradeCredentials> {
-    match proto_msg.creds() {
+    let view = proto_msg.as_view();
+    match view.creds() {
         upgrade_credentials::CredsOneof::WifiDirect(wd) => Some(UpgradeCredentials::WifiDirect {
             ssid: wd.ssid().to_string(),
             password: wd.password().to_string(),
@@ -312,14 +303,15 @@ fn from_proto_upgrade_credentials(
 }
 
 fn from_proto_upgrade_response(proto_msg: proto::UpgradeResponse) -> Option<UpgradeResponse> {
-    match proto_msg.r#type() {
+    let view = proto_msg.as_view();
+    match view.r#type() {
         proto::upgrade_response::ResponseType::Join => Some(UpgradeResponse::Join),
         proto::upgrade_response::ResponseType::Host => {
-            let creds = from_proto_upgrade_credentials(proto_msg.credentials().to_owned())?;
+            let creds = from_proto_upgrade_credentials(view.credentials().to_owned())?;
             Some(UpgradeResponse::Host { credentials: creds })
         }
         proto::upgrade_response::ResponseType::Client => {
-            let creds = from_proto_upgrade_credentials(proto_msg.credentials().to_owned())?;
+            let creds = from_proto_upgrade_credentials(view.credentials().to_owned())?;
             Some(UpgradeResponse::Client { credentials: creds })
         }
         proto::upgrade_response::ResponseType::Reject => {

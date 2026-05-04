@@ -60,7 +60,14 @@ fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, H
         quiche::Config::with_boring_ssl_ctx_builder(quiche::PROTOCOL_VERSION, builder)?
     };
 
-    #[cfg(any(feature = "blaze", feature = "soong"))]
+    #[cfg(feature = "blaze")]
+    let mut quiche_config = {
+        let mut config = quiche::Config::new(quiche::PROTOCOL_VERSION)?;
+        super::auth::configure_ssl_builder_for_auth(&mut config, auth_mode, false)?;
+        config
+    };
+
+    #[cfg(feature = "soong")]
     let mut quiche_config = {
         let config = quiche::Config::new(quiche::PROTOCOL_VERSION)?;
         config

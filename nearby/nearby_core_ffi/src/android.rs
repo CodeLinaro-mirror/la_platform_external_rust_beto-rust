@@ -21,6 +21,7 @@
 //! Initializes Android runtime environment, specifically it initializes a
 //! tokio runtime that all its threads are attached to the Java VM.
 
+use crate::types::BetoCoreErrorFfi;
 use crate::RUNTIME;
 use android_logger::Config;
 use async_trait::async_trait;
@@ -29,12 +30,13 @@ use ip_network::platform::android::ffi::NetworkFfi;
 use log::{error, info, warn, LevelFilter};
 use mdns::MdnsFfi;
 use nearby_core::setup_common_file_paths;
-use std::net::UdpSocket;
-use std::os::fd::RawFd;
+use std::net::IpAddr;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use tokio::runtime::Builder;
 use tokio::sync::watch;
+use wifi_aware::platform::android::ffi::WifiAwareFfi;
 use wifi_direct::platform::android::ffi::WifiDirectFfi;
 use wifi_utilities::platform::android::ffi::WifiUtilitiesFfi;
 
@@ -186,6 +188,7 @@ pub fn setup_dependencies(
     mdns_api: Option<Arc<dyn MdnsFfi>>,
     network: Arc<dyn NetworkFfi>,
     wifi_direct: Arc<dyn WifiDirectFfi>,
+    wifi_aware: Option<Arc<dyn WifiAwareFfi>>,
     wifi_utilities: Arc<dyn WifiUtilitiesFfi>,
     download_directory: String,
     local_app_data_dir: String,
@@ -197,6 +200,9 @@ pub fn setup_dependencies(
     }
     ip_network::platform::android::setup_network(network);
     wifi_direct::platform::android::setup_wifi_direct(wifi_direct);
+    if let Some(wifi_aware) = wifi_aware {
+        wifi_aware::platform::android::setup_wifi_aware(wifi_aware);
+    }
     wifi_utilities::platform::android::setup_wifi(wifi_utilities);
     // TODO: inject the GMSCoreLogger.
     nearby_core::init_telemetry_client(None);
@@ -210,11 +216,11 @@ pub fn setup_dependencies(
 pub fn init_storage(
     db_storage: Box<dyn crate::identity_types::DatabaseStorageFfi>,
     raw_fd_provider: Box<dyn RawFdProviderFfiV2>,
-) -> Result<(), crate::types::BetoCoreErrorFfi> {
+) -> Result<(), BetoCoreErrorFfi> {
     use storage::PlatformStorageImpl;
 
     let prefs_path = storage::get_local_app_data_dir()
-        .map_err(|e| crate::types::BetoCoreErrorFfi::InitializationError(e.to_string()))?
+        .map_err(|e| BetoCoreErrorFfi::InitializationError(e.to_string()))?
         .join("preferences.json");
 
     let raw_fd_provider =
@@ -224,14 +230,14 @@ pub fn init_storage(
     let creds_storage = crate::identity_adapter::RustDatabaseStorageAdapter::new(db_storage);
 
     let Some(runtime) = RUNTIME.get() else {
-        return Err(crate::types::BetoCoreErrorFfi::InitializationError(
+        return Err(BetoCoreErrorFfi::InitializationError(
             "Runtime not initialized. Call nativeInit first.".to_string(),
         ));
     };
     let _guard = runtime.enter();
 
     nearby_core::init_with_storage(prefs_storage, creds_storage)
-        .map_err(|e| crate::types::BetoCoreErrorFfi::InitializationError(e.to_string()))?;
+        .map_err(|e| BetoCoreErrorFfi::InitializationError(e.to_string()))?;
 
     Ok(())
 }
@@ -252,24 +258,108 @@ struct FileIOAdapterV2 {
     provider: Arc<dyn RawFdProviderFfiV2>,
 }
 
+/// An FFI-friendly representation of a socket address.
+#[derive(uniffi::Record, Debug, Clone, PartialEq, Eq)]
+pub struct SocketAddrFfi {
+    /// The IP address as a string (e.g., "192.168.1.1" or "::1")
+    pub address: String,
+    /// The port number
+    pub port: u16,
+}
+
+/// An FFI-friendly representation of a UDP socket.
+#[uniffi::export(with_foreign)]
+#[async_trait]
+pub trait UdpSocketFfi: Send + Sync + std::fmt::Debug {
+    /// Sends data to the given address.
+    async fn send_to(&self, buf: Vec<u8>, target: SocketAddrFfi) -> Result<u64, BetoCoreErrorFfi>;
+    /// Receives data from the socket.
+    async fn recv_from(&self, max_len: u32) -> Result<Vec<u8>, BetoCoreErrorFfi>;
+    /// Returns the local address of the socket.
+    fn local_addr(&self) -> Result<SocketAddrFfi, BetoCoreErrorFfi>;
+    /// Returns the remote peer address of the socket.
+    fn peer_addr(&self) -> Result<SocketAddrFfi, BetoCoreErrorFfi>;
+}
+
+impl TryFrom<SocketAddrFfi> for SocketAddr {
+    type Error = std::io::Error;
+
+    fn try_from(ffi: SocketAddrFfi) -> Result<Self, Self::Error> {
+        let ip: IpAddr = ffi.address.parse().map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Invalid IP address format: {e}"),
+            )
+        })?;
+        Ok(std::net::SocketAddr::new(ip, ffi.port))
+    }
+}
+
+impl From<SocketAddr> for SocketAddrFfi {
+    fn from(addr: SocketAddr) -> Self {
+        Self { address: addr.ip().to_string(), port: addr.port() }
+    }
+}
+
+/// A wrapper for UdpSocketFfi that implements the unified_protocol_common::UdpSocket trait.
+/// This allows the Rust core to use the platform-specific socket implementation provided via FFI.
+#[derive(Debug)]
+pub struct UdpSocketFfiWrapper {
+    provider: Arc<dyn UdpSocketFfi>,
+}
+
+#[async_trait::async_trait]
+impl unified_protocol_common::UdpSocket for UdpSocketFfiWrapper {
+    async fn send_to(&self, buf: &[u8], target: std::net::SocketAddr) -> std::io::Result<usize> {
+        let size = self
+            .provider
+            .send_to(buf.to_vec(), target.into())
+            .await
+            .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+        Ok(size as usize)
+    }
+
+    async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, std::net::SocketAddr)> {
+        let res = self
+            .provider
+            .recv_from(buf.len() as u32)
+            .await
+            .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+        let len = std::cmp::min(buf.len(), res.len());
+        buf[..len].copy_from_slice(&res[..len]);
+        let peer_ffi =
+            self.provider.peer_addr().map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+        let addr: std::net::SocketAddr = peer_ffi.try_into()?;
+        Ok((len, addr))
+    }
+
+    fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
+        let ffi =
+            self.provider.local_addr().map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+        ffi.try_into()
+    }
+
+    fn peer_addr(&self) -> std::io::Result<std::net::SocketAddr> {
+        let ffi = self.provider.peer_addr().map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+        ffi.try_into()
+    }
+}
+
 /// An FFI-friendly provider for retrieving raw file descriptors for sockets.
 #[uniffi::export(callback_interface)]
 pub trait SocketFdProviderFfi: Send + Sync {
     /// Binds a UDP socket to the specified address and returns its raw file descriptor.
-    fn bind_udp_socket(&self, addr: String) -> i32;
+    fn bind_udp_socket(&self, addr: String) -> Result<Arc<dyn UdpSocketFfi>, BetoCoreErrorFfi>;
     /// Binds a UDP socket locally and connects it to a remote address, returning the raw FD.
-    fn bind_and_connect_udp_socket(&self, local_addr: String, remote_addr: String) -> i32;
+    fn bind_and_connect_udp_socket(
+        &self,
+        local_addr: String,
+        remote_addr: String,
+    ) -> Result<Arc<dyn UdpSocketFfi>, BetoCoreErrorFfi>;
 }
 
 struct SocketFdProviderAdapter {
     provider: Box<dyn SocketFdProviderFfi>,
-}
-
-fn create_udp_socket_from_fd(fd: RawFd) -> UdpSocket {
-    unsafe {
-        use std::os::unix::io::FromRawFd;
-        UdpSocket::from_raw_fd(fd)
-    }
 }
 
 #[async_trait]
@@ -277,38 +367,24 @@ impl unified_protocol_common::NetworkIO for SocketFdProviderAdapter {
     async fn bind_udp_socket(
         &self,
         addr: std::net::SocketAddr,
-    ) -> Result<tokio::net::UdpSocket, std::io::Error> {
-        let fd = self.provider.bind_udp_socket(addr.to_string());
-        if fd < 0 {
-            return Err(std::io::Error::other(format!("Invalid FD returned via FFI: {fd}")));
-        }
-        let socket = create_udp_socket_from_fd(fd);
-        socket.set_nonblocking(true)?;
-        tokio::net::UdpSocket::from_std(socket)
+    ) -> Result<Arc<dyn unified_protocol_common::UdpSocket>, std::io::Error> {
+        let socket = self
+            .provider
+            .bind_udp_socket(addr.to_string())
+            .map_err(|_fd| std::io::Error::other(format!("Invalid socket returned via FFI.")))?;
+        Ok(Arc::new(UdpSocketFfiWrapper { provider: socket }))
     }
 
     async fn bind_and_connect(
         &self,
         local_addr: std::net::SocketAddr,
         remote_addr: std::net::SocketAddr,
-    ) -> Result<tokio::net::UdpSocket, std::io::Error> {
-        let fd = self
+    ) -> Result<Arc<dyn unified_protocol_common::UdpSocket>, std::io::Error> {
+        let socket = self
             .provider
-            .bind_and_connect_udp_socket(local_addr.to_string(), remote_addr.to_string());
-        if fd < 0 {
-            return Err(std::io::Error::other(format!("Invalid FD returned via FFI: {fd}")));
-        }
-        let socket = create_udp_socket_from_fd(fd);
-        socket.set_nonblocking(true)?;
-        tokio::net::UdpSocket::from_std(socket)
-    }
-
-    async fn bind_tcp_listener(
-        &self,
-        addr: std::net::SocketAddr,
-    ) -> Result<tokio::net::TcpListener, std::io::Error> {
-        // TcpListener is not easily mapped to a raw FD in Android Kotlin for now.
-        tokio::net::TcpListener::bind(addr).await
+            .bind_and_connect_udp_socket(local_addr.to_string(), remote_addr.to_string())
+            .map_err(|_fd| std::io::Error::other(format!("Invalid socket returned via FFI.")))?;
+        Ok(Arc::new(UdpSocketFfiWrapper { provider: socket }))
     }
 }
 
@@ -375,10 +451,9 @@ static SERVICE_V2: OnceLock<Arc<nearby_core::service_v2::BetoCoreServiceV2>> = O
 
 /// Creates a new BetoCore client for V2.
 #[uniffi::export]
-pub fn create_d2d_client_v2() -> Result<Arc<crate::v2::D2DClientV2>, crate::types::BetoCoreErrorFfi>
-{
+pub fn create_d2d_client_v2() -> Result<Arc<crate::v2::D2DClientV2>, BetoCoreErrorFfi> {
     let deps = SERVICE_V2.get().ok_or_else(|| {
-        crate::types::BetoCoreErrorFfi::InitializationError("V2 dependencies not set".to_string())
+        BetoCoreErrorFfi::InitializationError("V2 dependencies not set".to_string())
     })?;
 
     Ok(Arc::new(crate::v2::D2DClientV2::new(deps.clone())))
@@ -442,6 +517,7 @@ pub fn setup_dependencies_v2(
     mdns_api: Option<Arc<dyn MdnsFfi>>,
     network: Arc<dyn NetworkFfi>,
     wifi_direct: Arc<dyn WifiDirectFfi>,
+    wifi_aware: Option<Arc<dyn WifiAwareFfi>>,
     wifi_utilities: Arc<dyn WifiUtilitiesFfi>,
     db_storage: Box<dyn crate::identity_types::DatabaseStorageFfi>,
     raw_fd_provider: Box<dyn RawFdProviderFfiV2>,
@@ -449,7 +525,7 @@ pub fn setup_dependencies_v2(
     screen_state_observer: Arc<dyn ScreenStateObserver>,
     download_directory: String,
     local_app_data_dir: String,
-) -> Result<(), crate::types::BetoCoreErrorFfi> {
+) -> Result<(), BetoCoreErrorFfi> {
     use nearby_core::service_v2::dependencies::{
         create_service_v2, IODependencies, IdentityDependencies, MediumDependencies,
         ServiceDependenciesV2,
@@ -457,7 +533,7 @@ pub fn setup_dependencies_v2(
     use storage::PlatformStorageImpl;
 
     let Some(runtime) = RUNTIME.get() else {
-        return Err(crate::types::BetoCoreErrorFfi::InitializationError(
+        return Err(BetoCoreErrorFfi::InitializationError(
             "Runtime not initialized. Call nativeInit first.".to_string(),
         ));
     };
@@ -494,14 +570,18 @@ pub fn setup_dependencies_v2(
     }
     ip_network::platform::android::setup_network(network);
     wifi_direct::platform::android::setup_wifi_direct(wifi_direct);
+    if let Some(wifi_aware) = wifi_aware {
+        wifi_aware::platform::android::setup_wifi_aware(wifi_aware);
+    }
     wifi_utilities::platform::android::setup_wifi(wifi_utilities);
 
     let medium_dependencies = MediumDependencies::new(
         Arc::from(ble::get(std::time::Duration::from_millis(1200)).map_err(|e| {
-            crate::types::BetoCoreErrorFfi::InitializationError(format!("Failed to get BLE: {e:?}"))
+            BetoCoreErrorFfi::InitializationError(format!("Failed to get BLE: {e:?}"))
         })?),
         mdns::get().ok().map(Arc::from),
         wifi_direct::get().ok(),
+        wifi_aware::get().ok(),
         wifi_utilities::get().ok().map(Arc::from),
         ip_network::get().ok().map(Arc::from),
     );
@@ -515,14 +595,12 @@ pub fn setup_dependencies_v2(
         io_dependencies,
         identity_dependencies,
     )
-    .map_err(|e| crate::types::BetoCoreErrorFfi::InitializationError(e.to_string()))?;
+    .map_err(|e| BetoCoreErrorFfi::InitializationError(e.to_string()))?;
 
     let service = Arc::new(create_service_v2(service_dependencies));
 
     SERVICE_V2.set(service).map_err(|_| {
-        crate::types::BetoCoreErrorFfi::InitializationError(
-            "V2 dependencies already set".to_string(),
-        )
+        BetoCoreErrorFfi::InitializationError("V2 dependencies already set".to_string())
     })?;
 
     Ok(())

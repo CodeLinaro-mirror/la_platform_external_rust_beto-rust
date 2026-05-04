@@ -62,9 +62,9 @@ use crate::connection::endpoint::{
     ConnectionStatusChange, ConnectionStatusNotifier, EndpointChannelManager, EndpointRequest,
     IncomingChannelInfo, InitialChannelResult,
 };
-use crate::connection::{CommunicationProtocol, ConnectionError};
+use crate::connection::ConnectionError;
 use crate::discovery::DeviceUniqueId;
-use crate::medium::{ConnectionInfo, ConnectionMedium, MediumManager};
+use crate::medium::{ConnectionInfo, ConnectionMedium, IncomingConnectionListener, MediumManager};
 use crate::{AlreadySubscribed, ConnectionConstraints, ConnectionFailureCause, DiscoveryProtocol};
 use async_trait::async_trait;
 use crypto_provider::CryptoProvider;
@@ -72,7 +72,7 @@ use identity_codec::api::Codec;
 use log::{info, warn};
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio::sync::{watch, Mutex as AsyncMutex};
 use tokio::task::JoinHandle;
@@ -112,8 +112,6 @@ pub(crate) struct EndpointChannelManagerImpl<
 struct EndpointChannelManagerInner<PC: CommunicationProtocolImplCreator> {
     /// Manager for physical communication mediums.
     medium_manager: Arc<dyn MediumManager>,
-    /// Codec for encoding and decoding identity-related information.
-    identity_codec: Arc<dyn Codec>,
     /// Sender for notifying the system about new incoming virtual channels.
     incoming_channel_sender: mpsc::Sender<IncomingChannelInfo>,
     /// Listener for changes in the set of registered discovery protocols.
@@ -123,23 +121,13 @@ struct EndpointChannelManagerInner<PC: CommunicationProtocolImplCreator> {
     /// Manages ad-hoc networks (e.g. WiFi Direct) for this connection.
     adhoc_network_manager: Arc<AsyncMutex<AdhocNetworkManager>>,
     migration_lock: Arc<AsyncMutex<()>>,
-    protocol_impls: Arc<Mutex<HashMap<CommunicationProtocol, Arc<dyn CommunicationProtocolImpl>>>>,
+    protocol_impl: Arc<dyn CommunicationProtocolImpl>,
     phantom_data: PhantomData<PC>,
 }
 
 impl<PC: CommunicationProtocolImplCreator> EndpointChannelManagerInner<PC> {
-    fn protocol_impl(
-        &self,
-        communication_protocol: CommunicationProtocol,
-    ) -> Arc<dyn CommunicationProtocolImpl> {
-        #[allow(clippy::expect_used)]
-        let mut protocol_impls = self.protocol_impls.lock().expect("Protocol Mutex poisoned");
-        protocol_impls
-            .entry(communication_protocol)
-            .or_insert_with(|| {
-                Arc::from(PC::create(communication_protocol, self.identity_codec.clone()))
-            })
-            .clone()
+    fn protocol_impl(&self) -> Arc<dyn CommunicationProtocolImpl> {
+        self.protocol_impl.clone()
     }
 }
 
@@ -213,7 +201,7 @@ impl<DC: DeviceConnection, PC: CommunicationProtocolImplCreator> EndpointChannel
             }
             None => {
                 let mut device_connection = DC::new(
-                    self.inner.protocol_impl((&discovery_protocol).into()),
+                    self.inner.protocol_impl(),
                     self.inner.medium_manager.clone(),
                     self.inner.connection_info_monitor.subscribe(&device_unique_id),
                     self.inner.adhoc_network_manager.clone(),
@@ -292,7 +280,7 @@ impl<DC: DeviceConnection, PC: CommunicationProtocolImplCreator>
             Arc::new(ConnectionInfoMonitor::new(connection_info_listener));
         let managed_connections = Arc::new(AsyncMutex::new(HashMap::new()));
         let protocol_impl: Arc<dyn CommunicationProtocolImpl> =
-            Arc::from(PC::create(CommunicationProtocol::Unified, identity_codec.clone()));
+            Arc::from(PC::create(identity_codec.clone()));
         let mut adhoc_network_manager =
             AdhocNetworkManager::new(medium_manager.clone(), protocol_impl.clone());
         #[allow(clippy::expect_used)]
@@ -302,16 +290,12 @@ impl<DC: DeviceConnection, PC: CommunicationProtocolImplCreator>
 
         let inner = EndpointChannelManagerInner {
             medium_manager,
-            identity_codec,
             incoming_channel_sender,
             registered_discovery_protocol_listener,
             connection_info_monitor,
             adhoc_network_manager: Arc::new(AsyncMutex::new(adhoc_network_manager)),
             migration_lock: Arc::new(Default::default()),
-            protocol_impls: Arc::new(Mutex::new(HashMap::from([(
-                CommunicationProtocol::Unified,
-                protocol_impl,
-            )]))),
+            protocol_impl,
             phantom_data: Default::default(),
         };
         let incoming_service_monitoring_task = Self::monitor_incoming_services_from_broadcasting(
@@ -362,57 +346,29 @@ impl<DC: DeviceConnection, PC: CommunicationProtocolImplCreator>
             #[allow(clippy::expect_used)]
             let mut active_sockets =
                 inner.medium_manager.active_server_sockets().expect("First subscription");
-            // SAFETY: first subscription, never fails.
-            #[allow(clippy::expect_used)]
-            let mut broadcasting_networks =
-                inner.medium_manager.broadcasting_networks().expect("First subscription");
-            loop {
-                tokio::select! {
-                    Some(socket) = active_sockets.recv() => {
-                        let protocol_impl = inner.protocol_impl(socket.communication_protocol);
-                        let server = match protocol_impl.setup_server_through_socket(socket.server_socket).await {
-                             Ok(s) => s,
-                             Err(_) => continue,
-                        };
-                        info!("[NEARBY_FLOW] EndpointChannelManager: Spawning server task.");
-                        Self::spawn_server_task(
-                            socket.medium,
-                            managed_connections.clone(),
-                            server,
-                            socket.broadcast_state,
-                            inner.clone(),
-                        );
-                    }
-                    Some(network) = broadcasting_networks.recv() => {
-                        let protocol_impl = inner.protocol_impl(network.communication_protocol);
-                        let connection_medium = network.network.network_info().medium();
-                        let broadcast_state = network.broadcast_state;
-                        let network = Arc::new(AsyncMutex::new(network.network));
-                        let server = match protocol_impl.setup_server_by_network(network).await {
-                             Ok(s) => s,
-                             Err(_) => continue,
-                        };
-                        info!("[NEARBY_FLOW] EndpointChannelManager: Spawning server task.");
-                        Self::spawn_server_task(
-                            connection_medium,
-                            managed_connections.clone(),
-                            server,
-                            broadcast_state,
-                       inner.clone(),
-                        );
-                    }
-                    else => break,
-                }
+            while let Some(mut socket) = active_sockets.recv().await {
+                let server_socket = match socket.take_server_socket() {
+                    Some(s) => s,
+                    None => continue,
+                };
+                let protocol_impl = inner.protocol_impl();
+                let server = match protocol_impl.setup_server_through_socket(server_socket).await {
+                    Ok(s) => s,
+                    Err(_) => continue,
+                };
+                info!("[NEARBY_FLOW] EndpointChannelManager: Spawning server task.");
+                Self::spawn_server_task(socket, managed_connections.clone(), server, inner.clone());
             }
         })
     }
     fn spawn_server_task(
-        connection_medium: ConnectionMedium,
+        mut socket: Box<dyn IncomingConnectionListener>,
         managed_connections: Arc<AsyncMutex<HashMap<DeviceUniqueId, ManagedConnection<DC>>>>,
         mut server: Box<dyn Server>,
-        mut broadcast_state: watch::Receiver<bool>,
         inner: EndpointChannelManagerInner<PC>,
     ) {
+        let mut active_state = socket.active_state();
+        let connection_medium = socket.medium();
         let mut server_active_state = server.active_state();
         // SAFETY: first subscription, never fails.
         #[allow(clippy::expect_used)]
@@ -429,10 +385,10 @@ impl<DC: DeviceConnection, PC: CommunicationProtocolImplCreator>
         let _ = tokio::spawn(async move {
             // First, wait until broadcast stopped.
             loop {
-                if !*broadcast_state.borrow_and_update() {
+                if !*active_state.borrow_and_update() {
                     break;
                 }
-                if broadcast_state.changed().await.is_err() {
+                if active_state.changed().await.is_err() {
                     break;
                 }
             }
@@ -446,6 +402,7 @@ impl<DC: DeviceConnection, PC: CommunicationProtocolImplCreator>
                 }
             }
             server.teardown().await;
+            socket.stop().await;
         });
     }
 
@@ -527,9 +484,7 @@ impl<DC: DeviceConnection, PC: CommunicationProtocolImplCreator>
                 .insert(discovery_protocol.clone(), tx);
             (endpoint_channel, rx)
         } else {
-            let communication_protocol: CommunicationProtocol =
-                service_conn.discovery_protocol().into();
-            let protocol_impl = inner.protocol_impl(communication_protocol);
+            let protocol_impl = inner.protocol_impl();
             let mut device_connection = DC::new(
                 protocol_impl,
                 inner.medium_manager.clone(),
@@ -698,32 +653,23 @@ impl<DC: DeviceConnection, PC: CommunicationProtocolImplCreator>
 /// Trait for creating communication protocol implementations.
 pub trait CommunicationProtocolImplCreator: Send + Sync + Clone + 'static {
     /// Creates a new communication protocol instance.
-    fn create(
-        communication_protocol: CommunicationProtocol,
-        identity_codec: Arc<dyn Codec>,
-    ) -> Box<dyn CommunicationProtocolImpl>;
+    fn create(identity_codec: Arc<dyn Codec>) -> Box<dyn CommunicationProtocolImpl>;
 }
 
 #[derive(Clone)]
 pub struct CommunicationProtocolImplCreatorImpl<C: CryptoProvider> {
-    phantom: std::marker::PhantomData<C>,
+    phantom: PhantomData<C>,
 }
 
 impl<C: CryptoProvider + Sync + 'static> CommunicationProtocolImplCreator
     for CommunicationProtocolImplCreatorImpl<C>
 {
-    fn create(
-        communication_protocol: CommunicationProtocol,
-        identity_codec: Arc<dyn Codec>,
-    ) -> Box<dyn CommunicationProtocolImpl> {
+    fn create(identity_codec: Arc<dyn Codec>) -> Box<dyn CommunicationProtocolImpl> {
         let common_file_paths = get_common_file_paths();
 
         let download_dir = common_file_paths.download_directory();
-        let protocol_impl = match communication_protocol {
-            CommunicationProtocol::Unified => {
-                UpCommunicationProtocolImpl::<C>::new(identity_codec, download_dir.clone())
-            }
-        };
+        let protocol_impl =
+            UpCommunicationProtocolImpl::<C>::new(identity_codec, download_dir.clone());
         Box::new(protocol_impl)
     }
 }

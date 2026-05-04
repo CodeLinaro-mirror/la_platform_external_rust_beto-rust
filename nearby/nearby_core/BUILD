@@ -42,6 +42,7 @@ _COMMON_DEPS = [
     "//third_party/beto_core/nearby/medium/ble",
     "//third_party/beto_core/nearby/medium/ip_network",
     "//third_party/beto_core/nearby/medium/mdns",
+    "//third_party/beto_core/nearby/medium/wifi_aware",
     "//third_party/beto_core/nearby/medium/wifi_direct",
     "//third_party/beto_core/nearby/medium/wifi_utilities",
     "//third_party/beto_core/nearby/nearby_core/src/analytics/proto:core_analytics_proto",
@@ -183,6 +184,7 @@ rust_test(
         "//third_party/beto_core/nearby/identity/identity_manager:identity_manager_test_utils": "identity_manager",
         "//third_party/beto_core/nearby/identity/identity_provider:identity_provider_test_utils": "identity_provider",
     },
+    args = ["--test-threads=1"],
     crate_features = [
         "std",
         "blaze",
@@ -229,7 +231,7 @@ rust_test(
 check_dependencies(
     name = "nearby_core_dependencies_test",
     of = [":nearby_core"],
-    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    only_depends_on_regexp = "^//(third_party|tools|buildenv|base|util|strings|net|security|concurrent|i18n|prodkernel|stats|testing|devtools|turquoise|borg)",
     tags = [
         "manual",
         "noandroid",

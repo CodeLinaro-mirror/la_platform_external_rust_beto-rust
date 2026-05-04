@@ -21,7 +21,9 @@
 //
 
 use crate::android::setup_dependencies;
-use crate::tests::android_fakes::{FakeBleFfi, FakeNetworkFfi};
+use crate::tests::android_fakes::{
+    FakeBleFfi, FakeNetworkFfi, FakeWifiAwareFfi, FakeWifiDirectFfi, FakeWifiUtilitiesFfi,
+};
 use crate::types::{
     BroadcastProtocolFfi, BroadcastRequestFfi, PresenceFfi, ServiceIdFfi, VisibilityScopeFfi,
 };
@@ -39,9 +41,17 @@ fn init() -> TestFixture {
     _ = RUNTIME.set(runtime);
     let ble_ffi = Arc::new(FakeBleFfi::new());
     let network_ffi = Arc::new(FakeNetworkFfi::default());
+    let wifi_aware_ffi = Arc::new(FakeWifiAwareFfi::default());
+    let wifi_direct_ffi = Arc::new(FakeWifiDirectFfi::default());
+    let wifi_utilities_ffi = Arc::new(FakeWifiUtilitiesFfi::default());
+
     setup_dependencies(
         ble_ffi.clone(),
+        None, // mdns
         network_ffi.clone(),
+        wifi_direct_ffi.clone(),
+        wifi_aware_ffi.clone(),
+        wifi_utilities_ffi.clone(),
         "/data/user/0/com.google.android.nearby.betocore.demo/downloads".to_string(),
         "/data/user/0/com.google.android.nearby.betocore.demo".to_string(),
     );

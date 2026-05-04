@@ -43,7 +43,6 @@ use crate::connection::endpoint::protocol::{
     ProtocolImplError, Server, ServerActiveState, ServerInfo, ServiceConnection, SignalingChannel,
 };
 use crate::connection::endpoint::UnconfirmedRelationship;
-use crate::connection::CommunicationProtocol;
 use crate::discovery::{DeviceUniqueId, IdentityHandle};
 use crate::medium::{Network, ServerSocket};
 use crate::{AlreadySubscribed, DiscoveryProtocol};
@@ -217,10 +216,6 @@ impl<C: CryptoProvider> UpCommunicationProtocolImpl<C> {
 impl<C: CryptoProvider + Sync + 'static> CommunicationProtocolImpl
     for UpCommunicationProtocolImpl<C>
 {
-    fn communication_protocol(&self) -> CommunicationProtocol {
-        CommunicationProtocol::Unified
-    }
-
     // For incoming socket, setup Server (with http3 server inside) to accept incoming connections.
     async fn setup_server_through_socket(
         &self,
@@ -235,7 +230,6 @@ impl<C: CryptoProvider + Sync + 'static> CommunicationProtocolImpl
             ServerSocket::Udp(socket) => {
                 let local_addr =
                     socket.local_addr().map_err(|e| ProtocolImplError::IoError(e.to_string()))?;
-                let socket = Arc::new(socket);
                 (Box::new(socket.clone()), Box::new(socket), local_addr)
             }
             ServerSocket::Custom(rx) => {
@@ -243,11 +237,6 @@ impl<C: CryptoProvider + Sync + 'static> CommunicationProtocolImpl
                 let local_addr =
                     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(0, 0, 0, 0)), 0);
                 (Box::new(multiplexer.clone()), Box::new(multiplexer), local_addr)
-            }
-            _ => {
-                return Err(ProtocolImplError::IoError(
-                    "Only UDP and Custom sockets supported".to_string(),
-                ))
             }
         };
 

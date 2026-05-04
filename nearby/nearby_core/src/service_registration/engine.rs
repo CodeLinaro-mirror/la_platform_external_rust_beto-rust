@@ -18,7 +18,6 @@
 use crate::api::{ServiceId, VisibilityScope};
 use crate::broadcast;
 use crate::broadcast::wakeup_scan::WakeupScanState;
-use crate::connection::CommunicationProtocol;
 use crate::discovery::wakeup::WakeupAdv;
 use crate::medium::{
     BroadcastMediumRequest, BroadcastPriority, ConnectionServerId, ConnectionServerInfo,
@@ -53,9 +52,7 @@ pub(crate) enum EngineActionV2 {
         instant_on_lost_seq_num: Option<u64>,
     },
     /// Instructs the engine to update the connection server setup via the `MediumManager`.
-    UpdateConnectionServer {
-        server_config: HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>,
-    },
+    UpdateConnectionServer { server_config: HashMap<ConnectionServerId, ConnectionServerType> },
 }
 
 /// Defines the internal state machine for the broadcast engine.
@@ -345,7 +342,7 @@ impl<SM: BroadcastEngineStateManager + 'static> EngineInnerV2<SM> {
 
     async fn update_connection_servers(
         self: &Arc<Self>,
-        server_config: HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>,
+        server_config: HashMap<ConnectionServerId, ConnectionServerType>,
     ) -> broadcast::Result<()> {
         let server_info = self
             .medium_manager

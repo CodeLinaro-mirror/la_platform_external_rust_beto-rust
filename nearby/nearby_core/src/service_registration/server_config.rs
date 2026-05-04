@@ -15,19 +15,14 @@
 //
 
 use crate::api::VisibilityScope;
-use crate::connection::CommunicationProtocol;
 use crate::medium::{ConnectionServerId, ConnectionServerInfo, ConnectionServerType};
 use crate::service_registration::ServiceInfo;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 #[allow(dead_code)]
-pub(crate) fn server_id(
-    protocol: CommunicationProtocol,
-    server_type: ConnectionServerType,
-) -> ConnectionServerId {
+pub(crate) fn server_id(server_type: ConnectionServerType) -> ConnectionServerId {
     let mut hasher = DefaultHasher::new();
-    protocol.hash(&mut hasher);
     server_type.hash(&mut hasher);
     ConnectionServerId(hasher.finish())
 }
@@ -53,7 +48,7 @@ impl ConnectionServerConfigV2 {
     pub(super) fn calculate_server_action(
         &mut self,
         requests: &HashMap<VisibilityScope, Vec<ServiceInfo>>,
-    ) -> Option<HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>> {
+    ) -> Option<HashMap<ConnectionServerId, ConnectionServerType>> {
         let mut next_requested = HashSet::new();
         if !requests.is_empty() {
             if self.supported_server_types.contains(&ConnectionServerType::L2cap) {
@@ -70,8 +65,8 @@ impl ConnectionServerConfigV2 {
             self.requested_server_types = next_requested;
             let mut action = HashMap::new();
             for &st in &self.requested_server_types {
-                let id = server_id(CommunicationProtocol::Unified, st);
-                let _ = action.insert(id, (CommunicationProtocol::Unified, st));
+                let id = server_id(st);
+                let _ = action.insert(id, st);
             }
             Some(action)
         }
@@ -84,7 +79,7 @@ impl ConnectionServerConfigV2 {
     ) -> bool {
         let mut next_server_info = HashMap::new();
         for &st in &self.requested_server_types {
-            let id = server_id(CommunicationProtocol::Unified, st);
+            let id = server_id(st);
             if let Some(info) = new_server_info.get(&id) {
                 let _ = next_server_info.insert(st, info.clone());
             }

@@ -35,9 +35,9 @@ import com.google.android.gms.nearby.betocore.ffi.initStorage
 import com.google.android.gms.nearby.betocore.ffi.setupAppDataDir
 import com.google.android.gms.nearby.betocore.ffi.setupDependencies
 import com.google.android.gms.nearby.betocore.ffi.setupDependenciesV2
-import com.google.android.gms.nearby.common.CoreSocket
+import com.google.android.gms.nearby.common.CoreSocketProvider
 import com.google.android.gms.nearby.common.CoreSystemObserver
-import com.google.android.gms.nearby.common.PlatformSocket
+import com.google.android.gms.nearby.common.PlatformSocketProvider
 import com.google.android.gms.nearby.common.PlatformSystemObserver
 import com.google.android.gms.nearby.medium.ble.CoreBle
 import com.google.android.gms.nearby.medium.ble.PlatformBle
@@ -45,6 +45,8 @@ import com.google.android.gms.nearby.medium.ipnetwork.CoreNetwork
 import com.google.android.gms.nearby.medium.ipnetwork.PlatformNetworkManager
 import com.google.android.gms.nearby.medium.mdns.CoreMdnsManager
 import com.google.android.gms.nearby.medium.mdns.PlatformMdns
+import com.google.android.gms.nearby.medium.wifiaware.CoreWifiAware
+import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwareFfi
 import com.google.android.gms.nearby.medium.wifidirect.CoreWifiDirect
 import com.google.android.gms.nearby.medium.wifidirect.PlatformWifiDirect
 import com.google.android.gms.nearby.medium.wifiutilities.CoreWifiUtilities
@@ -118,6 +120,7 @@ object NearbyCore {
         CoreMdnsManager(context),
         CoreNetwork(context),
         CoreWifiDirect(context, coroutineScope),
+        CoreWifiAware.create(context),
         CoreWifiUtilities(context),
         effectiveDownloadDir,
         effectiveAppDataDir,
@@ -138,6 +141,7 @@ object NearbyCore {
     localAppDataDirectory: String,
     databaseStorage: PlatformDatabaseStorage,
     fileSystem: PlatformFileSystem,
+    wifiAware: WifiAwareFfi? = null,
   ) {
     synchronized(this) {
       if (initState == InitState.V1_INITIALIZED) {
@@ -153,6 +157,7 @@ object NearbyCore {
         CoreMdnsManager(mdnsManager),
         CoreNetwork(networkManager),
         CoreWifiDirect(wifiDirect),
+        wifiAware,
         CoreWifiUtilities(wifiUtilities),
         downloadDirectory,
         localAppDataDirectory,
@@ -200,6 +205,7 @@ object NearbyCore {
     localAppDataDirectory: String,
     databaseStorage: PlatformDatabaseStorage,
     fileSystem: PlatformFileSystem,
+    wifiAware: WifiAwareFfi? = null,
   ): BetoCoreClient {
     initialize(
       ble,
@@ -211,6 +217,7 @@ object NearbyCore {
       localAppDataDirectory,
       databaseStorage,
       fileSystem,
+      wifiAware,
     )
 
     return BetoCoreClient()
@@ -248,10 +255,11 @@ object NearbyCore {
         CoreMdnsManager(context),
         CoreNetwork(context),
         CoreWifiDirect(context, coroutineScope),
+        CoreWifiAware.create(context),
         CoreWifiUtilities(context),
         CoreDatabaseStorage(context),
         CoreFileSystem(context),
-        CoreSocket(),
+        CoreSocketProvider(context),
         CoreSystemObserver(context),
         effectiveDownloadDir,
         effectiveAppDataDir,
@@ -276,8 +284,9 @@ object NearbyCore {
     localAppDataDirectory: String,
     databaseStorage: PlatformDatabaseStorage,
     fileSystem: PlatformFileSystem,
-    socket: PlatformSocket,
+    socketProvider: PlatformSocketProvider,
     systemObserver: PlatformSystemObserver,
+    wifiAware: WifiAwareFfi? = null,
   ): D2dClientV2 {
     synchronized(this) {
       if (initState == InitState.V2_INITIALIZED) {
@@ -294,10 +303,11 @@ object NearbyCore {
         CoreMdnsManager(mdnsManager),
         CoreNetwork(networkManager),
         CoreWifiDirect(wifiDirect),
+        wifiAware,
         CoreWifiUtilities(wifiUtilities),
         CoreDatabaseStorage(databaseStorage),
         CoreFileSystem(fileSystem),
-        CoreSocket(socket),
+        CoreSocketProvider(socketProvider),
         CoreSystemObserver(systemObserver),
         downloadDirectory,
         localAppDataDirectory,

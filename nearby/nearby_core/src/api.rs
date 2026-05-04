@@ -33,6 +33,7 @@
 //! - [`crate::ServiceConfig`]: Configuration for registering a local service.
 //! - [`crate::SessionConfig`]: Configuration for a discovery or connection session.
 
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 mod coap;
 mod discovery;
 mod http;
@@ -41,6 +42,7 @@ mod session;
 
 pub use crate::service_v2;
 use async_trait::async_trait;
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 pub use coap::*;
 pub use discovery::*;
 pub use http::*;

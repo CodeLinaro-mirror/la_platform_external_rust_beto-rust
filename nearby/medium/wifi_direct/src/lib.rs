@@ -15,7 +15,6 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //
 // See the License for the specific language governing permissions and
-//
 // limitations under the License.
 //
 //
@@ -32,7 +31,7 @@ use thiserror::Error;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "jni")))]
 uniffi::setup_scaffolding!();
 
 /// The public interface for Wi-Fi Direct operations.
@@ -173,21 +172,22 @@ pub enum WifiDirectError {
     InvalidArgument,
 }
 
-/// Gets the Wi-Fi Direct medium on Android.
-#[cfg(target_os = "android")]
+/// Gets the Wi-Fi Direct medium.
 pub fn get() -> Result<Arc<AsyncMutex<dyn WifiDirectMedium>>, WifiDirectError> {
-    if platform::android::WIFI_DIRECT.get().is_none() {
-        return Err(WifiDirectError::NotAvailable);
+    cfg_if::cfg_if! {
+        if #[cfg(feature = "jni")] {
+            Ok(Arc::new(AsyncMutex::new(platform::android_jni::JniWifiDirect)))
+        } else if #[cfg(target_os = "android")] {
+            if platform::android::WIFI_DIRECT.get().is_none() {
+                return Err(WifiDirectError::NotAvailable);
+            }
+            #[allow(clippy::expect_used)]
+            Ok(platform::android::WIFI_DIRECT
+                .get()
+                .expect("W-Fi Direct FFI must be initialized on Android")
+                .clone())
+        } else {
+            Err(WifiDirectError::NotAvailable)
+        }
     }
-    #[allow(clippy::expect_used)]
-    Ok(platform::android::WIFI_DIRECT
-        .get()
-        .expect("W-Fi Direct FFI must be initialized on Android")
-        .clone())
-}
-
-/// Called when non-Android platforms get the Wi-Fi Direct medium.
-#[cfg(not(target_os = "android"))]
-pub fn get() -> Result<Arc<AsyncMutex<dyn WifiDirectMedium>>, WifiDirectError> {
-    Err(WifiDirectError::NotAvailable)
 }

@@ -19,6 +19,7 @@ mdns.workspace = true
 ip_network.workspace = true
 wifi_direct.workspace = true
 wifi_utilities.workspace = true
+wifi_aware.workspace = true
 storage = { workspace = true }
 identity_manager = { workspace = true }
 crypto_provider_rustcrypto = { workspace = true, features = ["std"] }
@@ -33,6 +34,7 @@ ble = { workspace = true }
 ip_network = { workspace = true }
 wifi_direct.workspace = true
 wifi_utilities.workspace = true
+wifi_aware.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni.workspace = true

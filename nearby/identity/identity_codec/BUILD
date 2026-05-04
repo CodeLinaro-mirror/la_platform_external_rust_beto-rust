@@ -46,7 +46,7 @@ _COMMON_DEPS = [
     "//third_party/rust/chrono/v0_4:chrono",
     "//third_party/rust/futures/v0_3:futures",
     "//third_party/rust/log/v0_4:log",
-    "//third_party/rust/rand/v0_8:rand",
+    "//third_party/rust/rand/v0_9:rand",
     "//third_party/rust/serde/v1:serde",
     "//third_party/rust/serde_json/v1:serde_json",
     "//third_party/rust/thiserror/v2:thiserror",

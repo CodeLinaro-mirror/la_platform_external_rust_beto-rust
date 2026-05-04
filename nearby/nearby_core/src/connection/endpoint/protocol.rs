@@ -22,7 +22,7 @@
 
 pub mod up;
 
-use crate::connection::{CommunicationProtocol, ConnectionError};
+use crate::connection::ConnectionError;
 use crate::medium::{MediumCapability, MediumReader, MediumWriter, Network, ServerSocket};
 
 use async_trait::async_trait;
@@ -106,9 +106,6 @@ pub enum BwmNegotiationEvent {
 /// that can be used to control physical link setup and migration.
 #[async_trait]
 pub trait CommunicationProtocolImpl: Send + Sync + 'static {
-    fn communication_protocol(&self) -> CommunicationProtocol;
-
-    /// Sets up a server through a physical socket (stream-like).
     async fn setup_server_through_socket(
         &self,
         server_socket: ServerSocket,
@@ -168,8 +165,6 @@ impl std::fmt::Debug for ClientConnectionMethod {
 pub enum ServerInfo {
     /// UDP server information.
     Udp { server_socket_addr: SocketAddr, local_ip_addr: Option<IpAddr> },
-    /// TCP server information.
-    Tcp { server_socket_addr: SocketAddr, local_ip_addr: Option<IpAddr> },
 }
 
 /// Represents a running server that can accept incoming connections.

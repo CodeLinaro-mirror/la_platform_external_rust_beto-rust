@@ -190,10 +190,6 @@ async fn test_virtual_incoming_connection() {
     let (active_sockets_tx, active_sockets_rx) = tokio::sync::mpsc::channel(1);
     medium_manager.set_active_server_sockets_receiver(active_sockets_rx);
 
-    // Also set broadcasting networks receiver to prevent panic
-    let (_broadcasting_networks_tx, broadcasting_networks_rx) = tokio::sync::mpsc::channel(1);
-    medium_manager.set_broadcasting_networks_receiver(broadcasting_networks_rx);
-
     let mut manager = EndpointChannelManagerImpl::<
         FakeDeviceConnection,
         FakeCommunicationProtocolImplCreator,
@@ -205,7 +201,7 @@ async fn test_virtual_incoming_connection() {
     );
 
     // 2. Trigger server setup via active socket event
-    let (_broadcast_state_tx, broadcast_state_rx) = watch::channel(true);
+    let (_active_state_tx, active_state_rx) = watch::channel(true);
     let socket = crate::medium::ServerSocket::Custom(tokio::sync::mpsc::channel(1).1);
 
     // Simulate incoming connection on the server
@@ -216,12 +212,11 @@ async fn test_virtual_incoming_connection() {
     ))));
 
     active_sockets_tx
-        .send(crate::medium::BroadcastingActiveSockets {
-            server_socket: socket,
+        .send(Box::new(crate::medium::DefaultIncomingConnectionListener {
+            server_socket: Some(socket),
             medium: Default::default(),
-            broadcast_state: broadcast_state_rx,
-            communication_protocol: crate::connection::CommunicationProtocol::Unified,
-        })
+            active_state: active_state_rx,
+        }))
         .await
         .unwrap();
 

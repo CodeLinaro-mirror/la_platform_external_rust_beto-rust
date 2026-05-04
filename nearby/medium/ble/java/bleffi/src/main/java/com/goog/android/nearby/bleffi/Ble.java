@@ -37,6 +37,7 @@ import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.os.ParcelUuid;
 import android.util.Log;
+import androidx.annotation.Keep;
 import androidx.annotation.RequiresPermission;
 import com.goog.android.nearby.bleffi.BleFfi.AdvertiseHandleInterface;
 import com.goog.android.nearby.bleffi.BleFfi.BleInterface;
@@ -55,37 +56,42 @@ public class Ble implements BleInterface {
   // The Ble object is owned by its Rust counterpart.
   // This function can only be called once from the global initialization in Java to create
   // singletons in both sides.
-  // TODO: handle unhappy paths.
+  // TODO(b/501131025): handle unhappy paths.
   public static synchronized boolean initOnce(Context context) {
     if (sInstance != null) {
       Log.e(BleFfi.TAG, "Ble.initOnce() should only be called once.");
-      return true;
+      return false;
     }
     BluetoothManager manager = context.getSystemService(BluetoothManager.class);
     BluetoothAdapter bluetoothAdapter = manager.getAdapter();
+    if (bluetoothAdapter == null) {
+      Log.e(BleFfi.TAG, "BluetoothAdapter is null on this device.");
+      return false;
+    }
 
-    Ble ble =
-        new Ble(
-            bluetoothAdapter.getBluetoothLeScanner(), bluetoothAdapter.getBluetoothLeAdvertiser());
-    ble.mBleFfi = new BleFfi(ble);
+    Ble ble = new Ble(bluetoothAdapter);
+    ble.mBleFfi =
+        new BleFfi(ble, new L2capServer(bluetoothAdapter), new L2capClient(bluetoothAdapter));
     sInstance = ble;
     return ble.mBleFfi.initRust();
   }
 
   // Start BLE scan. This is only called by BleFfi, which forwards BLE scan request from Rust.
   // Returns an implementation of  ScanHandleInterface when succeeded. Otherwise, returns null.
+  @Keep
   @Override
   @RequiresPermission(permission.BLUETOOTH_SCAN)
-  public ScanHandleInterface startScan(byte[] request, long rustCallback) {
-    if (mScanner == null) {
-      Log.e(BleFfi.TAG, "BluetoothLeScanner is null.");
+  public Object startScan(byte[] request, long rustCallback) {
+    BluetoothLeScanner scanner = mAdapter.getBluetoothLeScanner();
+    if (scanner == null) {
+      Log.e(BleFfi.TAG, "BluetoothLeScanner is null (Bluetooth adapter off or missing permissions).");
       return null;
     }
     try {
       FfiScanRequest scanRequest = FfiScanRequest.parseFrom(request);
       List<ScanFilter> scanFilterList = new ArrayList<>();
       String uuid = scanRequest.getUuid();
-      ParcelUuid parcelUuid = ParcelUuid.fromString(uuid);
+      ParcelUuid parcelUuid = parseUuid(uuid);
 
       scanFilterList.add(
           new ScanFilter.Builder()
@@ -95,10 +101,14 @@ public class Ble implements BleInterface {
       ScanSettings scanSettings =
           new ScanSettings.Builder().setScanMode(getScanMode(scanRequest.getPriority())).build();
       ScanCallback scanCallback = new ScanCallback(parcelUuid, rustCallback);
-      mScanner.startScan(scanFilterList, scanSettings, scanCallback);
-      return new ScanHandle(scanCallback);
+      scanner.startScan(scanFilterList, scanSettings, scanCallback);
+      Log.i(BleFfi.TAG, "Successfully started BLE scan for UUID: " + uuid);
+      return new ScanHandle(scanner, scanCallback);
     } catch (InvalidProtocolBufferException e) {
       Log.e(BleFfi.TAG, "Fail to parse scan request from a byte array serialized by proto.");
+      return null;
+    } catch (Throwable e) {
+      Log.e(BleFfi.TAG, "Uncaught Throwable during startScan: ", e);
       return null;
     }
   }
@@ -106,21 +116,23 @@ public class Ble implements BleInterface {
   // Start BLE advertisement. This is only called by BleFfi, which forwards BLE advertise request
   // from Rust.
   // Returns an implementation of  AdvertiseHandleInterface when succeeded. Otherwise, returns null.
+  @Keep
   @Override
   @RequiresPermission(permission.BLUETOOTH_ADVERTISE)
-  public AdvertiseHandleInterface startAdvertise(byte[] request, long rustCallback) {
-    if (mAdvertiser == null) {
-      Log.e(BleFfi.TAG, "BluetoothLeAdvertiser is null.");
+  public Object startAdvertise(byte[] request, long rustCallback) {
+    BluetoothLeAdvertiser advertiser = mAdapter.getBluetoothLeAdvertiser();
+    if (advertiser == null) {
+      Log.e(BleFfi.TAG, "BluetoothLeAdvertiser is null (Bluetooth adapter off or missing permissions).");
       return null;
     }
     try {
       FfiAdvertiseRequest advertiseRequest = FfiAdvertiseRequest.parseFrom(request);
-      ParcelUuid parcelUuid = ParcelUuid.fromString(advertiseRequest.getUuid());
+      ParcelUuid parcelUuid = parseUuid(advertiseRequest.getUuid());
 
       AdvertiseSettings settings =
           new AdvertiseSettings.Builder()
               .setAdvertiseMode(getAdvertiseMode(advertiseRequest.getPriority()))
-              .setConnectable(true)
+              .setConnectable(advertiseRequest.getIsConnectable())
               .build();
 
       AdvertiseData data =
@@ -129,17 +141,36 @@ public class Ble implements BleInterface {
               .build();
 
       AdvertiseCallback callback = new AdvertiseCallback(rustCallback);
-      mAdvertiser.startAdvertising(settings, data, callback);
-      return new AdvertiseHandle(callback);
+      Log.i(BleFfi.TAG, "Requested BLE advertisement start for UUID: " + advertiseRequest.getUuid());
+      advertiser.startAdvertising(settings, data, callback);
+      Log.i(BleFfi.TAG, "Successfully dispatched BLE advertisement start for UUID: " + advertiseRequest.getUuid());
+      return new AdvertiseHandle(advertiser, callback);
     } catch (InvalidProtocolBufferException e) {
       Log.e(BleFfi.TAG, "Fail to parse advertise request from a byte array serialized by proto.");
+      return null;
+    } catch (Throwable e) {
+      Log.e(BleFfi.TAG, "Uncaught Throwable during startAdvertise: ", e);
       return null;
     }
   }
 
-  private Ble(BluetoothLeScanner scanner, BluetoothLeAdvertiser advertiser) {
-    mScanner = scanner;
-    mAdvertiser = advertiser;
+  private Ble(BluetoothAdapter adapter) {
+    mAdapter = adapter;
+  }
+
+  private ParcelUuid parseUuid(String uuidStr) {
+    if (uuidStr == null) {
+      throw new IllegalArgumentException("UUID string cannot be null");
+    }
+    String cleanUuid = uuidStr.trim();
+    if (cleanUuid.length() == 4) {
+      // 16-bit UUID expansion to standard base Bluetooth UUID
+      cleanUuid = "0000" + cleanUuid + "-0000-1000-8000-00805F9B34FB";
+    } else if (cleanUuid.length() == 8) {
+      // 32-bit UUID expansion to standard base Bluetooth UUID
+      cleanUuid = cleanUuid + "-0000-1000-8000-00805F9B34FB";
+    }
+    return ParcelUuid.fromString(cleanUuid);
   }
 
   private int getScanMode(FfiScanRequest.Priority priority) {
@@ -181,19 +212,17 @@ public class Ble implements BleInterface {
       if (record == null) {
         return;
       }
-      if (record.getServiceUuids() != null && record.getServiceUuids().contains(mUuid)) {
-        byte[] serviceData = record.getServiceData(mUuid);
-        if (serviceData != null) {
-          FfiScanResult ffiScanResult =
-              FfiScanResult.newBuilder()
-                  .setErrorCode(ErrorCode.SCAN_OK)
-                  .setBleAddress(scanResult.getDevice().getAddress())
-                  .setRssi(scanResult.getRssi())
-                  .setScanDataType(ScanDataType.SERVICE_DATA)
-                  .setData(ByteString.copyFrom(serviceData))
-                  .build();
-          mBleFfi.onScanResult(ffiScanResult.toByteArray(), mRustCallback);
-        }
+      byte[] serviceData = record.getServiceData(mUuid);
+      if (serviceData != null) {
+        FfiScanResult ffiScanResult =
+            FfiScanResult.newBuilder()
+                .setErrorCode(ErrorCode.SCAN_OK)
+                .setBleAddress(scanResult.getDevice().getAddress())
+                .setRssi(scanResult.getRssi())
+                .setScanDataType(ScanDataType.SERVICE_DATA)
+                .setData(ByteString.copyFrom(serviceData))
+                .build();
+        mBleFfi.onScanResult(ffiScanResult.toByteArray(), mRustCallback);
       }
     }
 
@@ -209,18 +238,23 @@ public class Ble implements BleInterface {
   }
 
   private class ScanHandle implements ScanHandleInterface {
+    private final BluetoothLeScanner mActiveScanner;
+    private final ScanCallback mCallback;
 
-    public ScanHandle(ScanCallback callback) {
+    public ScanHandle(BluetoothLeScanner scanner, ScanCallback callback) {
+      mActiveScanner = scanner;
       mCallback = callback;
     }
 
     @Override
     @RequiresPermission(permission.BLUETOOTH_SCAN)
     public void stopScan() {
-      mScanner.stopScan(mCallback);
+      try {
+        mActiveScanner.stopScan(mCallback);
+      } catch (Throwable t) {
+        Log.w(BleFfi.TAG, "Failed to stop scan cleanly: ", t);
+      }
     }
-
-    ScanCallback mCallback;
   }
 
   private class AdvertiseCallback extends android.bluetooth.le.AdvertiseCallback {
@@ -231,6 +265,7 @@ public class Ble implements BleInterface {
 
     @Override
     public void onStartSuccess(AdvertiseSettings settingsInEffect) {
+      Log.i(BleFfi.TAG, "BLE advertisement started successfully on radio hardware.");
       FfiAdvertiseResult result =
           FfiAdvertiseResult.newBuilder()
               .setErrorCode(FfiAdvertiseResult.ErrorCode.ADVERTISE_OK)
@@ -240,6 +275,10 @@ public class Ble implements BleInterface {
 
     @Override
     public void onStartFailure(int errorCode) {
+      Log.e(BleFfi.TAG, "BLE advertisement start failed on radio hardware with error code: " + errorCode);
+      if (errorCode == ADVERTISE_FAILED_DATA_TOO_LARGE) {
+        Log.e(BleFfi.TAG, "Payload size exceeds legacy LE advertising limit (31 bytes total including flags). Configure short Server Info or dynamic non-connectable flags.");
+      }
       FfiAdvertiseResult result =
           FfiAdvertiseResult.newBuilder()
               .setErrorCode(FfiAdvertiseResult.ErrorCode.forNumber(errorCode))
@@ -251,22 +290,26 @@ public class Ble implements BleInterface {
   }
 
   private class AdvertiseHandle implements AdvertiseHandleInterface {
+    private final BluetoothLeAdvertiser mActiveAdvertiser;
+    private final AdvertiseCallback mCallback;
 
-    public AdvertiseHandle(AdvertiseCallback callback) {
+    public AdvertiseHandle(BluetoothLeAdvertiser advertiser, AdvertiseCallback callback) {
+      mActiveAdvertiser = advertiser;
       mCallback = callback;
     }
 
     @Override
     @RequiresPermission(permission.BLUETOOTH_ADVERTISE)
     public void stopAdvertise() {
-      mAdvertiser.stopAdvertising(mCallback);
+      try {
+        mActiveAdvertiser.stopAdvertising(mCallback);
+      } catch (Throwable t) {
+        Log.w(BleFfi.TAG, "Failed to stop advertise cleanly: ", t);
+      }
     }
-
-    private final AdvertiseCallback mCallback;
   }
 
   private BleFfi mBleFfi;
-  private final BluetoothLeScanner mScanner;
-  private final BluetoothLeAdvertiser mAdvertiser;
+  private final BluetoothAdapter mAdapter;
   private static Ble sInstance;
 }

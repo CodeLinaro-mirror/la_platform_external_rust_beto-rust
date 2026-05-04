@@ -40,7 +40,7 @@
 //! *   Android
 //! *   Other platforms may be added in the future.
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "jni")))]
 uniffi::setup_scaffolding!();
 
 /// This module provides the core API for interacting with Core IP Network.
@@ -58,7 +58,11 @@ pub type Network = Box<dyn NetworkApi>;
 /// Return a Network instance for a client to use [`NetworkApi`].
 pub fn get() -> Result<Network, NetworkLibError> {
     cfg_if::cfg_if! {
-        if #[cfg(target_os = "android")] {
+        if #[cfg(feature = "jni")] {
+            use crate::platform::android_jni::JniNetwork;
+            let network = JniNetwork::get()?;
+            Ok(Box::new(network))
+        } else if #[cfg(target_os = "android")] {
             use crate::platform::android::AndroidNetwork;
             let network = AndroidNetwork::get()?;
             Ok(Box::new(network))

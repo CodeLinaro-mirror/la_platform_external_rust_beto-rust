@@ -91,7 +91,7 @@ async fn test_outgoing_device_link_update_constraints() {
 
     // 2. Sets connection info. This should automatically trigger the pending connection.
     let tcp_info =
-        ConnectionInfo::Tcp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
+        ConnectionInfo::Udp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
     link.update_connection_info(vec![tcp_info]).await;
 
     // After update_connection_info, it should have automatically connected because it was Pending
@@ -130,7 +130,7 @@ async fn test_outgoing_device_link_bind_signaling_channel() {
 
         // 1. Move to PhysicalLinkEstablished
         let tcp_info =
-            ConnectionInfo::Tcp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
+            ConnectionInfo::Udp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
         link.update_connection_info(vec![tcp_info]).await;
         let _ = link.update_constraints(ConnectionConstraints::LowBandwidth).await;
 
@@ -179,7 +179,7 @@ async fn test_outgoing_device_link_notify_medium_failed() {
 
     // 1. Move to Connected
     let tcp_info =
-        ConnectionInfo::Tcp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
+        ConnectionInfo::Udp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
     link.update_connection_info(vec![tcp_info]).await;
     let _ = link.update_constraints(ConnectionConstraints::LowBandwidth).await;
     let fake_signaling_channel = FakeSignalingChannel::new();
@@ -235,7 +235,7 @@ async fn test_outgoing_device_link_disconnect() {
 
     // 1. Disconnect from PhysicalLinkEstablished
     let tcp_info =
-        ConnectionInfo::Tcp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
+        ConnectionInfo::Udp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
     link.update_connection_info(vec![tcp_info]).await;
     let _ = link.update_constraints(ConnectionConstraints::LowBandwidth).await;
 
@@ -249,7 +249,7 @@ async fn test_outgoing_device_link_disconnect() {
 
     // 2. Disconnect from Connected
     let tcp_info =
-        ConnectionInfo::Tcp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
+        ConnectionInfo::Udp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
     link.update_connection_info(vec![tcp_info]).await;
     let _ = link.update_constraints(ConnectionConstraints::LowBandwidth).await;
     let signaling_channel: Arc<AsyncMutex<Box<dyn SignalingChannel>>> =
@@ -407,7 +407,7 @@ async fn test_outgoing_device_link_migration_to_wifi_lan() {
 
     // 3. Update connection info to include WiFi LAN
     let tcp_info =
-        ConnectionInfo::Tcp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
+        ConnectionInfo::Udp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 };
     link.update_connection_info(vec![tcp_info]).await;
 
     // 4. Verify it migrates to WiFi LAN

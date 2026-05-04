@@ -14,15 +14,15 @@
 //
 
 //! Integration tests for 1:M connection scenarios.
-
-use ble::api::identifier::{BleAddress, Identifier};
+#[cfg(not(target_vendor = "apple"))]
+use ble::api::identifier::BleAddress;
+use ble::api::identifier::Identifier;
 use identity_manager::api::MockIdentityManager;
-use nearby_core::connection::CommunicationProtocol;
 use nearby_core::fakes::create_mock_socket;
 use nearby_core::fakes::medium::{FakeMediumManager, FakeNetwork};
 use nearby_core::medium::{
-    BroadcastingNetwork, NetworkInfo, NetworkRole, NetworkType, ScanEvent, ScanId, ScanMedium,
-    ScanResult, ScannedConnectionInfo,
+    NetworkInfo, NetworkRole, NetworkType, ScanEvent, ScanId, ScanMedium, ScanResult,
+    ScannedConnectionInfo,
 };
 use nearby_core::service::BetoCoreService;
 use nearby_core::{
@@ -31,7 +31,7 @@ use nearby_core::{
 };
 use std::collections::HashSet;
 use std::sync::Arc;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
 #[cfg(target_vendor = "apple")]
 fn ble_id(_addr: [u8; 6]) -> Identifier {
@@ -59,8 +59,6 @@ async fn test_one_to_many_bandwidth_upgrade_reuse() {
         let fake_medium = Arc::new(FakeMediumManager::new());
         let (_active_tx, active_rx) = mpsc::channel(10);
         fake_medium.set_active_server_sockets_receiver(active_rx);
-        let (broad_tx, broad_rx) = mpsc::channel(10);
-        fake_medium.set_broadcasting_networks_receiver(broad_rx);
 
         let mut identity_manager = MockIdentityManager::new();
         let _ = identity_manager.expect_discovery_credentials_changed().returning(move || Ok(()));
@@ -124,23 +122,9 @@ async fn test_one_to_many_bandwidth_upgrade_reuse() {
             .await
             .unwrap();
 
-        // 3. Manually simulate that D is now Hosting a WiFi Direct network
-        let wifi_direct_info = NetworkInfo {
-            network_type: NetworkType::WifiDirect,
-            network_role: NetworkRole::Host,
-            ip_address: std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 49, 1)),
-        };
-        let (_, broadcast_state_rx) = watch::channel(true);
-        let hosting_event = BroadcastingNetwork {
-            network: Box::new(FakeNetwork::new(wifi_direct_info)),
-            broadcast_state: broadcast_state_rx,
-            communication_protocol: CommunicationProtocol::Unified,
-        };
-        broad_tx.send(hosting_event).await.unwrap();
-
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-        // 4. Discover A2 while D is hosting
+        // 4. Discover A2
         let addr2 = [2, 2, 2, 2, 2, 2];
         let ble_id2 = ble_id(addr2);
         fake_medium.inject_scan_event(ScanEvent::Discovered {

@@ -58,7 +58,7 @@ rust_defaults {
         "-C",
         "opt-level=z",
         "-C",
-        "lto=true",
+        "lto=off",
         "-C",
         "panic=abort",
         "-C",

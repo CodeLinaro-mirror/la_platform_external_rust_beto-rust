@@ -131,7 +131,7 @@ async fn test_up_protocol_multiplexing_and_file_transfer() {
     let server_socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let server_addr = server_socket.local_addr().unwrap();
     let mut server = server_proto
-        .setup_server_through_socket(ServerSocket::Udp(server_socket))
+        .setup_server_through_socket(ServerSocket::Udp(Arc::new(server_socket)))
         .await
         .expect("Failed to setup server");
     let mut incoming_connections =
@@ -583,7 +583,7 @@ async fn test_up_protocol_migration_ble_to_wifi() {
         let udp_socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let server_addr = udp_socket.local_addr().unwrap();
         let _server2 = server_proto
-            .setup_server_through_socket(ServerSocket::Udp(udp_socket))
+            .setup_server_through_socket(ServerSocket::Udp(Arc::new(udp_socket)))
             .await
             .expect("Failed to setup server 2");
         // We don't need to listen to incoming_connections2 because reconnection uses the existing session registry

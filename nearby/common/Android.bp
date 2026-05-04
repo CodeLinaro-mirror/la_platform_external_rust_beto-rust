@@ -22,6 +22,10 @@ rust_library_rlib {
     crate_name: "common",
     defaults: ["beto_rust_defaults"],
     host_supported: false,
+    apex_available: [
+        "com.android.bettertogether",
+    ],
+    min_sdk_version: "apex_inherit",
     srcs: ["src/lib.rs"],
     rustlibs: [
         "libcredential_proto",

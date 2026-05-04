@@ -30,7 +30,7 @@ pub(crate) struct TransportFactoryImpl {
     #[allow(unused)]
     http3_server: Option<Arc<dyn http3::v2::Http3Server>>,
     #[allow(unused)]
-    #[cfg(not(feature = "blaze"))]
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     coap_server: Option<Arc<dyn up_coap::CoapServer>>,
 }
 
@@ -38,7 +38,7 @@ impl TransportFactoryImpl {
     pub(crate) fn new() -> Self {
         Self {
             http3_server: None,
-            #[cfg(not(feature = "blaze"))]
+            #[cfg(not(any(feature = "blaze", feature = "soong")))]
             coap_server: None,
         }
     }
@@ -56,11 +56,10 @@ impl TransportFactory for TransportFactoryImpl {
 
     async fn setup_transport_server(
         &self,
-        _server_socket: ServerSocket,
+        _server_sockets: Vec<ServerSocket>,
     ) -> Result<(), DeviceToDeviceError> {
         todo!()
     }
-
     async fn next_server_peer_connection_event(&self) -> Option<PeerConnectionEvent> {
         todo!()
     }

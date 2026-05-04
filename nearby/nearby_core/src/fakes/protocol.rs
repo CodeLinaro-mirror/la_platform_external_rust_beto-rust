@@ -13,7 +13,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::connection::CommunicationProtocol;
 use crate::connection::{
     AuthenticatedRelationship, BwmNegotiationEvent, ChannelCloseSource, ClientConnectionMethod,
     CommunicationProtocolImpl, ConnectionError, DeviceLinkStatus, IncomingTransferEvent,
@@ -166,31 +165,28 @@ impl MockCommunicationProtocolImpl {
 
 #[async_trait]
 impl CommunicationProtocolImpl for MockCommunicationProtocolImpl {
-    fn communication_protocol(&self) -> CommunicationProtocol {
-        CommunicationProtocol::Unified
-    }
     async fn setup_server_through_socket(
         &self,
-        _s: ServerSocket,
+        _server_socket: ServerSocket,
     ) -> Result<Box<dyn Server>, ProtocolImplError> {
         unimplemented!()
     }
     async fn setup_server_by_network(
         &self,
-        _n: Arc<AsyncMutex<Box<dyn Network>>>,
+        _network: Arc<AsyncMutex<Box<dyn Network>>>,
     ) -> Result<Box<dyn Server>, ProtocolImplError> {
         unimplemented!()
     }
     async fn connect(
         &self,
-        d: DiscoveryProtocol,
-        _m: ClientConnectionMethod,
-        _h: Option<Vec<u8>>,
-        _a: Option<IdentityHandle>,
+        discovery_protocol: DiscoveryProtocol,
+        _client_connection_method: ClientConnectionMethod,
+        _handshake_data: Option<Vec<u8>>,
+        _identity_handle: Option<IdentityHandle>,
     ) -> Result<(Box<dyn ServiceConnection>, ProtocolAuthenticationResult), ProtocolImplError> {
         let (signaling, _) = MockSignalingChannel::new(self.shared.clone());
         let sc = MockServiceConnection {
-            protocol: d,
+            protocol: discovery_protocol,
             signaling_channel: Arc::new(AsyncMutex::new(Box::new(signaling))),
             shared: self.shared.clone(),
         };
@@ -216,7 +212,7 @@ impl MockCommunicationProtocolImplCreator {
 impl crate::connection::endpoint::channel_manager::CommunicationProtocolImplCreator
     for MockCommunicationProtocolImplCreator
 {
-    fn create(_c: CommunicationProtocol, _i: Arc<dyn Codec>) -> Box<dyn CommunicationProtocolImpl> {
+    fn create(_i: Arc<dyn Codec>) -> Box<dyn CommunicationProtocolImpl> {
         let shared = GLOBAL_MOCK_STATE.lock().unwrap().clone().expect("Global mock state not set");
         Box::new(MockCommunicationProtocolImpl { shared })
     }

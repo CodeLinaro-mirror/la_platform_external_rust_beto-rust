@@ -21,6 +21,10 @@ rust_library_rlib {
     name: "libldt",
     crate_name: "ldt",
     defaults: ["beto_rust_defaults"],
+    apex_available: [
+        "com.android.bettertogether",
+    ],
+    min_sdk_version: "apex_inherit",
     srcs: ["src/lib.rs"],
     rustlibs: [
         "libcrypto_provider",

@@ -14,7 +14,7 @@
 
 load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_shared_library")
-load("//third_party/beto_core/nearby/uniffi_bindgen:uniffi.bzl", "uniffi_kotlin_android_bindings", "uniffi_kotlin_bindings")
+load("//third_party/beto_core/nearby/uniffi_bindgen:uniffi.bzl", "uniffi_kotlin_android_bindings", "uniffi_kotlin_bindings", "uniffi_ios_bindings")
 
 package(
     default_applicable_licenses = ["//third_party/beto_core:license"],
@@ -79,6 +79,7 @@ rust_library(
             "//third_party/beto_core/nearby/medium/ble",
             "//third_party/beto_core/nearby/medium/ip_network",
             "//third_party/beto_core/nearby/medium/mdns",
+            "//third_party/beto_core/nearby/medium/wifi_aware",
             "//third_party/beto_core/nearby/medium/wifi_direct",
             "//third_party/rust/android_logger/v0_13:android_logger",
             "//third_party/rust/jni/v0_21:jni",
@@ -145,6 +146,7 @@ rust_shared_library(
             "//third_party/beto_core/nearby/medium/ble",
             "//third_party/beto_core/nearby/medium/ip_network",
             "//third_party/beto_core/nearby/medium/mdns",
+            "//third_party/beto_core/nearby/medium/wifi_aware",
             "//third_party/beto_core/nearby/medium/wifi_direct",
             "//third_party/rust/android_logger/v0_13:android_logger",
             "//third_party/rust/jni/v0_21:jni",
@@ -161,6 +163,7 @@ uniffi_kotlin_android_bindings(
         "betocore": "com.google.android.gms.nearby.betocore.ffi",
         "ble": "com.google.android.gms.nearby.medium.ble.ffi",
         "mdns": "com.google.android.gms.nearby.medium.mdns.ffi",
+        "wifi_aware": "com.google.android.gms.nearby.medium.wifiaware.ffi",
         "wifi_direct": "com.google.android.gms.nearby.medium.wifidirect.ffi",
         "ip_network": "com.google.android.gms.nearby.medium.ipnetwork.ffi",
         "wifi_utilities": "com.google.android.gms.nearby.medium.wifiutilities.ffi",
@@ -197,4 +200,13 @@ check_dependencies(
         "noandroid",
         "notap",
     ],
+)
+
+uniffi_ios_bindings(
+    name = "betocore_ios",
+    framework_deps = [],
+    lib_name = "betocore",
+    library = ":betocore_lib",
+    module_name = "betocoreFFI",
+    visibility = ["//third_party/cross_device_sdk:__subpackages__"],
 )

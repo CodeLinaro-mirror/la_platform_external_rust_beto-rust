@@ -227,7 +227,7 @@ impl OutgoingDeviceLink for OutgoingDeviceLinkImpl {
         let has_mdns_connection_info = inner
             .connection_info_list
             .iter()
-            .any(|info| matches!(info, ConnectionInfo::Tcp { .. } | ConnectionInfo::Udp { .. }));
+            .any(|info| matches!(info, ConnectionInfo::Udp { .. }));
 
         match original_state {
             InternalState::None => {
@@ -398,16 +398,6 @@ impl DeviceLinkInner {
         inner: Arc<AsyncMutex<DeviceLinkInner>>,
     ) -> ConnectionResolution {
         match &connection_info {
-            ConnectionInfo::Tcp { ip_addr, port } => {
-                let server_socket_addr = SocketAddr::new(*ip_addr, *port);
-                ConnectionResolution::Ready {
-                    medium: connection_info.medium(),
-                    client_connection_info: ClientConnectionInfo::ServerInfo(ServerInfo::Tcp {
-                        server_socket_addr,
-                        local_ip_addr: None,
-                    }),
-                }
-            }
             ConnectionInfo::Udp { ip_addr, port } => {
                 let server_socket_addr = SocketAddr::new(*ip_addr, *port);
                 ConnectionResolution::Ready {
@@ -635,9 +625,10 @@ impl DeviceLinkInner {
             MigratingProcess::ConnectDirectly { connecting_context } => {
                 if connecting_context.targeted_medium.meet_constraints(connection_constraints)
                     && (connecting_context.targeted_medium.high_bandwidth()
-                        || !self.connection_info_list.iter().any(|info| {
-                            matches!(info, ConnectionInfo::Udp { .. } | ConnectionInfo::Tcp { .. })
-                        }))
+                        || !self
+                            .connection_info_list
+                            .iter()
+                            .any(|info| matches!(info, ConnectionInfo::Udp { .. })))
                 {
                     // Keep the migration process.
                     InternalState::Connected {

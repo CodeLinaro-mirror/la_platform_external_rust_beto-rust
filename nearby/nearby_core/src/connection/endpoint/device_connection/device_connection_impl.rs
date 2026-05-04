@@ -389,10 +389,6 @@ impl<ODL: OutgoingDeviceLink, IDL: IncomingDeviceLink> DeviceConnectionImpl<ODL,
                                         ClientConnectionInfo::ServerInfo(ServerInfo::Udp {
                                             server_socket_addr,
                                             ..
-                                        })
-                                        | ClientConnectionInfo::ServerInfo(ServerInfo::Tcp {
-                                            server_socket_addr,
-                                            ..
                                         }) => Some(server_socket_addr.ip()),
                                         _ => None,
                                     };

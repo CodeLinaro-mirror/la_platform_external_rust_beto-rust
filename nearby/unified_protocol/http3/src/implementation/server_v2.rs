@@ -15,8 +15,12 @@
 //
 
 use super::connection::{ConnectionState, QuicheHttp3Connection};
-#[cfg(any(feature = "blaze", feature = "soong"))]
+
+#[cfg(feature = "soong")]
 use super::test_certs::{TEST_SERVER_CERT, TEST_SERVER_KEY};
+#[cfg(feature = "soong")]
+use std::io::Write;
+
 use super::{
     MAX_CONCURRENT_STREAM_SIZE, QUICHE_IDLE_TIMEOUT_MS, QUICHE_MAX_INCOMING_BUFFER_SIZE,
     QUICHE_UDP_PAYLOAD_SIZE, STREAM_CHUNK_SIZE, UDP_RECV_BUFFER_SIZE,
@@ -32,8 +36,6 @@ use async_trait::async_trait;
 use log::{debug, error, info, trace, warn};
 use std::collections::{hash_map, HashMap, VecDeque};
 use std::future;
-#[cfg(any(feature = "blaze", feature = "soong"))]
-use std::io::Write;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
@@ -73,7 +75,15 @@ fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, H
         quiche::Config::with_boring_ssl_ctx_builder(quiche::PROTOCOL_VERSION, builder)?
     };
 
-    #[cfg(any(feature = "blaze", feature = "soong"))]
+    #[cfg(feature = "blaze")]
+    let mut quiche_config = {
+        // TODO: Switch to use bssl-tls in the future when it is ready.
+        let mut quiche_config = quiche::Config::new(quiche::PROTOCOL_VERSION)?;
+        super::auth::configure_ssl_builder_for_auth(&mut quiche_config, auth_mode, true)?;
+        quiche_config
+    };
+
+    #[cfg(feature = "soong")]
     let mut quiche_config =
         {
             // TODO: support quiche + 1p boringssl integration

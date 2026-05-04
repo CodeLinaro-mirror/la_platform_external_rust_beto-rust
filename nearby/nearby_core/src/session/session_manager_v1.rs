@@ -21,12 +21,13 @@
 #![allow(dead_code)]
 
 use crate::api::{
-    AuthenticationResult, ClientSessionId, CoapRequest, CoapResponse, DeviceInfo,
-    DeviceToDeviceError, FormFactor, HighBandwidthClientSession, HttpRequest, HttpResponse,
-    OptimizationProfile, PinCompareHandler, ServerAuthenticationResult, ServerSession,
-    ServerSessionEvent, ServiceId as ServiceIdV2, Session, SessionConfig,
-    SmallMessageClientSession, VisibilityScope, WebTransportSession,
+    AuthenticationResult, ClientSessionId, DeviceInfo, DeviceToDeviceError, FormFactor,
+    HighBandwidthClientSession, HttpRequest, HttpResponse, OptimizationProfile, PinCompareHandler,
+    ServerAuthenticationResult, ServerSession, ServerSessionEvent, ServiceId as ServiceIdV2,
+    Session, SessionConfig, SmallMessageClientSession, VisibilityScope, WebTransportSession,
 };
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
+use crate::api::{CoapRequest, CoapResponse};
 use crate::connection::ConnectionManager;
 use crate::discovery::{DeviceUniqueId, IdentityHandle};
 use crate::session::SessionManagerV1;
@@ -323,6 +324,7 @@ impl Session for ClientSessionImpl {}
 
 #[async_trait]
 impl SmallMessageClientSession for ClientSessionImpl {
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     async fn send_request(
         &self,
         _request: CoapRequest,
@@ -357,6 +359,7 @@ impl HighBandwidthClientSession for ClientSessionImpl {
         Err(DeviceToDeviceError::DiscoveryFailure("Not implemented".into()))
     }
 
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     async fn split_small_message_session(
         &self,
     ) -> Result<Box<dyn SmallMessageClientSession>, DeviceToDeviceError> {

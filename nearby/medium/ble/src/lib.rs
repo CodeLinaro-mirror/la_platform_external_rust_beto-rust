@@ -41,7 +41,7 @@
 //! * Windows (Windows Bluetooth APIs)
 //!
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "jni")))]
 uniffi::setup_scaffolding!();
 
 use crate::api::{BleApi, BleLibError};
@@ -75,8 +75,16 @@ pub fn get(request_timeout: Duration) -> Result<Ble, BleLibError> {
             let ble = BleImpl::get(request_timeout)?;
             Ok(Box::new(ble))
         } else if #[cfg(target_os = "android")] {
-            let ble = crate::platform::android::AndroidBle::get(request_timeout)?;
-            Ok(Box::new(ble))
+            cfg_if::cfg_if! {
+                if #[cfg(feature = "jni")] {
+                    use crate::platform::android_jni::JniBle as BleImpl;
+                    let ble = BleImpl::get(request_timeout)?;
+                    Ok(Box::new(ble))
+                } else {
+                    let ble = crate::platform::android::AndroidBle::get(request_timeout)?;
+                    Ok(Box::new(ble))
+                }
+            }
         } else {
             Err(BleLibError::BleUnsupported)
         }

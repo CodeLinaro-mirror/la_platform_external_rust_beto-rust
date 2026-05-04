@@ -25,6 +25,8 @@ load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust
 load("//tools/build_defs/build_test:build_test.bzl", "build_test")
 load("//tools/build_defs/go:go_binary.bzl", "go_binary")
 
+package(default_applicable_licenses = ["//third_party/beto_core:license"])
+
 vardef(
     "ARTIFACT_PATH",
     "/x20/teams/nearby/rustlib-builds/qa/latest/ldt_np_adv_ffi.lib",

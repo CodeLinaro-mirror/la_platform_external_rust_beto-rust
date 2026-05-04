@@ -21,11 +21,12 @@
 //
 
 use crate::api::{
-    AttestationProfile, AuthenticationPolicy, CoapCode, CoapRequest, CoapResponse,
-    CoapResponseCode, DeviceInfo, DiscoveryConfig, HttpMethod, HttpRequest, HttpResponse,
-    LengthEncoding, PinComparison, RecvStream, SendStream, ServiceConfig, ServiceId, SessionConfig,
-    StatusCode, VisibilityScope,
+    AttestationProfile, AuthenticationPolicy, DeviceInfo, DiscoveryConfig, HttpMethod, HttpRequest,
+    HttpResponse, LengthEncoding, PinComparison, RecvStream, SendStream, ServiceConfig, ServiceId,
+    SessionConfig, StatusCode, VisibilityScope,
 };
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
+use crate::api::{CoapCode, CoapRequest, CoapResponse, CoapResponseCode};
 use tokio::io::{AsyncRead, AsyncWrite};
 use unified_protocol_common::FormFactor;
 
@@ -82,7 +83,7 @@ fn test_session_config_new() {
 
     assert!(config.expect_concurrent_sessions());
     assert_eq!(config.unsecured_metadata(), Some(metadata.as_slice()));
-    assert_eq!(config.authorization_policy(), Some(policy));
+    assert_eq!(config.authentication_policy(), Some(policy));
 }
 
 #[test]
@@ -91,7 +92,7 @@ fn test_session_config_defaults() {
 
     assert!(!config.expect_concurrent_sessions());
     assert!(config.unsecured_metadata().is_none());
-    assert!(config.authorization_policy().is_none());
+    assert!(config.authentication_policy().is_none());
 }
 
 #[test]
@@ -168,6 +169,7 @@ fn test_http_response_builder_defaults() {
     assert!(response.body().is_none());
 }
 
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 #[test]
 fn test_coap_code() {
     assert_eq!(CoapCode::Get as i32, 1);
@@ -176,6 +178,7 @@ fn test_coap_code() {
     assert_eq!(CoapCode::Delete as i32, 4);
 }
 
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 #[test]
 fn test_coap_response_code() {
     assert_eq!(CoapResponseCode::Success as i32, 69);
@@ -183,6 +186,7 @@ fn test_coap_response_code() {
     assert_eq!(CoapResponseCode::NotFound as i32, 132);
 }
 
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 #[test]
 fn test_coap_request() {
     let payload = vec![1, 2, 3];
@@ -193,6 +197,7 @@ fn test_coap_request() {
     assert_eq!(request.payload(), Some(payload.as_slice()));
 }
 
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 #[test]
 fn test_coap_response() {
     let payload = vec![4, 5, 6];
@@ -202,6 +207,7 @@ fn test_coap_response() {
     assert_eq!(response.payload(), Some(payload.as_slice()));
 }
 
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 #[test]
 fn test_coap_response_default() {
     let response = CoapResponse::default();

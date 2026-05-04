@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use thiserror::Error;
 use tokio::io::{AsyncRead, ReadBuf};
-use tokio::net::UdpSocket;
+use unified_protocol_common::UdpSocket;
 
 /// A trait for sending UDP packets.
 #[async_trait]
@@ -49,17 +49,14 @@ pub trait PacketReceiver: Send + Sync {
 }
 
 #[async_trait]
-impl PacketSender for Arc<UdpSocket> {
+impl PacketSender for Arc<dyn UdpSocket> {
     async fn send_to(&self, buf: &[u8], target: SocketAddr) -> std::io::Result<usize> {
-        match self.peer_addr() {
-            Ok(peer_addr) if peer_addr == target => self.send(buf).await,
-            _ => self.as_ref().send_to(buf, target).await,
-        }
+        self.as_ref().send_to(buf, target).await
     }
 }
 
 #[async_trait]
-impl PacketReceiver for Arc<UdpSocket> {
+impl PacketReceiver for Arc<dyn UdpSocket> {
     async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
         self.as_ref().recv_from(buf).await
     }

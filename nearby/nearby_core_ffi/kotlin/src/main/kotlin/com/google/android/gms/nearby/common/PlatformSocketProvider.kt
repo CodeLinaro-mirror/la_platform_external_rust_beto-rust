@@ -24,17 +24,15 @@
 
 package com.google.android.gms.nearby.common
 
-import android.os.ParcelFileDescriptor
-
 /** Platform-specific interface for socket operations for NearbyCore. */
-interface PlatformSocket {
+interface PlatformSocketProvider {
   /**
    * Binds a UDP socket to the given address.
    *
    * @param addr The address to bind the socket to.
    * @return The socket file descriptor.
    */
-  fun bindUdpSocket(addr: String): ParcelFileDescriptor?
+  fun bindUdpSocket(addr: String): PlatformUdpSocket?
 
   /**
    * Binds a UDP socket to the given local address and connects it to the given remote address.
@@ -43,5 +41,5 @@ interface PlatformSocket {
    * @param remoteAddr The remote address to connect the socket to.
    * @return The socket file descriptor.
    */
-  fun bindAndConnectUdpSocket(localAddr: String, remoteAddr: String): ParcelFileDescriptor?
+  fun bindAndConnectUdpSocket(localAddr: String, remoteAddr: String): PlatformUdpSocket?
 }

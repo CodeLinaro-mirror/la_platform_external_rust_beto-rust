@@ -405,10 +405,6 @@ impl DeviceStateTracker {
                             .push(ConnectionInfo::BleGatt { identifier: *identifier });
                     }
                 }
-                ScannedConnectionInfo::MdnsTcp { ip_addr, port } => {
-                    connection_info_list
-                        .push(ConnectionInfo::Tcp { ip_addr: *ip_addr, port: *port });
-                }
                 ScannedConnectionInfo::MdnsUdp { ip_addr, port } => {
                     connection_info_list
                         .push(ConnectionInfo::Udp { ip_addr: *ip_addr, port: *port });

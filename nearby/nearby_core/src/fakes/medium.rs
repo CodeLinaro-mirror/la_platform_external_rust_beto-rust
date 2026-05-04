@@ -16,13 +16,12 @@
 // limitations under the License.
 //
 //
-use crate::connection::CommunicationProtocol;
 use crate::medium::{
-    BroadcastMedium, BroadcastMediumRequest, BroadcastPriority, BroadcastingActiveSockets,
-    BroadcastingNetwork, ConnectionServerId, ConnectionServerInfo, ConnectionServerType,
-    MediumCapability, MediumConnectionRequest, MediumError, MediumManager, MediumManagerExt,
-    MediumScanPriority, Network, NetworkClientConfig, NetworkHostConfig, NetworkInfo, NetworkRole,
-    NetworkType, PhysicalSocket, ScanEvent, ScanMedium,
+    BroadcastMedium, BroadcastMediumRequest, BroadcastPriority, ConnectionServerId,
+    ConnectionServerInfo, ConnectionServerType, IncomingConnectionListener, MediumCapability,
+    MediumConnectionRequest, MediumError, MediumManager, MediumManagerExt, MediumScanPriority,
+    Network, NetworkClientConfig, NetworkHostConfig, NetworkInfo, NetworkRole, NetworkType,
+    PhysicalSocket, ScanEvent, ScanMedium,
 };
 use crate::{AlreadySubscribed, UserResolvableError};
 use async_trait::async_trait;
@@ -46,8 +45,7 @@ struct FakeMediumManagerInner {
     join_network_results: Vec<Result<Box<dyn Network>, MediumError>>,
     discovered_devices_tx: mpsc::Sender<ScanEvent>,
     hosted_networks: Vec<NetworkInfo>,
-    broadcasting_networks_receiver: Option<mpsc::Receiver<BroadcastingNetwork>>,
-    active_server_sockets_receiver: Option<mpsc::Receiver<BroadcastingActiveSockets>>,
+    active_server_sockets_receiver: Option<mpsc::Receiver<Box<dyn IncomingConnectionListener>>>,
     connect_gate: Option<oneshot::Receiver<()>>,
     select_optimal_wifi_frequency_results: Vec<Result<u32, MediumError>>,
     available_wifi_mediums: Vec<NetworkType>,
@@ -57,35 +55,16 @@ struct FakeMediumManagerInner {
 }
 #[derive(Debug, Clone)]
 pub enum MediumManagerFuncCall {
-    UpdateBroadcast {
-        priority: BroadcastPriority,
-        requests: Vec<BroadcastMediumRequest>,
-    },
-    UpdateConnectionServer {
-        server_configs: HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>,
-    },
-    UpdateScan {
-        priority: MediumScanPriority,
-        mediums: HashSet<ScanMedium>,
-    },
-    StartMdnsDiscovery {
-        request: MdnsDiscoveryRequest,
-    },
+    UpdateBroadcast { priority: BroadcastPriority, requests: Vec<BroadcastMediumRequest> },
+    UpdateConnectionServer { server_configs: HashMap<ConnectionServerId, ConnectionServerType> },
+    UpdateScan { priority: MediumScanPriority, mediums: HashSet<ScanMedium> },
+    StartMdnsDiscovery { request: MdnsDiscoveryRequest },
     StopMdnsDiscovery,
-    StartMdnsRegistration {
-        request: MdnsRegistrationRequest,
-    },
+    StartMdnsRegistration { request: MdnsRegistrationRequest },
     StopMdnsRegistration,
-    Connect {
-        connection_request: MediumConnectionRequest,
-    },
-    HostNetwork {
-        config: NetworkHostConfig,
-    },
-    JoinNetwork {
-        config: NetworkClientConfig,
-    },
-    BroadcastingNetworks,
+    Connect { connection_request: MediumConnectionRequest },
+    HostNetwork { config: NetworkHostConfig },
+    JoinNetwork { config: NetworkClientConfig },
     ActiveServerSocket,
 }
 #[derive(Clone)]
@@ -107,7 +86,6 @@ impl FakeMediumManager {
                 join_network_results: vec![],
                 discovered_devices_tx: tx,
                 hosted_networks: vec![],
-                broadcasting_networks_receiver: None,
                 active_server_sockets_receiver: None,
                 connect_gate: None,
                 select_optimal_wifi_frequency_results: vec![],
@@ -134,7 +112,6 @@ impl FakeMediumManager {
             self.discovered_devices_rx.try_lock().expect("Reset called while scanning?");
         *rx_lock = rx;
         inner.hosted_networks.clear();
-        inner.broadcasting_networks_receiver = None;
         inner.active_server_sockets_receiver = None;
         inner.connect_gate = None;
         inner.select_optimal_wifi_frequency_results.clear();
@@ -185,12 +162,9 @@ impl FakeMediumManager {
     pub fn set_join_network_result(&self, result: Result<Box<dyn Network>, MediumError>) {
         self.inner.lock().unwrap().join_network_results.push(result);
     }
-    pub fn set_broadcasting_networks_receiver(&self, rx: mpsc::Receiver<BroadcastingNetwork>) {
-        self.inner.lock().unwrap().broadcasting_networks_receiver = Some(rx);
-    }
     pub fn set_active_server_sockets_receiver(
         &self,
-        rx: mpsc::Receiver<BroadcastingActiveSockets>,
+        rx: mpsc::Receiver<Box<dyn IncomingConnectionListener>>,
     ) {
         self.inner.lock().unwrap().active_server_sockets_receiver = Some(rx);
     }
@@ -229,7 +203,7 @@ impl MediumManager for FakeMediumManager {
     }
     async fn update_connection_server(
         &self,
-        server_configs: HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>,
+        server_configs: HashMap<ConnectionServerId, ConnectionServerType>,
     ) -> Result<HashMap<ConnectionServerId, ConnectionServerInfo>, MediumError> {
         self.inner
             .lock()
@@ -329,22 +303,9 @@ impl MediumManager for FakeMediumManager {
             .pop()
             .expect("FakeMediumManager::join_network called but no result configured")
     }
-    fn broadcasting_networks(
-        &self,
-    ) -> Result<mpsc::Receiver<BroadcastingNetwork>, AlreadySubscribed> {
-        let mut inner = self.inner.lock().unwrap();
-        inner.last_func_calls.push(MediumManagerFuncCall::BroadcastingNetworks);
-        if let Some(rx) = inner.broadcasting_networks_receiver.take() {
-            Ok(rx)
-        } else {
-            // Return a dummy receiver to avoid panic if not configured
-            let (_, rx) = mpsc::channel(1);
-            Ok(rx)
-        }
-    }
     fn active_server_sockets(
         &self,
-    ) -> Result<mpsc::Receiver<BroadcastingActiveSockets>, AlreadySubscribed> {
+    ) -> Result<mpsc::Receiver<Box<dyn IncomingConnectionListener>>, AlreadySubscribed> {
         let mut inner = self.inner.lock().unwrap();
         inner.last_func_calls.push(MediumManagerFuncCall::ActiveServerSocket);
         if let Some(rx) = inner.active_server_sockets_receiver.take() {

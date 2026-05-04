@@ -45,10 +45,10 @@ pub(super) trait TransportFactory: Send + Sync {
         client_socket: crate::session::data_link::ClientSocket,
     ) -> Result<Box<dyn ClientPeerTransport>, DeviceToDeviceError>;
 
-    /// Sets up and binds a transport server listener for incoming connections on a given server socket.
+    /// Sets up and binds transport server listeners for incoming connections on the given server sockets.
     async fn setup_transport_server(
         &self,
-        server_socket: ServerSocket,
+        server_sockets: Vec<ServerSocket>,
     ) -> Result<(), DeviceToDeviceError>;
 
     /// Yields the next server-side peer connection event across any supported medium or server socket.
@@ -71,7 +71,7 @@ pub(super) trait ClientPeerTransport: Send + Sync {
     ) -> Result<(), DeviceToDeviceError>;
 
     /// Sends a CoAP request message to the peer.
-    #[cfg(not(feature = "blaze"))]
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     async fn send_coap_request(
         &self,
         request: crate::api::CoapRequest,

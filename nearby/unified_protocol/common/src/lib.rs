@@ -26,7 +26,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use tokio::net::{TcpListener, UdpSocket};
+
 pub use up_adv::shared_data::FormFactor;
 use uuid::Uuid;
 
@@ -136,21 +136,60 @@ pub enum AuthMode {
     Unauthenticated,
 }
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+/// Interface for UDP socket operations.
+#[async_trait]
+pub trait UdpSocket: Send + Sync + std::fmt::Debug {
+    /// Sends data to the given address.
+    async fn send_to(&self, buf: &[u8], target: SocketAddr) -> io::Result<usize>;
+    /// Receives data from the socket.
+    async fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)>;
+    /// Returns the local address of the socket.
+    fn local_addr(&self) -> io::Result<SocketAddr>;
+    /// Returns the remote peer address of the socket.
+    fn peer_addr(&self) -> io::Result<SocketAddr>;
+}
+
+#[async_trait]
+impl UdpSocket for tokio::net::UdpSocket {
+    async fn send_to(&self, buf: &[u8], target: SocketAddr) -> io::Result<usize> {
+        if self.peer_addr().is_ok() {
+            self.send(buf).await
+        } else {
+            self.send_to(buf, target).await
+        }
+    }
+
+    async fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        if let Ok(peer_addr) = self.peer_addr() {
+            let n = self.recv(buf).await?;
+            Ok((n, peer_addr))
+        } else {
+            self.recv_from(buf).await
+        }
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.local_addr()
+    }
+
+    fn peer_addr(&self) -> io::Result<SocketAddr> {
+        self.peer_addr()
+    }
+}
 
 /// Interface for network IO operations to allow decoupling socket creation.
 #[async_trait]
 pub trait NetworkIO: Send + Sync {
     /// Binds a UDP socket to the specified address.
-    async fn bind_udp_socket(&self, addr: SocketAddr) -> Result<UdpSocket, io::Error>;
+    async fn bind_udp_socket(&self, addr: SocketAddr) -> Result<Arc<dyn UdpSocket>, io::Error>;
     /// Binds a UDP socket to the local address and connects it to the remote address.
     async fn bind_and_connect(
         &self,
         local_addr: SocketAddr,
         remote_addr: SocketAddr,
-    ) -> Result<UdpSocket, io::Error>;
-    /// Binds a TCP listener to the specified address.
-    async fn bind_tcp_listener(&self, addr: SocketAddr) -> Result<TcpListener, io::Error>;
+    ) -> Result<Arc<dyn UdpSocket>, io::Error>;
 }
 
 /// Default implementation of NetworkIO using standard tokio network types.
@@ -158,22 +197,19 @@ pub struct DefaultNetworkIO {}
 
 #[async_trait]
 impl NetworkIO for DefaultNetworkIO {
-    async fn bind_udp_socket(&self, addr: SocketAddr) -> Result<UdpSocket, io::Error> {
-        UdpSocket::bind(addr).await
+    async fn bind_udp_socket(&self, addr: SocketAddr) -> Result<Arc<dyn UdpSocket>, io::Error> {
+        let socket = tokio::net::UdpSocket::bind(addr).await?;
+        Ok(Arc::new(socket))
     }
 
     async fn bind_and_connect(
         &self,
         local_addr: SocketAddr,
         remote_addr: SocketAddr,
-    ) -> Result<UdpSocket, io::Error> {
-        let socket = UdpSocket::bind(local_addr).await?;
+    ) -> Result<Arc<dyn UdpSocket>, io::Error> {
+        let socket = tokio::net::UdpSocket::bind(local_addr).await?;
         socket.connect(remote_addr).await?;
-        Ok(socket)
-    }
-
-    async fn bind_tcp_listener(&self, addr: SocketAddr) -> Result<TcpListener, io::Error> {
-        TcpListener::bind(addr).await
+        Ok(Arc::new(socket))
     }
 }
 

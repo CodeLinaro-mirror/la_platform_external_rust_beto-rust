@@ -79,6 +79,14 @@ public class BleTest implements BleFfiTest.BleFfiTestCallback {
     return mBleFfiTest.startAdvertise(request.toByteArray());
   }
 
+  public long startL2capServer() {
+    return mBleFfiTest.startL2capServer();
+  }
+
+  public void stopL2capServer(long handle) {
+    mBleFfiTest.stopL2capServer(handle);
+  }
+
   public void stopAdvertise(long handle) {
     mBleFfiTest.stopAdvertise(handle);
   }

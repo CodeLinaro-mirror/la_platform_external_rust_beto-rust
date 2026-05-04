@@ -19,6 +19,8 @@
 
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test", "rust_test_suite")
 
+package(default_applicable_licenses = ["//third_party/beto_core:license"])
+
 rust_library(
     name = "xts_aes",
     srcs = glob(

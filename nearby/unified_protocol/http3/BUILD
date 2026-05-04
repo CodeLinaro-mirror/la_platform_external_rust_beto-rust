@@ -35,6 +35,7 @@ rust_library(
     ],
     deps = [
         "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
+        "//third_party/openssl:bssl_sys",
         "//third_party/rust/log/v0_4:log",
         "//third_party/rust/quiche/v0_24:quiche",
         "//third_party/rust/rand/v0_8:rand",
@@ -58,6 +59,7 @@ rust_test(
     ],
     deps = [
         "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
+        "//third_party/openssl:bssl_sys",
         "//third_party/rust/log/v0_4:log",
         "//third_party/rust/quiche/v0_24:quiche",
         "//third_party/rust/rand/v0_8:rand",

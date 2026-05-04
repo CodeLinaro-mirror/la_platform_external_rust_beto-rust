@@ -21,7 +21,10 @@
 //
 
 cfg_if::cfg_if! {
-    if #[cfg(target_os = "android")] {
+    if #[cfg(feature = "jni")] {
+        /// JNI-related definitions.
+        pub mod android_jni;
+    } else if #[cfg(target_os = "android")] {
         /// Android-related definitions.
         pub mod android;
     }

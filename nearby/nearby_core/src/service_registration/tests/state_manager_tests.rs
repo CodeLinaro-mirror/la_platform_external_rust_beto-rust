@@ -16,7 +16,6 @@
 
 use crate::api::{ServiceId, VisibilityScope};
 use crate::broadcast::wakeup_scan::WakeupScanState;
-use crate::connection::CommunicationProtocol;
 use crate::medium::{
     BroadcastMedium, BroadcastPriority, ConnectionServerId, ConnectionServerInfo,
     ConnectionServerType, MockMediumManager,
@@ -102,7 +101,7 @@ fn test_screen_on_obeys_requests() {
 
     // Mock server info update
     let mut server_info = HashMap::new();
-    let id = server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap);
+    let id = server_id(ConnectionServerType::L2cap);
     let _ = server_info.insert(id, ConnectionServerInfo::L2cap { psm: 123 });
     let action = sm.on_server_info_changed(server_info).unwrap().unwrap();
 
@@ -145,7 +144,7 @@ fn test_screen_off_no_adv_unless_private_wakeup() {
     let action = sm.update_requests(requests).unwrap().unwrap();
     assert!(matches!(action, EngineActionV2::UpdateConnectionServer { .. }));
     let mut server_info = HashMap::new();
-    let id = server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap);
+    let id = server_id(ConnectionServerType::L2cap);
     let _ = server_info.insert(id, ConnectionServerInfo::L2cap { psm: 123 });
     let _ = sm.on_server_info_changed(server_info).unwrap();
 
@@ -210,7 +209,7 @@ fn test_private_wakeup_detected_during_screen_off() {
     let action = sm.update_requests(requests).unwrap().unwrap();
     assert!(matches!(action, EngineActionV2::UpdateConnectionServer { .. }));
     let mut server_info = HashMap::new();
-    let id = server_id(CommunicationProtocol::Unified, ConnectionServerType::L2cap);
+    let id = server_id(ConnectionServerType::L2cap);
     let _ = server_info.insert(id, ConnectionServerInfo::L2cap { psm: 123 });
     let _ = sm.on_server_info_changed(server_info.clone()).unwrap();
 

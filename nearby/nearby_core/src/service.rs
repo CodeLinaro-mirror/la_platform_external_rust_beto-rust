@@ -50,6 +50,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::sync::watch::{Receiver, Sender};
 use tokio::sync::Mutex as AsyncMutex;
+use wifi_aware::WifiAwareMedium;
 use wifi_direct::WifiDirectMedium;
 use wifi_utilities::WifiMediumUtilities;
 
@@ -73,6 +74,7 @@ struct ServiceDependencies {
     ble_api: Arc<dyn BleApi>,
     mdns_api: Option<Arc<dyn MdnsApi>>,
     wifi_direct_api: Option<Arc<AsyncMutex<dyn WifiDirectMedium>>>,
+    wifi_aware_api: Option<Arc<AsyncMutex<dyn WifiAwareMedium>>>,
     wifi_utilities_api: Option<Arc<dyn WifiMediumUtilities>>,
     network_api: Option<Arc<dyn NetworkApi>>,
 }
@@ -113,6 +115,13 @@ fn create_dependencies<C: CryptoProvider + Sync + Send + 'static>(
             None
         }
     };
+    let wifi_aware_api: Option<Arc<AsyncMutex<dyn WifiAwareMedium>>> = match wifi_aware::get() {
+        Ok(api) => Some(api),
+        Err(e) => {
+            warn!("Failed to initialize Wi-Fi Aware library: {e}");
+            None
+        }
+    };
 
     info!("Create IP Network API");
     let network_api: Option<Arc<dyn NetworkApi>> = match ip_network::get() {
@@ -127,6 +136,7 @@ fn create_dependencies<C: CryptoProvider + Sync + Send + 'static>(
         ble_api,
         mdns_api,
         wifi_direct_api,
+        wifi_aware_api,
         wifi_utilities_api,
         network_api,
     }
@@ -140,6 +150,7 @@ fn create_service<C: CryptoProvider + Sync + 'static>(
         service_dependencies.ble_api,
         service_dependencies.mdns_api,
         service_dependencies.wifi_direct_api,
+        service_dependencies.wifi_aware_api,
         service_dependencies.wifi_utilities_api,
         service_dependencies.network_api,
     ));
@@ -654,10 +665,13 @@ pub fn register_identity_provider(
     config: identity_manager::types::IdentityProviderConfig,
 ) {
     #[allow(clippy::expect_used)]
+    #[cfg(feature = "encrypted_identity")]
     IDENTITY_MANAGER
         .get()
         .expect("Identity Manager must be initialized")
         .register_identity_provider(provider, config);
+    #[cfg(not(feature = "encrypted_identity"))]
+    let _ = (provider, config);
 }
 
 /// Update the device information for metadata generation.
@@ -678,6 +692,7 @@ pub fn create_service_for_testing(
     ble_api: Arc<dyn BleApi>,
     mdns_api: Option<Arc<dyn MdnsApi>>,
     wifi_direct_api: Option<Arc<AsyncMutex<dyn WifiDirectMedium>>>,
+    wifi_aware_api: Option<Arc<AsyncMutex<dyn WifiAwareMedium>>>,
     wifi_utilities_api: Option<Arc<dyn WifiMediumUtilities>>,
     network_api: Option<Arc<dyn NetworkApi>>,
 ) -> BetoCoreService {
@@ -686,6 +701,7 @@ pub fn create_service_for_testing(
         ble_api,
         mdns_api,
         wifi_direct_api,
+        wifi_aware_api,
         wifi_utilities_api,
         network_api,
     };

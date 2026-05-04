@@ -21,8 +21,8 @@ use crate::analytics::{ConnectionDirection, ConnectionKey, PayloadType};
 use crate::discovery::DeviceUniqueId;
 use crate::{BroadcastProtocol, DeviceInfo, DiscoveryProtocol, PayloadId, ServiceId};
 use core_analytics_proto::{
-    AnalyticsVisibilityScope, BroadcastSession, DeviceInfo as DeviceInfoProto, DeviceTypeConverter,
-    DiscoverySession, PresenceClientLog, PresenceSession, PresenceSessionType, RangingProcess,
+    AnalyticsVisibilityScope, DeviceTypeConverter, PresenceClientLog, PresenceSessionType,
+    RangingProcess,
 };
 use log::{error, warn};
 use std::collections::hash_map::Entry;
@@ -141,9 +141,10 @@ impl AnalyticsPhaseBuilder {
                 match ranging_process.entry(device_id) {
                     Entry::Vacant(entry) => {
                         let mut process_proto = RangingProcess::new();
+                        let mut mut_process = process_proto.as_mut();
                         match device_info {
                             DeviceInfo::Presence { name, device_type, .. } => {
-                                let mut device_info_proto = DeviceInfoProto::new();
+                                let mut device_info_proto = mut_process.device_info_mut();
                                 match name.len().try_into() {
                                     Ok(v) => device_info_proto.set_device_name_length(v),
                                     Err(e) => {
@@ -164,7 +165,6 @@ impl AnalyticsPhaseBuilder {
                                     }
                                 };
                                 // TODO: fill the medium info.
-                                process_proto.set_device_info(device_info_proto);
                                 let _ = entry.insert(process_proto);
                             }
                             DeviceInfo::Legacy { .. } => {
@@ -336,10 +336,12 @@ impl AnalyticsPhaseBuilder {
 impl From<AnalyticsPhaseBuilder> for PresenceClientLog {
     fn from(builder: AnalyticsPhaseBuilder) -> Self {
         let mut log_proto: PresenceClientLog = PresenceClientLog::new();
+        let mut mut_log = log_proto.as_mut();
         match builder {
             AnalyticsPhaseBuilder::Discovery { common, ranging_process, visibility_scope } => {
-                log_proto.set_session_type(PresenceSessionType::DiscoverySession);
-                let mut discovery_session = DiscoverySession::new();
+                mut_log.set_session_type(PresenceSessionType::DiscoverySession);
+                let mut session = mut_log.session_mut();
+                let mut discovery_session = session.discovery_session_mut();
                 if let Some(end_time) = common.end_time {
                     let duration = end_time.duration_since(common.start_time);
                     discovery_session.set_duration_millis(duration.as_millis() as i64);
@@ -348,14 +350,12 @@ impl From<AnalyticsPhaseBuilder> for PresenceClientLog {
                 }
                 discovery_session.ranging_process_mut().extend(ranging_process.into_values());
                 discovery_session.visibility_scope_mut().push(visibility_scope);
-                let mut session = PresenceSession::new();
-                session.set_discovery_session(discovery_session);
-                log_proto.set_session(session);
                 // TODO: convert other discovery session info.
             }
             AnalyticsPhaseBuilder::Broadcast { common, visibility_scope } => {
-                log_proto.set_session_type(PresenceSessionType::BroadcastSession);
-                let mut broadcast_session = BroadcastSession::new();
+                mut_log.set_session_type(PresenceSessionType::BroadcastSession);
+                let mut session = mut_log.session_mut();
+                let mut broadcast_session = session.broadcast_session_mut();
                 if let Some(end_time) = common.end_time {
                     let duration = end_time.duration_since(common.start_time);
                     broadcast_session.set_duration_millis(duration.as_millis() as i64);
@@ -363,9 +363,6 @@ impl From<AnalyticsPhaseBuilder> for PresenceClientLog {
                     error!("Broadcast session ended without an end_time.");
                 }
                 broadcast_session.set_visibility_scope(visibility_scope);
-                let mut session = PresenceSession::new();
-                session.set_broadcast_session(broadcast_session);
-                log_proto.set_session(session);
             }
             AnalyticsPhaseBuilder::Connection { .. } => {
                 // TODO: convert the connection phase builder to the proto.

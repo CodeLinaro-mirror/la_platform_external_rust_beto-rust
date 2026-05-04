@@ -21,7 +21,7 @@
 //
 //
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "jni")))]
 uniffi::setup_scaffolding!();
 
 use crate::api::{MdnsApi, MdnsLibError};
@@ -34,17 +34,20 @@ pub mod platform;
 /// A type alias for a boxed `MdnsApi` trait object.
 pub type Mdns = Box<dyn MdnsApi>;
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "jni")))]
 pub use platform::android::ffi::MdnsFfi;
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "jni")))]
 pub use platform::android::setup_mdns;
 
 /// Retrieves a platform-specific `MdnsApi` implementation.
 #[allow(unused_variables)]
 pub fn get() -> Result<Mdns, MdnsLibError> {
     cfg_if::cfg_if! {
-        if #[cfg(target_os = "android")] {
+        if #[cfg(feature = "jni")] {
+            let mdns = platform::android_jni::JniMdns::get()?;
+            Ok(Box::new(mdns))
+        } else if #[cfg(target_os = "android")] {
             let mdns = platform::android::AndroidMdns::get()?;
             Ok(Box::new(mdns))
         } else {

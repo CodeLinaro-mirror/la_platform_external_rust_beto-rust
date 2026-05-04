@@ -28,7 +28,7 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use thiserror::Error;
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "jni")))]
 uniffi::setup_scaffolding!();
 
 /// The public interface for Wi-Fi utility operations.
@@ -82,7 +82,9 @@ pub enum WifiUtilityError {
 /// Gets the Wi-Fi medium utilities.
 pub fn get() -> Result<WifiUtilities, WifiUtilityError> {
     cfg_if::cfg_if! {
-        if #[cfg(target_os = "android")] {
+        if #[cfg(feature = "jni")] {
+            Ok(Box::new(platform::android_jni::JniWifiManager::get()?))
+        } else if #[cfg(target_os = "android")] {
             Ok(Box::new(platform::android::WifiManager::get()?))
         } else {
             Err(WifiUtilityError::NotAvailable)

@@ -48,6 +48,7 @@ use tokio::sync::{watch, Mutex as AsyncMutex};
 use unified_protocol_common::{
     set_file_io, set_network_io, setup_common_file_paths, FileIO, NetworkIO,
 };
+use wifi_aware::WifiAwareMedium;
 use wifi_direct::WifiDirectMedium;
 use wifi_utilities::WifiMediumUtilities;
 
@@ -168,6 +169,7 @@ pub struct MediumDependencies {
     ble_api: Arc<dyn BleApi>,
     mdns_api: Option<Arc<dyn MdnsApi>>,
     wifi_direct_api: Option<Arc<AsyncMutex<dyn WifiDirectMedium>>>,
+    wifi_aware_api: Option<Arc<AsyncMutex<dyn WifiAwareMedium>>>,
     wifi_utilities_api: Option<Arc<dyn WifiMediumUtilities>>,
     network_api: Option<Arc<dyn NetworkApi>>,
 }
@@ -178,10 +180,11 @@ impl MediumDependencies {
         ble_api: Arc<dyn BleApi>,
         mdns_api: Option<Arc<dyn MdnsApi>>,
         wifi_direct_api: Option<Arc<AsyncMutex<dyn WifiDirectMedium>>>,
+        wifi_aware_api: Option<Arc<AsyncMutex<dyn WifiAwareMedium>>>,
         wifi_utilities_api: Option<Arc<dyn WifiMediumUtilities>>,
         network_api: Option<Arc<dyn NetworkApi>>,
     ) -> Self {
-        Self { ble_api, mdns_api, wifi_direct_api, wifi_utilities_api, network_api }
+        Self { ble_api, mdns_api, wifi_direct_api, wifi_aware_api, wifi_utilities_api, network_api }
     }
 
     fn create_medium_manager(&self) -> MediumManagerImpl {
@@ -189,6 +192,7 @@ impl MediumDependencies {
             self.ble_api.clone(),
             self.mdns_api.clone(),
             self.wifi_direct_api.clone(),
+            self.wifi_aware_api.clone(),
             self.wifi_utilities_api.clone(),
             self.network_api.clone(),
         )

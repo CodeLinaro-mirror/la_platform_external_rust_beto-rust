@@ -296,10 +296,6 @@ impl FakeCommunicationProtocolImpl {
 
 #[async_trait]
 impl CommunicationProtocolImpl for FakeCommunicationProtocolImpl {
-    fn communication_protocol(&self) -> crate::connection::CommunicationProtocol {
-        crate::connection::CommunicationProtocol::Unified
-    }
-
     async fn setup_server_through_socket(
         &self,
         _server_socket: ServerSocket,
@@ -565,7 +561,6 @@ pub(super) struct FakeCommunicationProtocolImplCreator;
 
 impl CommunicationProtocolImplCreator for FakeCommunicationProtocolImplCreator {
     fn create(
-        _communication_protocol: crate::connection::CommunicationProtocol,
         _identity_codec: Arc<dyn identity_codec::api::Codec>,
     ) -> Box<dyn CommunicationProtocolImpl> {
         Box::new(FakeCommunicationProtocolImpl::new())

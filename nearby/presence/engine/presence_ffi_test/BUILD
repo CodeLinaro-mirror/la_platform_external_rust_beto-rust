@@ -16,6 +16,8 @@ load("//third_party/bazel_rules/rules_cc/cc:cc_library.bzl", "cc_library")
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test")
 load("//tools/build_defs/build_test:build_test.bzl", "build_test")
 
+package(default_applicable_licenses = ["//third_party/beto_core:license"])
+
 rust_library(
     name = "np_discovery_ffi_dev",
     testonly = True,

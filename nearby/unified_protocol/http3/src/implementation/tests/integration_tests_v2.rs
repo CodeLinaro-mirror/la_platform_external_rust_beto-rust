@@ -1481,7 +1481,7 @@ async fn test_client_request_queueing_max_streams() {
     server_task.await.unwrap();
 }
 
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
+#[cfg(not(feature = "soong"))]
 #[tokio::test]
 async fn test_handshake_unauthenticated_exports_tls_keying_material_v2() {
     use crate::v2::Http3ServerEvent;

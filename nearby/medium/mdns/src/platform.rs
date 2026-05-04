@@ -20,9 +20,15 @@
 //
 //
 
-#[allow(missing_docs)]
-#[cfg(target_os = "android")]
-pub mod android;
-
-#[cfg(not(target_os = "android"))]
-pub mod mdns_sd;
+cfg_if::cfg_if! {
+    if #[cfg(feature = "jni")] {
+        #[allow(missing_docs)]
+        pub mod android_jni;
+    } else if #[cfg(target_os = "android")] {
+        #[allow(missing_docs)]
+        pub mod android;
+    } else {
+        #[allow(missing_docs)]
+        pub mod mdns_sd;
+    }
+}

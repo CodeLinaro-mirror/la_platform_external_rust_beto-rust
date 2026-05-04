@@ -21,8 +21,6 @@
 //
 
 use crate::broadcast::{BroadcastEngine, BroadcastEngineRequest, BroadcastError};
-
-use crate::connection::CommunicationProtocol;
 use crate::discovery::fast_init_adv::{DiscoveryType, FastInitAdv};
 use crate::medium::{
     BroadcastMediumRequest, BroadcastPriority, ConnectionServerId, ConnectionServerType,
@@ -177,9 +175,7 @@ enum EngineAction {
         instant_on_lost_seq_num: Option<u64>,
     },
     /// Instructs the engine to update the connection server setup via the `MediumManager`.
-    UpdateConnectionServer {
-        server_config: HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>,
-    },
+    UpdateConnectionServer { server_config: HashMap<ConnectionServerId, ConnectionServerType> },
 }
 
 impl BroadcastEngineImpl {
@@ -382,7 +378,7 @@ impl EngineInner {
     /// `StateManager`, potentially triggering a broadcast update.
     async fn update_connection_servers(
         self: &Arc<Self>,
-        server_types: HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>,
+        server_types: HashMap<ConnectionServerId, ConnectionServerType>,
     ) -> Result<(), BroadcastError> {
         let server_info = self
             .medium_manager

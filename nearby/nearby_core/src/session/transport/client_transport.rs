@@ -43,7 +43,7 @@ impl TransportFactory for ClientTransportFactoryImpl {
 
     async fn setup_transport_server(
         &self,
-        _server_socket: crate::medium::ServerSocket,
+        _server_sockets: Vec<crate::medium::ServerSocket>,
     ) -> Result<(), DeviceToDeviceError> {
         todo!()
     }
@@ -57,13 +57,13 @@ impl TransportFactory for ClientTransportFactoryImpl {
 
 pub(crate) enum ActiveClient {
     Http3(Arc<dyn http3::v2::Http3Client>),
-    #[cfg(not(feature = "blaze"))]
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     Coap(Arc<dyn up_coap::CoapClient>),
 }
 
 pub(crate) struct PeerTransportClientImpl {
     pub(crate) http3_client: Option<Arc<dyn http3::v2::Http3Client>>,
-    #[cfg(not(feature = "blaze"))]
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     pub(crate) coap_client: Option<Arc<dyn up_coap::CoapClient>>,
 
     pub(crate) active_client: Option<ActiveClient>,
@@ -90,7 +90,7 @@ impl ClientPeerTransport for PeerTransportClientImpl {
         todo!()
     }
 
-    #[cfg(not(feature = "blaze"))]
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     async fn send_coap_request(
         &self,
         _request: crate::api::CoapRequest,

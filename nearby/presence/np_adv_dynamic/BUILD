@@ -14,6 +14,8 @@
 
 load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
 
+package(default_applicable_licenses = ["//third_party/beto_core:license"])
+
 rust_library(
     name = "np_adv_dynamic",
     srcs = glob(

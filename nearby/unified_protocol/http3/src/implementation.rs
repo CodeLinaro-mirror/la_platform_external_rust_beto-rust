@@ -35,8 +35,8 @@ pub mod v1 {
     use crate::{Http3Error, PacketReceiver, PacketSender};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
     use std::sync::Arc;
-    use tokio::net::UdpSocket;
     use unified_protocol_common::get_network_io;
+    use unified_protocol_common::UdpSocket;
 
     pub async fn new_client(
         socket_addr: SocketAddr,
@@ -51,11 +51,11 @@ pub mod v1 {
             SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0)), 0)
         };
         let socket = get_network_io().bind_and_connect(bind_addr, socket_addr).await?;
-        new_client_with_socket(Arc::new(socket), auth_mode)
+        new_client_with_socket(socket, auth_mode)
     }
 
     pub fn new_client_with_socket(
-        socket: Arc<UdpSocket>,
+        socket: Arc<dyn UdpSocket>,
         auth_mode: crate::AuthMode,
     ) -> Result<Box<dyn Http3Client>, Http3Error> {
         let peer_addr = socket.peer_addr()?;
@@ -86,12 +86,12 @@ pub mod v1 {
         socket_addr: SocketAddr,
         auth_mode: crate::AuthMode,
     ) -> Result<Box<dyn Http3Server>, Http3Error> {
-        let socket = Arc::new(get_network_io().bind_udp_socket(socket_addr).await?);
+        let socket = get_network_io().bind_udp_socket(socket_addr).await?;
         new_server_with_socket(socket, auth_mode)
     }
 
     pub fn new_server_with_socket(
-        socket: Arc<UdpSocket>,
+        socket: Arc<dyn UdpSocket>,
         auth_mode: crate::AuthMode,
     ) -> Result<Box<dyn Http3Server>, Http3Error> {
         let local_addr = socket.local_addr()?;
@@ -122,8 +122,8 @@ pub mod v2 {
     use crate::{Http3Error, PacketReceiver, PacketSender};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
     use std::sync::Arc;
-    use tokio::net::UdpSocket;
     use unified_protocol_common::get_network_io;
+    use unified_protocol_common::UdpSocket;
 
     // TODO: For authentication and dedupping, pass the following as 0-RTT data.
     //   1) Session ID (right now it's called dedupe hint)
@@ -148,7 +148,7 @@ pub mod v2 {
             SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0)), 0)
         };
         let socket = get_network_io().bind_and_connect(bind_addr, socket_addr).await?;
-        new_client_with_socket(Arc::new(socket), auth_mode)
+        new_client_with_socket(socket, auth_mode)
     }
 
     /// Creates a new QuicheHttp3Client using an existing UDP socket.
@@ -159,7 +159,7 @@ pub mod v2 {
     ///
     /// * `socket` - The connected UDP socket.
     pub fn new_client_with_socket(
-        socket: Arc<UdpSocket>,
+        socket: Arc<dyn UdpSocket>,
         auth_mode: crate::AuthMode,
     ) -> Result<Box<dyn Http3Client>, Http3Error> {
         let peer_addr = socket.peer_addr()?;
@@ -203,7 +203,7 @@ pub mod v2 {
         socket_addr: SocketAddr,
         auth_mode: crate::AuthMode,
     ) -> Result<Box<dyn Http3Server>, Http3Error> {
-        let socket = Arc::new(get_network_io().bind_udp_socket(socket_addr).await?);
+        let socket = get_network_io().bind_udp_socket(socket_addr).await?;
         new_server_with_socket(socket, auth_mode)
     }
 
@@ -215,7 +215,7 @@ pub mod v2 {
     ///
     /// * `socket` - The bound UDP socket.
     pub fn new_server_with_socket(
-        socket: Arc<UdpSocket>,
+        socket: Arc<dyn UdpSocket>,
         auth_mode: crate::AuthMode,
     ) -> Result<Box<dyn Http3Server>, Http3Error> {
         // Ensure the socket is bound.

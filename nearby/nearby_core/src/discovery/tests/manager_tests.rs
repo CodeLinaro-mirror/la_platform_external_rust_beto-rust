@@ -334,7 +334,7 @@ async fn test_lookup_connection_prerequisites_found() {
     let (device_unique_id, mut device_info) = presence_device_info(1, ServiceId::from(1));
     device_info
         .connection_info_list
-        .push(ConnectionInfo::Tcp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 });
+        .push(ConnectionInfo::Udp { ip_addr: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port: 1234 });
     let identity_handle =
         IdentityHandle::new(123, ProviderName::default(), VisibilityScope::SelfScope);
     let device_properties = device_info.device_properties.as_mut().unwrap();

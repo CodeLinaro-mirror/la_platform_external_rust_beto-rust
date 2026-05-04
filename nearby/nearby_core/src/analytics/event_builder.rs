@@ -16,10 +16,7 @@
 
 //! This module defines the analytics event builder.
 
-use core_analytics_proto::{
-    AnalyticsVisibilityScope, CredentialUpdateEvent, PresenceClientLog, PresenceEvent,
-    PresenceEventType,
-};
+use core_analytics_proto::{AnalyticsVisibilityScope, PresenceClientLog, PresenceSessionType};
 
 // Define all possible event builder.
 // TODO: add more logic.
@@ -37,14 +34,15 @@ impl AnalyticsEventBuilder {
 impl From<AnalyticsEventBuilder> for PresenceClientLog {
     fn from(builder: AnalyticsEventBuilder) -> Self {
         let mut log_proto: PresenceClientLog = PresenceClientLog::new();
+        let mut mut_log = log_proto.as_mut();
         match builder {
             AnalyticsEventBuilder::CredentialUpdateEventBuilder { visibility_scope } => {
-                log_proto.set_event_type(PresenceEventType::CredentialUpdate);
-                let mut event = PresenceEvent::new();
-                let mut credential_update = CredentialUpdateEvent::new();
-                credential_update.set_visibility_scope(visibility_scope);
-                event.set_credential_update_event(credential_update);
-                log_proto.set_event(event);
+                mut_log.set_session_type(PresenceSessionType::UnknownSession);
+                mut_log.set_event_type(core_analytics_proto::PresenceEventType::CredentialUpdate);
+                mut_log
+                    .event_mut()
+                    .credential_update_event_mut()
+                    .set_visibility_scope(visibility_scope);
             } // TODO: add logic to convert other events
         }
 

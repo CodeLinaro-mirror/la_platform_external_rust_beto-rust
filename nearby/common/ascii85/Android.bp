@@ -21,5 +21,9 @@ rust_library_rlib {
     name: "libascii85_nearby",
     crate_name: "ascii85",
     defaults: ["beto_rust_defaults"],
+    apex_available: [
+        "com.android.bettertogether",
+    ],
+    min_sdk_version: "apex_inherit",
     srcs: ["src/lib.rs"],
 }

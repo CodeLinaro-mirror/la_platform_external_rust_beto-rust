@@ -86,8 +86,8 @@ impl SessionConfig {
         self.unsecured_metadata.as_deref()
     }
 
-    /// Returns the authorization policy, if any.
-    pub fn authorization_policy(&self) -> Option<AuthenticationPolicy> {
+    /// Returns the authentication policy, if any.
+    pub fn authentication_policy(&self) -> Option<AuthenticationPolicy> {
         self.authentication_policy
     }
 }

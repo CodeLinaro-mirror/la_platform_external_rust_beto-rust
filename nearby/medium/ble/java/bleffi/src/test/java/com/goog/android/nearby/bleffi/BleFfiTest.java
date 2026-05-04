@@ -24,6 +24,8 @@
 
 package com.goog.android.nearby.bleffi;
 
+import java.nio.ByteBuffer;
+
 // Defines FFI interfaces to Rust test codes, which calls Rust BLE API.
 // To generate the header:
 //   javac -h . BleFfiTest.java
@@ -55,6 +57,30 @@ public class BleFfiTest {
   public native long startAdvertise(byte[] request);
 
   public native void stopAdvertise(long handle);
+
+  public native long startL2capServer();
+
+  public native void stopL2capServer(long handle);
+
+  public native long createL2capClientSocket(String macAddress, int psm);
+
+  public native boolean connect(long socketHandle);
+
+  public native Object getServerSocket(long serverHandle);
+
+  public native Object getSocket(long socketHandle);
+
+  public native long accept(long serverHandle);
+
+  // Read data from socket into dataBuffer.
+  // Return the number of bytes read.
+  // Return -1 for reaching the end of data.
+  // Return -2 for error.
+  public native int L2capRead(long socketHandle, ByteBuffer dataBuffer);
+
+  public native void write(long socketHandle, byte[] data);
+
+  public native void closeSocket(long socketHandle);
 
   //  descriptor: ([B)V
   public void onScanResult(byte[] result) {

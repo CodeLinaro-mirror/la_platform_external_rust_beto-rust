@@ -18,7 +18,9 @@
 
 use crate::api::DeviceToDeviceInteractionClient;
 use crate::fakes::virtual_env::VirtualEnvironment;
-use crate::fakes::virtual_mediums::{VirtualBleApi, VirtualNetworkApi, VirtualWifiDirectMedium};
+use crate::fakes::virtual_mediums::{
+    VirtualBleApi, VirtualNetworkApi, VirtualWifiAwareMedium, VirtualWifiDirectMedium,
+};
 use crate::service_v2::dependencies::{
     create_service_v2, MediumDependencies, ServiceDependenciesV2,
 };
@@ -39,6 +41,7 @@ pub struct DeviceSimulatorV2 {
     pub client: Arc<dyn DeviceToDeviceInteractionClient>,
     pub ble_api: VirtualBleApi,
     pub wifi_direct: VirtualWifiDirectMedium,
+    pub wifi_aware: VirtualWifiAwareMedium,
     pub network_api: Arc<VirtualNetworkApi>,
     pub _screen_state_tx: watch::Sender<crate::system_state::ScreenState>,
 }
@@ -62,6 +65,7 @@ impl DeviceSimulatorV2 {
 
         let ble_api = VirtualBleApi::new(env.clone(), my_id);
         let wifi_direct = VirtualWifiDirectMedium::new(env.clone(), local_ip);
+        let wifi_aware = VirtualWifiAwareMedium::new(env.clone(), local_ip);
 
         let network_api = Arc::new(VirtualNetworkApi::new(env.clone(), local_ip));
 
@@ -247,6 +251,7 @@ impl DeviceSimulatorV2 {
             Arc::new(ble_api.clone()),
             None,
             Some(Arc::new(AsyncMutex::new(wifi_direct.clone()))),
+            None,
             Some(Arc::new(crate::fakes::virtual_mediums::VirtualWifiMediumUtilities)),
             Some(network_api.clone()),
         );
@@ -285,6 +290,7 @@ impl DeviceSimulatorV2 {
             client,
             ble_api,
             wifi_direct,
+            wifi_aware,
             network_api,
             _screen_state_tx: screen_state_tx,
         }

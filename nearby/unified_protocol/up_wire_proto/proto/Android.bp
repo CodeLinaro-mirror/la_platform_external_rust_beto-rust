@@ -13,14 +13,103 @@
 // limitations under the License.
 
 package {
-    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_visibility: ["//visibility:public"],
     default_applicable_licenses: ["external_rust_beto-rust_license"],
 }
 
-rust_protobuf {
+filegroup {
+    name: "up_wire_proto_protos",
+    srcs: [
+        "control_frame.proto",
+        "up_signaling.proto",
+    ],
+}
+
+genrule {
+    name: "up_wire_proto_generated_srcs",
+    tools: [
+        "aprotoc",
+    ],
+    cmd: "$(location aprotoc) " +
+        "-Iexternal/rust/beto-rust/nearby/unified_protocol/up_wire_proto/proto " +
+        "-Iexternal/protobuf/src " +
+        "--rust_opt=experimental-codegen=enabled,kernel=cpp,crate_mapping=$(location :protobuf_well_known_types_mapping) " +
+        "$(locations :up_wire_proto_protos) " +
+        "--rust_out=$(genDir)",
+    srcs: [
+        ":up_wire_proto_protos",
+        ":libprotobuf-internal-protos",
+        ":protobuf_well_known_types_mapping",
+    ],
+    out: [
+        "generated.rs",
+        "control_frame.c.pb.rs",
+        "control_frame.pb.thunks.cc",
+        "up_signaling.c.pb.rs",
+        "up_signaling.pb.thunks.cc",
+    ],
+}
+
+cc_library_static {
+    name: "libup_wire_proto_thunk",
+    static_libs: [
+        "libprotobuf_cpp_api",
+        "libup_wire_proto_cpp_proto",
+    ],
+    shared_libs: ["libprotobuf-cpp-full"],
+    srcs: [
+        ":up_wire_proto_generated_srcs",
+    ],
+    host_supported: false,
+    apex_available: [
+        "com.android.bettertogether",
+    ],
+    min_sdk_version: "apex_inherit",
+}
+
+cc_library_static {
+    name: "libup_wire_proto_cpp_proto",
+    srcs: [
+        ":up_wire_proto_protos",
+    ],
+    shared_libs: ["libprotobuf-cpp-full"],
+    proto: {
+        export_proto_headers: true,
+        canonical_path_from_root: false,
+        include_dirs: [
+            "external/protobuf/src",
+            "external/rust/beto-rust/nearby/unified_protocol/up_wire_proto/proto",
+        ],
+    },
+    host_supported: false,
+    apex_available: [
+        "com.android.bettertogether",
+    ],
+    min_sdk_version: "apex_inherit",
+}
+
+rust_library_rlib {
     name: "libup_wire_rust_proto",
     crate_name: "up_wire_rust_proto",
-    protos: ["*.proto"],
-    source_stem: "up_wire_rust_proto",
-    host_supported: true,
+    defaults: ["beto_rust_defaults"],
+    host_supported: false,
+    apex_available: [
+        "com.android.bettertogether",
+    ],
+    min_sdk_version: "apex_inherit",
+    srcs: [":up_wire_proto_generated_srcs"],
+    rustlibs: [
+        "libprotobuf_google",
+        "libprotobuf_well_known_types",
+    ],
+    static_libs: [
+        "libup_wire_proto_cpp_proto",
+        "libprotobuf_cpp_api",
+    ],
+    whole_static_libs: [
+        "libup_wire_proto_thunk",
+    ],
+    shared_libs: [
+        "libprotobuf-cpp-full",
+    ],
 }

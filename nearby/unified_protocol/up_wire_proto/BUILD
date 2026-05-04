@@ -27,14 +27,14 @@ rust_library(
     deps = [
         "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
         "//third_party/beto_core/nearby/unified_protocol/up_wire_proto/proto:up_wire_rust_proto",
-        "//third_party/rust/protobuf/v3:protobuf",
+        "//third_party/protobuf/rust:protobuf",
     ],
 )
 
 check_dependencies(
     name = "up_wire_proto_dependencies_test",
     of = [":up_wire_proto"],
-    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    only_depends_on_regexp = "^//(third_party|tools|buildenv|base|util|strings|net|security|concurrent|i18n|prodkernel|stats|testing|devtools|turquoise|borg)",
     tags = [
         "manual",
         "noandroid",

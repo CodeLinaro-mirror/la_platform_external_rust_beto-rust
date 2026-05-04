@@ -18,7 +18,7 @@ log.workspace = true
 protobuf.workspace = true
 tokio = { workspace = true, features = ["full"] }
 unified_protocol_common.workspace = true
-uuid = {workspace = true, features = ["v4"], version = "1.16.0" }
+uuid = {workspace = true, features = ["v4"] }
 
 # Dependencies behind `encrypted_identity` feature.
 credential_proto = { workspace = true, optional = true }

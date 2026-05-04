@@ -20,9 +20,11 @@
 //
 //
 
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
+use crate::api::{CoapRequest, CoapResponse};
 use crate::api::{
-    CoapRequest, CoapResponse, DeviceInfo, DeviceToDeviceError, HttpRequest, HttpResponse,
-    OptimizationProfile, VisibilityScope, WebTransportSession,
+    DeviceInfo, DeviceToDeviceError, HttpRequest, HttpResponse, OptimizationProfile,
+    VisibilityScope, WebTransportSession,
 };
 use async_trait::async_trait;
 use std::fmt::Debug;
@@ -44,6 +46,7 @@ pub trait SmallMessageClientSession: Session {
     ///
     /// This is an asynchronous operation that waits for the peer to acknowledge
     /// and respond to the request.
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     async fn send_request(&self, request: CoapRequest)
         -> Result<CoapResponse, DeviceToDeviceError>;
 
@@ -97,6 +100,7 @@ pub trait HighBandwidthClientSession: SmallMessageClientSession {
     ///
     /// # Returns
     /// A [Result] containing the [SmallMessageClientSession] on success.
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     async fn split_small_message_session(
         &self,
     ) -> Result<Box<dyn SmallMessageClientSession>, DeviceToDeviceError>;
@@ -174,6 +178,7 @@ pub enum ServerSessionEvent {
     /// An incoming HTTP request.
     Http(Box<dyn HttpRequestHandler>),
     /// An incoming CoAP request.
+    #[cfg(not(any(feature = "blaze", feature = "soong")))]
     Coap(Box<dyn CoapRequestHandler>),
     /// An incoming WebTransport session request.
     WebTransport(Box<dyn WebTransportSession>),
@@ -189,6 +194,7 @@ pub trait HttpRequestHandler: Send + Sync {
 }
 
 /// Trait for handling incoming CoAP requests on the server side.
+#[cfg(not(any(feature = "blaze", feature = "soong")))]
 #[async_trait]
 pub trait CoapRequestHandler: Send + Sync {
     /// Returns the received CoAP request.

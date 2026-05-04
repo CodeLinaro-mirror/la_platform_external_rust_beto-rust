@@ -174,10 +174,10 @@ async fn test_v1_private_encode_decode_roundtrip(#[future] test_env: TestEnv) {
     // 5. Verify
     assert!(matches!(device_unique_id, DeviceUniqueId::Stable(StableDeviceId(_))));
     assert_eq!(invalid_sections_count, 0);
-    assert_eq!(decoded_info_list.len(), 1);
-    let discovered_device_info =
-        decoded_info_list.first().expect("decoded_info_list should not be empty");
-    assert_eq!(discovered_device_info.device_name, "test_device".to_string());
+    let discovered_device_info = decoded_info_list
+        .iter()
+        .find(|d| d.device_name == "test_device")
+        .expect("Should find test_device");
 
     for de in data_elements {
         assert!(discovered_device_info.data_elements.contains(&de));

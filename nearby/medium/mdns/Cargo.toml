@@ -5,10 +5,12 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+jni = []
 
 [dependencies]
 async-trait.workspace = true
-cfg-if = "1.0.0"
+cfg-if.workspace = true
 log.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["full"] }

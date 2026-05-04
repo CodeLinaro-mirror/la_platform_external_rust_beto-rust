@@ -23,16 +23,15 @@
 //! Provides server-side functionality for various connection mediums, abstracting the
 //! management of incoming connections and server lifecycle.
 
-use crate::connection::CommunicationProtocol;
 use crate::medium::manager::sockets::l2cap_socket::L2capSocket;
 
 use crate::medium::manager::sockets::gatt_socket::{self, GattServerSocket};
 use crate::medium::manager::INCOMING_SOCKET_BUFFER_SIZE;
 #[allow(unused_imports)]
 use crate::medium::{
-    BroadcastingActiveSockets, BroadcastingNetwork, ConnectionMedium, ConnectionServerId,
-    ConnectionServerInfo, ConnectionServerType, MediumError, Network, NetworkInfo, NetworkRole,
-    NetworkType, PhysicalSocket, ServerSocket,
+    ConnectionMedium, ConnectionServerId, ConnectionServerInfo, ConnectionServerType,
+    DefaultIncomingConnectionListener, IncomingConnectionListener, MediumError, Network,
+    NetworkInfo, NetworkRole, NetworkType, PhysicalSocket, ServerSocket,
 };
 use crate::AlreadySubscribed;
 #[allow(unused_imports)]
@@ -59,6 +58,76 @@ use tokio::task;
 use tokio::task::JoinHandle;
 use unified_protocol_common::get_network_io;
 
+struct L2capIncomingConnectionListener {
+    l2cap_server: Option<Box<dyn L2capServer>>,
+    incoming_connection_monitoring_task: JoinHandle<()>,
+    server_socket: Option<ServerSocket>,
+    medium: ConnectionMedium,
+    active_state: watch::Receiver<bool>,
+}
+
+#[async_trait]
+impl IncomingConnectionListener for L2capIncomingConnectionListener {
+    fn take_server_socket(&mut self) -> Option<ServerSocket> {
+        self.server_socket.take()
+    }
+    fn medium(&self) -> ConnectionMedium {
+        self.medium
+    }
+    fn active_state(&self) -> watch::Receiver<bool> {
+        self.active_state.clone()
+    }
+    async fn stop(&mut self) {
+        if let Some(l2cap_server) = self.l2cap_server.take() {
+            info!("Stopping L2CAP server via stop()");
+            l2cap_server.stop();
+        }
+        self.incoming_connection_monitoring_task.abort();
+    }
+}
+
+impl Drop for L2capIncomingConnectionListener {
+    fn drop(&mut self) {
+        if let Some(l2cap_server) = self.l2cap_server.take() {
+            info!("Stopping L2CAP server");
+            l2cap_server.stop();
+        }
+        self.incoming_connection_monitoring_task.abort();
+    }
+}
+
+struct GattIncomingConnectionListener {
+    _gatt_server: Arc<AsyncMutex<Box<dyn GattServer>>>,
+    event_task: JoinHandle<()>,
+    server_socket: Option<ServerSocket>,
+    medium: ConnectionMedium,
+    active_state: watch::Receiver<bool>,
+}
+
+#[async_trait]
+impl IncomingConnectionListener for GattIncomingConnectionListener {
+    fn take_server_socket(&mut self) -> Option<ServerSocket> {
+        self.server_socket.take()
+    }
+    fn medium(&self) -> ConnectionMedium {
+        self.medium
+    }
+    fn active_state(&self) -> watch::Receiver<bool> {
+        self.active_state.clone()
+    }
+    async fn stop(&mut self) {
+        info!("Stopping GATT server via stop()");
+        self.event_task.abort();
+    }
+}
+
+impl Drop for GattIncomingConnectionListener {
+    fn drop(&mut self) {
+        info!("Stopping GATT server event loop");
+        self.event_task.abort();
+    }
+}
+
 /// Map of client identifiers to their GattServerSocket and event sender.
 type ClientSocketsMap =
     HashMap<Identifier, (Arc<GattServerSocket>, mpsc::UnboundedSender<GattServerEvent>)>;
@@ -68,11 +137,9 @@ type ClientSocketsMap =
 pub(super) struct ServerState {
     l2cap_server_state: AsyncMutex<L2capServerState>,
     gatt_server_state: AsyncMutex<GattServerState>,
-    tcp_server_state: AsyncMutex<TcpServerState>,
     udp_server_state: AsyncMutex<UdpServerState>,
-
-    incoming_active_socket_receiver: Mutex<Option<mpsc::Receiver<BroadcastingActiveSockets>>>,
-    incoming_active_network_receiver: Mutex<Option<mpsc::Receiver<BroadcastingNetwork>>>,
+    incoming_active_socket_receiver:
+        Mutex<Option<mpsc::Receiver<Box<dyn IncomingConnectionListener>>>>,
 }
 
 impl ServerState {
@@ -80,9 +147,6 @@ impl ServerState {
     pub(super) fn new(ble_api: Arc<dyn BleApi>, _network_api: Option<Arc<dyn NetworkApi>>) -> Self {
         let (incoming_active_socket_sender, incoming_active_socket_receiver) =
             mpsc::channel(INCOMING_SOCKET_BUFFER_SIZE);
-        let (_incoming_active_network_sender, incoming_active_network_receiver) =
-            mpsc::channel(INCOMING_SOCKET_BUFFER_SIZE);
-
         let l2cap_server_state =
             L2capServerState::new(ble_api.clone(), incoming_active_socket_sender.clone());
         let gatt_server_state =
@@ -91,15 +155,11 @@ impl ServerState {
         Self {
             l2cap_server_state: AsyncMutex::new(l2cap_server_state),
             gatt_server_state: AsyncMutex::new(gatt_server_state),
-            tcp_server_state: AsyncMutex::new(TcpServerState::new(
-                incoming_active_socket_sender.clone(),
-            )),
             udp_server_state: AsyncMutex::new(UdpServerState::new(
                 incoming_active_socket_sender.clone(),
             )),
 
             incoming_active_socket_receiver: Mutex::new(Some(incoming_active_socket_receiver)),
-            incoming_active_network_receiver: Mutex::new(Some(incoming_active_network_receiver)),
         }
     }
 
@@ -110,13 +170,11 @@ impl ServerState {
     /// started servers.
     pub(super) async fn update_connection_server(
         &self,
-        server_configs: HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>,
+        server_configs: HashMap<ConnectionServerId, ConnectionServerType>,
     ) -> Result<HashMap<ConnectionServerId, ConnectionServerInfo>, MediumError> {
         // First, validate that the current platform supports all requested server types.
         let supported_server_types = self.supported_connection_server_types();
-        if server_configs
-            .values()
-            .any(|(_, server_type)| !supported_server_types.contains(server_type))
+        if server_configs.values().any(|server_type| !supported_server_types.contains(server_type))
         {
             return Err(MediumError::UnsupportedConnectionServerType);
         }
@@ -143,14 +201,6 @@ impl ServerState {
             server_info_map.extend(id_gatt_map.into_iter())
         }
 
-        // Handle TCP server requests.
-        let tcp_server_ids =
-            Self::get_server_configs_by_type(&server_configs, ConnectionServerType::Tcp);
-        if let Ok(id_tcp_socket_map) =
-            self.tcp_server_state.lock().await.update(tcp_server_ids).await
-        {
-            server_info_map.extend(id_tcp_socket_map.into_iter())
-        }
         // Handle UDP server requests.
         let udp_server_ids =
             Self::get_server_configs_by_type(&server_configs, ConnectionServerType::Udp);
@@ -166,26 +216,12 @@ impl ServerState {
     /// Returns a slice of `ConnectionServerType`s supported by this `ServerState`.
     pub(super) fn supported_connection_server_types(&self) -> &[ConnectionServerType] {
         // TODO: Read from system state.
-        &[
-            ConnectionServerType::L2cap,
-            ConnectionServerType::Gatt,
-            ConnectionServerType::Tcp,
-            ConnectionServerType::Udp,
-        ]
-    }
-
-    pub(super) fn broadcasting_networks(
-        &self,
-    ) -> Result<mpsc::Receiver<BroadcastingNetwork>, AlreadySubscribed> {
-        // SAFETY: A poisoned lock is a panic condition and indicates a bug.
-        #[allow(clippy::expect_used)]
-        let mut receiver = self.incoming_active_network_receiver.lock().expect("Lock poisoned");
-        receiver.take().ok_or(AlreadySubscribed {})
+        &[ConnectionServerType::L2cap, ConnectionServerType::Gatt, ConnectionServerType::Udp]
     }
 
     pub(super) fn active_server_sockets(
         &self,
-    ) -> Result<mpsc::Receiver<BroadcastingActiveSockets>, AlreadySubscribed> {
+    ) -> Result<mpsc::Receiver<Box<dyn IncomingConnectionListener>>, AlreadySubscribed> {
         // SAFETY: A poisoned lock is a panic condition and indicates a bug.
         #[allow(clippy::expect_used)]
         let mut receiver = self.incoming_active_socket_receiver.lock().expect("Lock poisoned");
@@ -193,18 +229,20 @@ impl ServerState {
     }
 
     fn get_server_configs_by_type(
-        server_configs: &HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>,
+        server_configs: &HashMap<ConnectionServerId, ConnectionServerType>,
         requested_server_type: ConnectionServerType,
-    ) -> HashMap<ConnectionServerId, CommunicationProtocol> {
+    ) -> Vec<ConnectionServerId> {
         server_configs
             .iter()
-            .filter_map(|(k, (communication_protocol, server_type))| {
-                if *server_type == requested_server_type {
-                    Some((*k, *communication_protocol))
-                } else {
-                    None
-                }
-            })
+            .filter_map(
+                |(k, server_type)| {
+                    if *server_type == requested_server_type {
+                        Some(*k)
+                    } else {
+                        None
+                    }
+                },
+            )
             .collect()
     }
 
@@ -228,11 +266,7 @@ impl ServerState {
 /// Holds information about an active GATT server.
 #[allow(dead_code)]
 struct GattServerInfo {
-    /// The underlying `GattServer` instance.
-    gatt_server: Arc<AsyncMutex<Box<dyn GattServer>>>,
-    /// Task handle for the event loop monitoring client connections/events for this server.
-    event_task: JoinHandle<()>,
-    broadcast_state_sender: watch::Sender<bool>,
+    active_state_sender: watch::Sender<bool>,
 }
 
 /// Manages the lifecycle of the GATT server.
@@ -243,14 +277,14 @@ pub(super) struct GattServerState {
     gatt_servers: HashMap<ConnectionServerId, GattServerInfo>,
     /// Active connections to clients, per server.
     client_sockets: Arc<AsyncMutex<HashMap<ConnectionServerId, ClientSocketsMap>>>,
-    active_socket_sender: mpsc::Sender<BroadcastingActiveSockets>,
+    active_socket_sender: mpsc::Sender<Box<dyn IncomingConnectionListener>>,
 }
 
 impl GattServerState {
     /// Creates a new `GattServerState` instance.
     fn new(
         ble_api: Arc<dyn BleApi>,
-        active_socket_sender: mpsc::Sender<BroadcastingActiveSockets>,
+        active_socket_sender: mpsc::Sender<Box<dyn IncomingConnectionListener>>,
     ) -> Self {
         Self {
             ble_api,
@@ -292,9 +326,10 @@ impl GattServerState {
     /// no longer in the set.
     pub(super) async fn update(
         &mut self,
-        server_ids: HashMap<ConnectionServerId, CommunicationProtocol>,
+        server_ids: Vec<ConnectionServerId>,
     ) -> Result<HashMap<ConnectionServerId, ConnectionServerInfo>, MediumError> {
-        for (&server_id, &communication_protocol) in server_ids.iter() {
+        let mut results = HashMap::new();
+        for &server_id in server_ids.iter() {
             if !self.gatt_servers.contains_key(&server_id) {
                 warn!("Starting GATT server for {server_id:?}");
                 let ble_api = self.ble_api.clone();
@@ -306,24 +341,32 @@ impl GattServerState {
                 match gatt_server_start_task.await {
                     Ok(Ok(gatt_server)) => {
                         info!("Successfully started GATT server for {server_id:?}");
-                        let (broadcast_state_sender, broadcast_state) = watch::channel(true);
+                        let (active_state_sender, active_state) = watch::channel(true);
                         let gatt_server_arc = Arc::new(AsyncMutex::new(gatt_server));
 
+                        let (client_socket_sender, client_socket_receiver) =
+                            mpsc::channel::<Box<dyn PhysicalSocket>>(INCOMING_SOCKET_BUFFER_SIZE);
                         let event_task = tokio::spawn(Self::handle_gatt_server_events(
                             server_id,
                             gatt_server_arc.clone(),
                             self.client_sockets.clone(),
-                            self.active_socket_sender.clone(),
-                            communication_protocol,
-                            broadcast_state.clone(),
+                            client_socket_sender,
+                            active_state.clone(),
                         ));
-                        let server_info = GattServerInfo {
-                            gatt_server: gatt_server_arc,
-                            broadcast_state_sender,
-                            event_task,
-                        };
+                        let server_info = GattServerInfo { active_state_sender };
                         let _ = self.gatt_servers.insert(server_id, server_info);
-                        // TODO: Send active socket to channel - This is now handled inside the event loop.
+                        let active_socket = GattIncomingConnectionListener {
+                            _gatt_server: gatt_server_arc,
+                            event_task,
+                            server_socket: Some(ServerSocket::Custom(client_socket_receiver)),
+                            medium: ConnectionMedium::BleGatt,
+                            active_state,
+                        };
+                        if self.active_socket_sender.send(Box::new(active_socket)).await.is_err() {
+                            warn!("Failed to send GATT ServerSocket to channel for server {server_id:?}");
+                        }
+
+                        let _ = results.insert(server_id, ConnectionServerInfo::Gatt);
                     }
                     Ok(Err(e)) => {
                         warn!("Failed to start GATT server for {server_id:?}: {e}");
@@ -333,21 +376,32 @@ impl GattServerState {
                     }
                 }
             }
-
-            // GATT servers are not stopped here to maintain existing connections,
-            // even if the broadcast that initiated them stops.
-            // TODO: Implement a mechanism to clean up unused GATT servers.
         }
-        // TODO: Return information about the started servers
-        Ok(HashMap::new())
+
+        let ids_to_remove = self
+            .gatt_servers
+            .keys()
+            .filter(|k| !server_ids.contains(k))
+            .copied()
+            .collect::<Vec<_>>();
+        for server_id in ids_to_remove {
+            if let Some(server_info) = self.gatt_servers.remove(&server_id) {
+                info!("Stopping GATT server broadcast for {server_id:?}");
+                // We don't stop the underlying GattServer to maintain existing connections,
+                // but we signal via active_state_sender to stop accepting new connections.
+                if server_info.active_state_sender.send(false).is_err() {
+                    warn!("Failed to send broadcast state through channel for GATT server {server_id:?}");
+                }
+            }
+        }
+        Ok(results)
     }
     async fn handle_gatt_server_events(
         server_id: ConnectionServerId,
         gatt_server_arc: Arc<AsyncMutex<Box<dyn GattServer>>>,
         client_handlers: Arc<AsyncMutex<HashMap<ConnectionServerId, ClientSocketsMap>>>,
-        active_socket_sender: mpsc::Sender<BroadcastingActiveSockets>,
-        communication_protocol: CommunicationProtocol,
-        broadcast_state: watch::Receiver<bool>,
+        client_socket_sender: mpsc::Sender<Box<dyn PhysicalSocket>>,
+        _active_state: watch::Receiver<bool>,
     ) {
         let mut event_receiver = {
             let mut server_guard = gatt_server_arc.lock().await;
@@ -362,26 +416,11 @@ impl GattServerState {
 
         info!("GATT server event loop started for {server_id:?}");
 
-        let (client_socket_sender, client_socket_receiver) =
-            mpsc::channel::<Box<dyn PhysicalSocket>>(INCOMING_SOCKET_BUFFER_SIZE);
-
-        // Send the receiver end out immediately
-        let active_socket = BroadcastingActiveSockets {
-            server_socket: ServerSocket::Custom(client_socket_receiver),
-            medium: ConnectionMedium::BleGatt,
-            broadcast_state, // Pass the receiver
-            communication_protocol,
-        };
-        if active_socket_sender.send(active_socket).await.is_err() {
-            warn!("Failed to send GATT ServerSocket to channel for server {server_id:?}");
-            return;
-        }
-
         while let Some(event_result) = event_receiver.recv().await {
             match event_result {
                 Ok(event) => {
                     match event {
-                        ble::api::GattServerEvent::ClientConnectionStateChanged { state } => {
+                        GattServerEvent::ClientConnectionStateChanged { state } => {
                             info!(
                                 "GATT Client {:?} connection state changed for server {:?}: {:?}",
                                 state.client, server_id, state.state
@@ -415,24 +454,19 @@ impl GattServerState {
                         }
                         other_event => {
                             let client_id = match &other_event {
-                                ble::api::GattServerEvent::CharacteristicWriteRequest {
-                                    client,
-                                    ..
-                                } => Some(*client),
-                                ble::api::GattServerEvent::CharacteristicReadRequest {
-                                    client,
-                                    ..
-                                } => Some(*client),
-                                ble::api::GattServerEvent::DescriptorReadRequest {
-                                    client, ..
-                                } => Some(*client),
-                                ble::api::GattServerEvent::DescriptorWriteRequest {
-                                    client,
-                                    ..
-                                } => Some(*client),
-                                ble::api::GattServerEvent::MtuChanged { client, .. } => {
+                                GattServerEvent::CharacteristicWriteRequest { client, .. } => {
                                     Some(*client)
                                 }
+                                GattServerEvent::CharacteristicReadRequest { client, .. } => {
+                                    Some(*client)
+                                }
+                                GattServerEvent::DescriptorReadRequest { client, .. } => {
+                                    Some(*client)
+                                }
+                                GattServerEvent::DescriptorWriteRequest { client, .. } => {
+                                    Some(*client)
+                                }
+                                GattServerEvent::MtuChanged { client, .. } => Some(*client),
                                 _ => None,
                             };
                             if let Some(client_id) = client_id {
@@ -482,25 +516,21 @@ pub(super) struct L2capServerState {
     ble_api: Arc<dyn BleApi>,
     /// The active L2CAP servers.
     l2cap_servers: HashMap<ConnectionServerId, L2capServerInfo>,
-    active_socket_sender: mpsc::Sender<BroadcastingActiveSockets>,
+    active_socket_sender: mpsc::Sender<Box<dyn IncomingConnectionListener>>,
 }
 
 /// Holds information about an active L2CAP server.
 struct L2capServerInfo {
-    /// The underlying `L2capServer` instance.
-    l2cap_server: Box<dyn L2capServer>,
-    /// The task responsible for monitoring incoming connections for this server.
-    incoming_connection_monitoring_task: JoinHandle<()>,
     /// The Protocol/Service Multiplexer (PSM) for this server.
     psm: u16,
-    broadcast_state_sender: watch::Sender<bool>,
+    active_state_sender: watch::Sender<bool>,
 }
 
 impl L2capServerState {
     /// Creates a new `L2capServerState` instance.
     fn new(
         ble_api: Arc<dyn BleApi>,
-        active_socket_sender: mpsc::Sender<BroadcastingActiveSockets>,
+        active_socket_sender: mpsc::Sender<Box<dyn IncomingConnectionListener>>,
     ) -> Self {
         Self { ble_api, l2cap_servers: HashMap::new(), active_socket_sender }
     }
@@ -511,9 +541,9 @@ impl L2capServerState {
     /// Returns a map of `ConnectionServerId` to the PSM of each successfully started server.
     pub(super) async fn update(
         &mut self,
-        server_ids: HashMap<ConnectionServerId, CommunicationProtocol>,
+        server_ids: Vec<ConnectionServerId>,
     ) -> HashMap<ConnectionServerId, u16> {
-        for (&server_id, &communication_protocol) in server_ids.iter() {
+        for &server_id in server_ids.iter() {
             if !self.l2cap_servers.contains_key(&server_id) {
                 let ble_api = self.ble_api.clone();
                 let l2cap_server_start_task =
@@ -534,40 +564,33 @@ impl L2capServerState {
                 let incoming_connection_monitoring_task =
                     ServerState::monitor_incoming_connections(incoming_connections, socket_sender);
                 let server_socket = ServerSocket::Custom(socket_receiver);
-                let broadcast_state_sender = watch::Sender::new(true);
-                let active_socket = BroadcastingActiveSockets {
-                    server_socket,
+                let (active_state_sender, active_state) = watch::channel(true);
+                let active_socket = L2capIncomingConnectionListener {
+                    l2cap_server: Some(l2cap_server),
+                    incoming_connection_monitoring_task,
+                    server_socket: Some(server_socket),
                     medium: ConnectionMedium::BleL2cap,
-                    broadcast_state: broadcast_state_sender.subscribe(),
-                    communication_protocol,
+                    active_state,
                 };
-                if self.active_socket_sender.send(active_socket).await.is_err() {
+                if self.active_socket_sender.send(Box::new(active_socket)).await.is_err() {
                     warn!("Failed to send active socket through channel");
                 }
 
-                let _ = self.l2cap_servers.insert(
-                    server_id,
-                    L2capServerInfo {
-                        l2cap_server,
-                        incoming_connection_monitoring_task,
-                        psm,
-                        broadcast_state_sender,
-                    },
-                );
+                let _ = self
+                    .l2cap_servers
+                    .insert(server_id, L2capServerInfo { psm, active_state_sender });
             }
         }
 
         let ids_to_remove = self
             .l2cap_servers
             .keys()
-            .filter(|k| !server_ids.contains_key(k))
+            .filter(|k| !server_ids.contains(k))
             .copied()
             .collect::<Vec<_>>();
         for server_id in ids_to_remove {
             if let Some(server_info) = self.l2cap_servers.remove(&server_id) {
-                server_info.l2cap_server.stop();
-                server_info.incoming_connection_monitoring_task.abort();
-                if server_info.broadcast_state_sender.send(false).is_err() {
+                if server_info.active_state_sender.send(false).is_err() {
                     warn!("Failed to send broadcast state through channel");
                 }
             }
@@ -580,92 +603,6 @@ impl L2capServerState {
     }
 }
 
-/// Manages the lifecycle and incoming connections for TCP servers.
-///
-/// This struct is responsible for starting and stopping TCP listeners, and for monitoring
-/// incoming TCP connections, forwarding them as `PhysicalSocket` instances.
-#[derive(Debug)]
-pub(super) struct TcpServerState {
-    active_listeners: HashMap<ConnectionServerId, TcpServerInfo>,
-    incoming_active_socket_sender: mpsc::Sender<BroadcastingActiveSockets>,
-}
-
-#[derive(Debug)]
-struct TcpServerInfo {
-    port: u16,
-    broadcast_state_sender: watch::Sender<bool>,
-}
-
-impl TcpServerState {
-    pub(super) fn new(
-        incoming_active_socket_sender: mpsc::Sender<BroadcastingActiveSockets>,
-    ) -> Self {
-        Self { active_listeners: HashMap::new(), incoming_active_socket_sender }
-    }
-
-    pub(super) async fn update(
-        &mut self,
-        mut server_ids: HashMap<ConnectionServerId, CommunicationProtocol>,
-    ) -> Result<HashMap<ConnectionServerId, ConnectionServerInfo>, MediumError> {
-        let mut active_listeners = mem::take(&mut self.active_listeners);
-        for (id, server_info) in active_listeners.drain() {
-            if server_ids.remove(&id).is_some() {
-                // Still active and insert it back.
-                let _ = self.active_listeners.insert(id, server_info);
-            } else {
-                let _ = server_info.broadcast_state_sender.send(false);
-            }
-        }
-
-        let mut errors = false;
-        // Start new servers
-        for (server_id, communication_protocol) in server_ids {
-            let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
-            match get_network_io().bind_tcp_listener(addr).await {
-                Ok(listener) => match listener.local_addr() {
-                    Ok(addr) => {
-                        let port = addr.port();
-                        let (broadcast_state_sender, broadcast_state) = watch::channel(true);
-                        if self
-                            .incoming_active_socket_sender
-                            .send(BroadcastingActiveSockets {
-                                server_socket: ServerSocket::Tcp(listener),
-                                medium: ConnectionMedium::WifiLan,
-                                broadcast_state,
-                                communication_protocol,
-                            })
-                            .await
-                            .is_err()
-                        {
-                            warn!("Failed to send active TCP server socket through channel");
-                        }
-                        let server_info = TcpServerInfo { port, broadcast_state_sender };
-                        let _ = self.active_listeners.insert(server_id, server_info);
-                    }
-                    Err(e) => {
-                        error!("Failed to get local addr for TCP server {}: {}", server_id.0, e);
-                        errors = true;
-                    }
-                },
-                Err(e) => {
-                    error!("Failed to bind TCP listener for server {}: {}", server_id.0, e);
-                    errors = true;
-                }
-            }
-        }
-
-        if errors && self.active_listeners.is_empty() {
-            Err(MediumError::ServerStartFailure(ConnectionServerType::Tcp))
-        } else {
-            Ok(self
-                .active_listeners
-                .iter()
-                .map(|(id, info)| (*id, ConnectionServerInfo::Tcp { server_port: info.port }))
-                .collect())
-        }
-    }
-}
-
 /// Manages the lifecycle and incoming connections for UDP servers.
 ///
 /// This struct handles the binding of UDP sockets, monitoring for incoming packets,
@@ -673,19 +610,19 @@ impl TcpServerState {
 #[derive(Debug)]
 pub(super) struct UdpServerState {
     active_sockets: HashMap<ConnectionServerId, UdpServerInfo>,
-    incoming_active_socket_sender: mpsc::Sender<BroadcastingActiveSockets>,
+    incoming_active_socket_sender: mpsc::Sender<Box<dyn IncomingConnectionListener>>,
 }
 
 #[derive(Debug)]
 struct UdpServerInfo {
     port: u16,
-    broadcast_state_sender: watch::Sender<bool>,
+    active_state_sender: watch::Sender<bool>,
 }
 
 impl UdpServerState {
     /// Creates a new `UdpServerState`.
     pub(super) fn new(
-        incoming_active_socket_sender: mpsc::Sender<BroadcastingActiveSockets>,
+        incoming_active_socket_sender: mpsc::Sender<Box<dyn IncomingConnectionListener>>,
     ) -> Self {
         Self { active_sockets: HashMap::new(), incoming_active_socket_sender }
     }
@@ -696,38 +633,37 @@ impl UdpServerState {
     /// started server.
     pub(super) async fn update(
         &mut self,
-        mut server_ids: HashMap<ConnectionServerId, CommunicationProtocol>,
+        mut server_ids: Vec<ConnectionServerId>,
     ) -> Result<HashMap<ConnectionServerId, ConnectionServerInfo>, MediumError> {
         let mut active_sockets = mem::take(&mut self.active_sockets);
         for (id, server_info) in active_sockets.drain() {
-            if server_ids.remove(&id).is_some() {
-                // Still active and insert it back.
+            if let Some(pos) = server_ids.iter().position(|&x| x == id) {
+                let _ = server_ids.remove(pos);
                 let _ = self.active_sockets.insert(id, server_info);
             } else {
                 info!("Stop UDP server at port {}", server_info.port);
-                let _ = server_info.broadcast_state_sender.send(false);
+                let _ = server_info.active_state_sender.send(false);
             }
         }
 
         let mut errors = false;
         // Start new servers
-        for (server_id, communication_protocol) in server_ids {
+        for server_id in server_ids {
             let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
             match get_network_io().bind_udp_socket(addr).await {
                 Ok(socket) => match socket.local_addr() {
                     Ok(addr) => {
                         let port = addr.port();
                         info!("UDP server is opened at port {port}",);
-                        let (broadcast_state_sender, broadcast_state) = watch::channel(true);
-                        let server_info = UdpServerInfo { port, broadcast_state_sender };
+                        let (active_state_sender, active_state) = watch::channel(true);
+                        let server_info = UdpServerInfo { port, active_state_sender };
                         let _ = self
                             .incoming_active_socket_sender
-                            .send(BroadcastingActiveSockets {
-                                server_socket: ServerSocket::Udp(socket),
+                            .send(Box::new(DefaultIncomingConnectionListener {
+                                server_socket: Some(ServerSocket::Udp(socket)),
                                 medium: ConnectionMedium::WifiLan,
-                                broadcast_state,
-                                communication_protocol,
-                            })
+                                active_state,
+                            }))
                             .await;
                         let _ = self.active_sockets.insert(server_id, server_info);
                     }

@@ -26,8 +26,6 @@ use crate::broadcast::engine::scheme_encoder::{EncodingScheme, SchemeEncoder};
 use crate::broadcast::engine::server_config::ConnectionServerConfig;
 use crate::broadcast::engine::EngineAction;
 use crate::broadcast::{server_id, BroadcastEngineRequest, BroadcastError};
-
-use crate::connection::CommunicationProtocol;
 use crate::discovery::fast_init_adv::DiscoveryType;
 use crate::medium::{
     BroadcastMedium, BroadcastMediumRequest, BroadcastPriority, ConnectionServerId,
@@ -313,10 +311,7 @@ impl StateManager {
         let mut broadcast_medium_requests = vec![];
         for (&medium, encoding_requests) in requests_by_medium.iter_mut() {
             if medium == BroadcastMedium::BleExtended || medium == BroadcastMedium::BleLegacy {
-                if let Some(psm) = self
-                    .state
-                    .connection_server_config
-                    .lookup_psm_from_server_info(CommunicationProtocol::Unified)
+                if let Some(psm) = self.state.connection_server_config.lookup_psm_from_server_info()
                 {
                     Self::add_psm_de(encoding_requests, psm);
                 }
@@ -348,9 +343,7 @@ impl StateManager {
             };
 
             let server_info = server_type.and_then(|server_type| {
-                self.state
-                    .connection_server_config
-                    .lookup_server_info(server_id(CommunicationProtocol::Unified, server_type))
+                self.state.connection_server_config.lookup_server_info(server_id(server_type))
             });
             broadcast_medium_requests.extend(adv_bytes.into_iter().map(|content| {
                 BroadcastMediumRequest {

@@ -25,11 +25,11 @@ pub(crate) mod macos;
 #[cfg(target_os = "windows")]
 pub(crate) mod windows;
 
-#[cfg(all(target_os = "android", feature = "aosp"))]
-/// AOSP BLE used by Mainline.
-pub mod aosp;
+#[cfg(feature = "jni")]
+/// JNI BLE used by Mainline.
+pub mod android_jni;
 
-#[cfg(all(target_os = "android", not(feature = "aosp")))]
+#[cfg(all(target_os = "android", not(feature = "jni")))]
 /// Android BLE used by GmsCore.
 pub mod android;
 

@@ -1,6 +1,8 @@
 load("//java/com/google/devtools/staticanalysis/java/checker:build_defs.bzl", "android_library_with_nullness_check")
 load("//tools/build_defs/android:rules.bzl", "android_binary")
 
+package(default_applicable_licenses = ["//third_party/beto_core:license"])
+
 default_manifest_values = {
     "debuggable": "true",
     "package": "com.google.nearby.ldttestapp",

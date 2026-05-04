@@ -23,6 +23,7 @@ ble.workspace = true
 mdns.workspace = true
 ip_network.workspace = true
 wifi_direct.workspace = true
+wifi_aware.workspace = true
 wifi_utilities.workspace = true
 log.workspace = true
 crypto_provider = { workspace = true, features = ["std", "alloc"] }

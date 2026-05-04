@@ -1,5 +1,8 @@
 package {
-    default_visibility: ["//external/rust/beto-rust:__subpackages__"],
+    default_visibility: [
+        "//external/rust/beto-rust:__subpackages__",
+        "//packages/modules/BetterTogether:__subpackages__",
+    ],
     default_applicable_licenses: ["external_rust_beto-rust_license"],
 }
 
@@ -70,6 +73,10 @@ rust_library_rlib {
     crate_name: "storage",
     defaults: ["beto_rust_defaults"],
     host_supported: false,
+    apex_available: [
+        "com.android.bettertogether",
+    ],
+    min_sdk_version: "apex_inherit",
     srcs: ["storage/src/lib.rs"],
     rustlibs: [
         "libfutures",
@@ -90,6 +97,10 @@ rust_library_rlib {
     crate_name: "device_info",
     defaults: ["beto_rust_defaults"],
     host_supported: false,
+    apex_available: [
+        "com.android.bettertogether",
+    ],
+    min_sdk_version: "apex_inherit",
     srcs: ["device_info/src/lib.rs"],
     rustlibs: [
         "libcfg_if",

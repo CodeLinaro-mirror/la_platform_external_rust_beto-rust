@@ -22,5 +22,5 @@
 //! Test BLE FFI.
 
 /// Module to test BLE FFI.
-#[cfg(feature = "aosp")]
+#[cfg(feature = "jni")]
 pub mod ffi_test;

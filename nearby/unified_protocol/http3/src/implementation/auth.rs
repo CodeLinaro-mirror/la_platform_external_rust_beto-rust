@@ -104,3 +104,87 @@ pub(crate) fn export_tls_keying_material(
         .map_err(|e| Http3Error::InternalError(e.to_string()))?;
     Ok(tls_keying_material)
 }
+
+#[cfg(feature = "blaze")]
+pub(crate) fn export_tls_keying_material(
+    ssl: *mut bssl_sys::SSL,
+    out_len: usize,
+    label: &str,
+) -> Result<Vec<u8>, crate::Http3Error> {
+    let mut out = vec![0u8; out_len];
+    let label_cstr = std::ffi::CString::new(label)
+        .map_err(|e| crate::Http3Error::InternalError(format!("Invalid label: {}", e)))?;
+    // Safety:
+    // - `ssl` is a valid pointer to an `SSL` structure managed by `quiche`.
+    // - `out` is a valid mutable slice of length `out_len`.
+    // - `label_cstr` is a valid null-terminated string.
+    let rc = unsafe {
+        bssl_sys::SSL_export_keying_material(
+            ssl,
+            out.as_mut_ptr(),
+            out_len,
+            label_cstr.as_ptr(),
+            label_cstr.to_bytes().len(),
+            std::ptr::null(),
+            0,
+            0,
+        )
+    };
+    if rc == 1 {
+        Ok(out)
+    } else {
+        Err(crate::Http3Error::InternalError("Failed to export keying material".to_string()))
+    }
+}
+
+#[cfg(feature = "blaze")]
+pub(crate) fn configure_ssl_builder_for_auth(
+    quiche_config: &mut quiche::Config,
+    auth_mode: &crate::AuthMode,
+    _is_server: bool,
+) -> Result<(), crate::Http3Error> {
+    match auth_mode {
+        crate::AuthMode::RawPublicKey { .. } => {
+            todo!();
+        }
+        crate::AuthMode::PreSharedKey { .. } => {
+            todo!()
+        }
+        crate::AuthMode::Unauthenticated => {
+            let ctx_ptr = quiche_config.bssl_ctx_ptr();
+            let key = b"dummy_psk_key_bytes_32_bytes_at_least";
+            let identity = b"dummy_identity";
+
+            // SAFETY: We are calling BoringSSL FFI functions. We ensure pointers are valid.
+            unsafe {
+                let hash = bssl_sys::EVP_sha256();
+                let cred = bssl_sys::SSL_CREDENTIAL_new_pre_shared_key(
+                    key.as_ptr(),
+                    key.len(),
+                    identity.as_ptr(),
+                    identity.len(),
+                    hash,
+                    std::ptr::null(),
+                    0,
+                );
+                if cred.is_null() {
+                    return Err(crate::Http3Error::InternalError(
+                        "Failed to create SSL_CREDENTIAL for PSK".to_string(),
+                    ));
+                }
+
+                let rc = bssl_sys::SSL_CTX_add1_credential(ctx_ptr, cred);
+                if rc != 1 {
+                    bssl_sys::SSL_CREDENTIAL_free(cred);
+                    return Err(crate::Http3Error::InternalError(
+                        "Failed to add credential to SSL_CTX".to_string(),
+                    ));
+                }
+
+                // SSL_CTX_add1_credential increments the reference count, so we must free our reference.
+                bssl_sys::SSL_CREDENTIAL_free(cred);
+            }
+        }
+    }
+    Ok(())
+}

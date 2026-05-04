@@ -23,11 +23,13 @@
 //! `todo!()` blocks in the core are replaced with real logic, these tests should be
 //! transitioned to `session_v2` to verify the new architecture.
 
+#![allow(unused_results)]
+
 use anyhow::Context as _;
 use nearby_core::api::{
-    AttestationProfile, AuthenticationPolicy, DiscoveryConfig, HighBandwidthClientSession,
-    OptimizationProfile, PinComparison, RegisteredService, ServerSession, ServiceConfig, ServiceId,
-    SessionConfig, VisibilityScope,
+    AttestationProfile, AuthenticationPolicy, AuthenticationResult, DiscoveryConfig,
+    HighBandwidthClientSession, OptimizationProfile, PinComparison, RegisteredService,
+    ServerSession, ServiceConfig, ServiceId, SessionConfig, VisibilityScope,
 };
 use nearby_core::fakes::simulator::DeviceSimulatorV2;
 use nearby_core::fakes::virtual_env::VirtualEnvironment;
@@ -452,6 +454,659 @@ fn test_v2_discovery_flow() -> anyhow::Result<()> {
         println!("6. Stop Broadcaster and Verify (ADV-01 stop)");
         drop(service);
         println!("  Discovery Smoke Test finished successfully");
+        Ok::<(), anyhow::Error>(())
+    })?;
+
+    runtime.shutdown_timeout(Duration::from_millis(500));
+    Ok(())
+}
+
+/// Verifies an Advertiser Can Handle Multiple Concurrent Clients.
+/// Test ID: CONN-01
+#[test]
+fn test_v2_conn_01_multiple_clients() -> anyhow::Result<()> {
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
+
+    use nearby_core::fakes::virtual_mediums::CURRENT_DEVICE_IP;
+    use std::sync::Arc;
+
+    runtime.block_on(async {
+        let _ = env_logger::Builder::from_env(
+            env_logger::Env::default().default_filter_or("info,quiche=warn,http3=warn,h3=warn"),
+        )
+        .is_test(true)
+        .try_init();
+
+        let temp_dir = tempfile::tempdir()?;
+        unified_protocol_common::setup_common_file_paths(
+            temp_dir.path().to_path_buf(),
+            temp_dir.path().to_path_buf(),
+        );
+
+        let _ = unified_protocol_common::set_network_io(Box::new(
+            nearby_core::fakes::virtual_mediums::VirtualNetworkIO {},
+        ));
+
+        println!("1. Setup Scenario (1 Advertiser, 2 Clients)");
+        let env = VirtualEnvironment::new();
+
+        let advertiser_ip = "127.0.0.1".parse()?;
+        let client_b_ip = "127.0.0.2".parse()?;
+        let client_c_ip = "127.0.0.3".parse()?;
+
+        let advertiser = CURRENT_DEVICE_IP
+            .scope(advertiser_ip, async {
+                DeviceSimulatorV2::new("Advertiser", env.clone(), advertiser_ip).await
+            })
+            .await;
+        let client_b = CURRENT_DEVICE_IP
+            .scope(client_b_ip, async {
+                DeviceSimulatorV2::new("ClientB", env.clone(), client_b_ip).await
+            })
+            .await;
+        let client_c = CURRENT_DEVICE_IP
+            .scope(client_c_ip, async {
+                DeviceSimulatorV2::new("ClientC", env.clone(), client_c_ip).await
+            })
+            .await;
+
+        let service_id = ServiceId::from(Uuid::from_u128(100));
+        let auth_policy = AuthenticationPolicy::new(
+            AttestationProfile::None,
+            PinComparison::CredentialPossessionNotAllowed,
+        );
+
+        println!("2. Advertiser registers service");
+        let service = CURRENT_DEVICE_IP
+            .scope(advertiser_ip, async {
+                advertiser
+                    .client
+                    .register_service(ServiceConfig::new(
+                        service_id,
+                        VisibilityScope::Everyone,
+                        auth_policy,
+                        true,
+                        None,
+                    ))
+                    .await
+                    .context("Failed to register service")
+            })
+            .await?;
+
+        let _vis = CURRENT_DEVICE_IP
+            .scope(advertiser_ip, async {
+                service.request_temporary_public_visibility().await.context("Failed visibility")
+            })
+            .await?;
+
+        println!("3. Clients start Discovery and connect");
+
+        let service_id_clone = service_id;
+        let run_client = move |client: Arc<DeviceSimulatorV2>,
+                               ip: std::net::IpAddr,
+                               name: &'static str| {
+            let sid = service_id_clone;
+            async move {
+                CURRENT_DEVICE_IP
+                    .scope(ip, async move {
+                        println!("  [{name}] Starting discovery...");
+                        let disc_handle = client
+                            .client
+                            .start_discovery(DiscoveryConfig::new(sid, VisibilityScope::Everyone))
+                            .await
+                            .context("Failed discovery")?;
+
+                        println!("  [{name}] Waiting for discovery...");
+                        let mut rx = disc_handle.discovered_devices();
+                        let dev = timeout(Duration::from_secs(10), async {
+                            loop {
+                                {
+                                    let devices = rx.borrow();
+                                    for d in devices.iter() {
+                                        if d.device_info().name().raw_device_name() == "Advertiser"
+                                        {
+                                            return Ok::<_, anyhow::Error>(d.clone());
+                                        }
+                                    }
+                                }
+                                rx.changed().await.context("Discovery channel closed")?;
+                            }
+                        })
+                        .await
+                        .context("Timeout waiting for discovery")??;
+
+                        println!("  [{name}] Connecting...");
+                        let auth_res = dev
+                            .create_high_bandwidth_session(
+                                OptimizationProfile::BulkTransfer,
+                                SessionConfig::default(),
+                            )
+                            .await
+                            .context("Failed to create session")?;
+
+                        println!("  [{name}] Handling auth...");
+                        let session = handle_initiator_auth_high(auth_res).await?;
+                        println!("  [{name}] Connected!");
+                        Ok::<_, anyhow::Error>(session)
+                    })
+                    .await
+            }
+        };
+
+        let client_b_arc = Arc::new(client_b);
+        let client_c_arc = Arc::new(client_c);
+
+        println!("4. Advertiser awaits next_session() in a loop");
+
+        let s_handle = service.clone();
+        let advertiser_handle = tokio::spawn(CURRENT_DEVICE_IP.scope(advertiser_ip, async move {
+            let auth_res1 = s_handle.next_session().await.context("Failed to get session 1")?;
+            let sess1 = match auth_res1 {
+                nearby_core::api::ServerAuthenticationResult::Authenticated { session, .. } => {
+                    session
+                }
+                nearby_core::api::ServerAuthenticationResult::PinCodeCompareRequired {
+                    pin_compare_handler,
+                    ..
+                } => {
+                    println!(
+                        "  [Advertiser] PIN Required: {}, accepting...",
+                        pin_compare_handler.pin_code()
+                    );
+                    pin_compare_handler.accept().map_err(|e| anyhow::anyhow!("{e:?}"))?
+                }
+            };
+            let auth_res2 = s_handle.next_session().await.context("Failed to get session 2")?;
+            let sess2 = match auth_res2 {
+                nearby_core::api::ServerAuthenticationResult::Authenticated { session, .. } => {
+                    session
+                }
+                nearby_core::api::ServerAuthenticationResult::PinCodeCompareRequired {
+                    pin_compare_handler,
+                    ..
+                } => {
+                    println!(
+                        "  [Advertiser] PIN Required: {}, accepting...",
+                        pin_compare_handler.pin_code()
+                    );
+                    pin_compare_handler.accept().map_err(|e| anyhow::anyhow!("{e:?}"))?
+                }
+            };
+            Ok::<_, anyhow::Error>((sess1, sess2))
+        }));
+
+        println!("3. Clients start Discovery and connect");
+        let session_b = run_client(client_b_arc.clone(), client_b_ip, "ClientB").await?;
+        let session_c = run_client(client_c_arc, client_c_ip, "ClientC").await?;
+
+        let (_sess1, _sess2) = timeout(Duration::from_secs(30), advertiser_handle)
+            .await
+            .context("Timeout waiting for advertiser sessions")??
+            .context("Error in advertiser session loop")?;
+
+        println!("  [Success] Advertiser received two sessions.");
+
+        session_b.close().await;
+        session_c.close().await;
+
+        println!("  CONN-01 finished successfully");
+        Ok::<(), anyhow::Error>(())
+    })?;
+
+    runtime.shutdown_timeout(Duration::from_millis(500));
+    Ok(())
+}
+
+/// Verify Server Session Ends When Client Closes Connection.
+/// Test ID: CONN-02
+#[test]
+fn test_v2_conn_02_client_close() -> anyhow::Result<()> {
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+
+    use nearby_core::fakes::virtual_mediums::CURRENT_DEVICE_IP;
+    use tokio::sync::oneshot;
+
+    runtime.block_on(async {
+        let _ = env_logger::Builder::from_env(
+            env_logger::Env::default().default_filter_or("info,quiche=warn,http3=warn,h3=warn"),
+        )
+        .is_test(true)
+        .try_init();
+
+        let temp_dir = tempfile::tempdir()?;
+        unified_protocol_common::setup_common_file_paths(
+            temp_dir.path().to_path_buf(),
+            temp_dir.path().to_path_buf(),
+        );
+
+        let _ = unified_protocol_common::set_network_io(Box::new(
+            nearby_core::fakes::virtual_mediums::VirtualNetworkIO {},
+        ));
+
+        println!("1. Setup Scenario (1 Advertiser, 1 Client)");
+        let env = VirtualEnvironment::new();
+
+        let advertiser_ip = "127.0.0.1".parse()?;
+        let client_ip = "127.0.0.2".parse()?;
+
+        let advertiser = CURRENT_DEVICE_IP
+            .scope(advertiser_ip, async {
+                DeviceSimulatorV2::new("Advertiser", env.clone(), advertiser_ip).await
+            })
+            .await;
+        let client = CURRENT_DEVICE_IP
+            .scope(client_ip, async {
+                DeviceSimulatorV2::new("Client", env.clone(), client_ip).await
+            })
+            .await;
+
+        let service_id = ServiceId::from(Uuid::from_u128(100));
+        let auth_policy = AuthenticationPolicy::new(
+            AttestationProfile::None,
+            PinComparison::CredentialPossessionNotAllowed,
+        );
+
+        println!("2. Advertiser registers service");
+        let service = CURRENT_DEVICE_IP
+            .scope(advertiser_ip, async {
+                advertiser
+                    .client
+                    .register_service(ServiceConfig::new(
+                        service_id,
+                        VisibilityScope::Everyone,
+                        auth_policy,
+                        true,
+                        None,
+                    ))
+                    .await
+                    .context("Failed to register service")
+            })
+            .await?;
+
+        let _vis = CURRENT_DEVICE_IP
+            .scope(advertiser_ip, async {
+                service.request_temporary_public_visibility().await.context("Failed visibility")
+            })
+            .await?;
+
+        println!("3. Client discovers and connects");
+        let disc_handle = CURRENT_DEVICE_IP
+            .scope(client_ip, async {
+                client
+                    .client
+                    .start_discovery(DiscoveryConfig::new(service_id, VisibilityScope::Everyone))
+                    .await
+                    .context("Failed discovery")
+            })
+            .await?;
+
+        let mut rx = disc_handle.discovered_devices();
+        let dev = timeout(Duration::from_secs(10), async {
+            loop {
+                {
+                    let devices = rx.borrow();
+                    if let Some(d) = devices.first() {
+                        return Ok::<_, anyhow::Error>(d.clone());
+                    }
+                }
+                rx.changed().await.context("Discovery channel closed")?;
+            }
+        })
+        .await
+        .context("Timeout waiting for discovery")??;
+
+        println!("4. Advertiser accepts session in background");
+        let s_handle = service.clone();
+        let advertiser_handle: tokio::task::JoinHandle<
+            Result<Box<dyn ServerSession>, anyhow::Error>,
+        > = tokio::spawn(CURRENT_DEVICE_IP.scope(advertiser_ip, async move {
+            println!("[Advertiser] Calling next_session()...");
+            let auth_result = s_handle.next_session().await.context("No session received")?;
+            println!("[Advertiser] next_session() returned!");
+            match auth_result {
+                nearby_core::api::ServerAuthenticationResult::Authenticated { session, .. } => {
+                    Ok(session)
+                }
+                nearby_core::api::ServerAuthenticationResult::PinCodeCompareRequired {
+                    pin_compare_handler,
+                    ..
+                } => {
+                    println!(
+                        "  [Advertiser] PIN Required: {}, accepting...",
+                        pin_compare_handler.pin_code()
+                    );
+                    Ok(pin_compare_handler.accept().map_err(|e| anyhow::anyhow!("{e:?}"))?)
+                }
+            }
+        }));
+
+        let auth_res = CURRENT_DEVICE_IP
+            .scope(client_ip, async {
+                dev.create_high_bandwidth_session(
+                    OptimizationProfile::BulkTransfer,
+                    SessionConfig::default(),
+                )
+                .await
+                .context("Failed to create session")
+            })
+            .await?;
+
+        let client_session = CURRENT_DEVICE_IP
+            .scope(client_ip, async { handle_initiator_auth_high(auth_res).await })
+            .await?;
+
+        let server_session = advertiser_handle.await??;
+
+        let (exit_tx, exit_rx) = oneshot::channel();
+        let session_clone = server_session.box_clone();
+        tokio::spawn(async move {
+            while let Some(_event) = session_clone.server_session_event().await {
+                // Ignore events
+            }
+            let _ = exit_tx.send(());
+        });
+
+        println!("5. Client closes session");
+        client_session.close().await;
+
+        println!("6. Verify Advertiser's event loop exits");
+        timeout(Duration::from_secs(5), exit_rx)
+            .await
+            .context("Timeout waiting for server session event loop to exit")?
+            .context("Exit channel closed without message")?;
+
+        println!("  [Success] Server session event loop exited correctly.");
+        println!("  CONN-02 finished successfully");
+        Ok::<(), anyhow::Error>(())
+    })?;
+
+    runtime.shutdown_timeout(Duration::from_millis(500));
+    Ok(())
+}
+
+/// Verify Connection Succeeds After Both Users Accept PIN.
+/// Test ID: AUTH-02
+#[test]
+fn test_v2_auth_02_pin_accept() -> anyhow::Result<()> {
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+
+    use nearby_core::fakes::virtual_mediums::CURRENT_DEVICE_IP;
+
+    runtime.block_on(async {
+        let _ = env_logger::Builder::from_env(
+            env_logger::Env::default().default_filter_or("info,quiche=warn,http3=warn,h3=warn"),
+        )
+        .is_test(true)
+        .try_init();
+
+        let temp_dir = tempfile::tempdir()?;
+        unified_protocol_common::setup_common_file_paths(
+            temp_dir.path().to_path_buf(),
+            temp_dir.path().to_path_buf(),
+        );
+
+        let _ = unified_protocol_common::set_network_io(Box::new(
+            nearby_core::fakes::virtual_mediums::VirtualNetworkIO {},
+        ));
+
+        println!("1. Setup Virtual Environment");
+        let env = VirtualEnvironment::new();
+        let service_id = ServiceId::from(Uuid::from_u128(100));
+
+        println!("2. Start Broadcaster (Advertiser)");
+        let advertiser_ip = "127.0.0.2".parse()?;
+        let advertiser = DeviceSimulatorV2::new("Advertiser", env.clone(), advertiser_ip).await;
+
+        let auth_policy = AuthenticationPolicy::new(
+            AttestationProfile::None,
+            PinComparison::CredentialPossessionNotAllowed, // Forces PIN
+        );
+
+        let service = advertiser
+            .client
+            .register_service(ServiceConfig::new(
+                service_id,
+                VisibilityScope::Everyone,
+                auth_policy,
+                true,
+                None,
+            ))
+            .await
+            .context("Failed to register service")?;
+
+        let _vis =
+            service.request_temporary_public_visibility().await.context("Failed visibility")?;
+
+        println!("3. Advertiser awaits next_session() in background");
+        let advertiser_handle = tokio::spawn(CURRENT_DEVICE_IP.scope(advertiser_ip, async move {
+            let auth_result =
+                service.next_session().await.context("Advertiser failed to receive session")?;
+            Ok::<_, anyhow::Error>(auth_result)
+        }));
+
+        println!("4. Client discovers and connects");
+        let client_ip = "127.0.0.1".parse()?;
+        let client = DeviceSimulatorV2::new("Client", env.clone(), client_ip).await;
+
+        let disc_handle = client
+            .client
+            .start_discovery(DiscoveryConfig::new(service_id, VisibilityScope::Everyone))
+            .await
+            .context("Failed discovery")?;
+
+        let mut rx = disc_handle.discovered_devices();
+        let dev = timeout(Duration::from_secs(10), async {
+            loop {
+                {
+                    let devices = rx.borrow();
+                    if let Some(d) = devices
+                        .iter()
+                        .find(|d| d.device_info().name().raw_device_name() == "Advertiser")
+                    {
+                        return Ok::<_, anyhow::Error>(d.clone());
+                    }
+                }
+                rx.changed().await.context("Discovery channel closed")?;
+            }
+        })
+        .await
+        .context("Timeout waiting for discovery")??;
+
+        let auth_res = dev
+            .create_high_bandwidth_session(
+                OptimizationProfile::BulkTransfer,
+                SessionConfig::default(),
+            )
+            .await
+            .context("Failed to create session")?;
+
+        println!("5. Verify PIN Code Compare Required on both sides");
+        let client_handler = match auth_res {
+            AuthenticationResult::Authenticated { .. } => {
+                anyhow::bail!("Expected PIN comparison required on client")
+            }
+            AuthenticationResult::PinCodeCompareRequired { pin_compare_handler } => {
+                pin_compare_handler
+            }
+        };
+
+        let server_auth_res = advertiser_handle.await.context("Advertiser handle panicked")??;
+
+        let server_handler = match server_auth_res {
+            AuthenticationResult::Authenticated { .. } => {
+                anyhow::bail!("Expected PIN comparison required on server")
+            }
+            AuthenticationResult::PinCodeCompareRequired { pin_compare_handler } => {
+                pin_compare_handler
+            }
+        };
+
+        println!("6. Assert PIN codes match");
+        assert_eq!(client_handler.pin_code(), server_handler.pin_code());
+        println!("  PIN codes match: {}", client_handler.pin_code());
+
+        println!("7. Accept PIN on both sides");
+        let client_session = client_handler.accept().context("Failed to accept PIN on client")?;
+        let server_session = server_handler.accept().context("Failed to accept PIN on server")?;
+
+        println!("8. Verify sessions established");
+        let _ = client_session;
+        let _ = server_session;
+        println!("  [Success] Sessions successfully established via PIN accept.");
+
+        println!("  AUTH-02 finished successfully");
+        Ok::<(), anyhow::Error>(())
+    })?;
+
+    runtime.shutdown_timeout(Duration::from_millis(500));
+    Ok(())
+}
+
+/// Verify Connection Fails if One User Rejects PIN.
+/// Test ID: AUTH-03
+#[test]
+fn test_v2_auth_03_pin_reject() -> anyhow::Result<()> {
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+
+    use nearby_core::fakes::virtual_mediums::CURRENT_DEVICE_IP;
+
+    runtime.block_on(async {
+        let _ = env_logger::Builder::from_env(
+            env_logger::Env::default().default_filter_or("info,quiche=warn,http3=warn,h3=warn"),
+        )
+        .is_test(true)
+        .try_init();
+
+        let temp_dir = tempfile::tempdir()?;
+        unified_protocol_common::setup_common_file_paths(
+            temp_dir.path().to_path_buf(),
+            temp_dir.path().to_path_buf(),
+        );
+
+        let _ = unified_protocol_common::set_network_io(Box::new(
+            nearby_core::fakes::virtual_mediums::VirtualNetworkIO {},
+        ));
+
+        println!("1. Setup Virtual Environment");
+        let env = VirtualEnvironment::new();
+        let service_id = ServiceId::from(Uuid::from_u128(100));
+
+        println!("2. Start Broadcaster (Advertiser)");
+        let advertiser_ip = "127.0.0.2".parse()?;
+        let advertiser = DeviceSimulatorV2::new("Advertiser", env.clone(), advertiser_ip).await;
+
+        let auth_policy = AuthenticationPolicy::new(
+            AttestationProfile::None,
+            PinComparison::CredentialPossessionNotAllowed, // Forces PIN
+        );
+
+        let service = advertiser
+            .client
+            .register_service(ServiceConfig::new(
+                service_id,
+                VisibilityScope::Everyone,
+                auth_policy,
+                true,
+                None,
+            ))
+            .await
+            .context("Failed to register service")?;
+
+        let _vis =
+            service.request_temporary_public_visibility().await.context("Failed visibility")?;
+
+        println!("3. Advertiser awaits next_session() in background");
+        let advertiser_handle = tokio::spawn(CURRENT_DEVICE_IP.scope(advertiser_ip, async move {
+            let auth_result =
+                service.next_session().await.context("Advertiser failed to receive session")?;
+            Ok::<_, anyhow::Error>(auth_result)
+        }));
+
+        println!("4. Client discovers and connects");
+        let client_ip = "127.0.0.1".parse()?;
+        let client = DeviceSimulatorV2::new("Client", env.clone(), client_ip).await;
+
+        let disc_handle = client
+            .client
+            .start_discovery(DiscoveryConfig::new(service_id, VisibilityScope::Everyone))
+            .await
+            .context("Failed discovery")?;
+
+        let mut rx = disc_handle.discovered_devices();
+        let dev = timeout(Duration::from_secs(10), async {
+            loop {
+                {
+                    let devices = rx.borrow();
+                    if let Some(d) = devices
+                        .iter()
+                        .find(|d| d.device_info().name().raw_device_name() == "Advertiser")
+                    {
+                        return Ok::<_, anyhow::Error>(d.clone());
+                    }
+                }
+                rx.changed().await.context("Discovery channel closed")?;
+            }
+        })
+        .await
+        .context("Timeout waiting for discovery")??;
+
+        let auth_res = dev
+            .create_high_bandwidth_session(
+                OptimizationProfile::BulkTransfer,
+                SessionConfig::default(),
+            )
+            .await
+            .context("Failed to create session")?;
+
+        println!("5. Get PIN Compare Handlers");
+        let client_handler = match auth_res {
+            AuthenticationResult::PinCodeCompareRequired { pin_compare_handler } => {
+                pin_compare_handler
+            }
+            _ => anyhow::bail!("Expected PIN comparison required on client"),
+        };
+
+        let server_auth_res = advertiser_handle.await.context("Advertiser handle panicked")??;
+
+        let server_handler = match server_auth_res {
+            AuthenticationResult::PinCodeCompareRequired { pin_compare_handler } => {
+                pin_compare_handler
+            }
+            _ => anyhow::bail!("Expected PIN comparison required on server"),
+        };
+
+        println!("6. Client rejects PIN");
+        client_handler.reject();
+
+        println!("7. Server accepts PIN and verifies it fails/aborts");
+        let server_session_res = server_handler.accept();
+        match server_session_res {
+            Ok(session) => {
+                println!("  Server obtained session, verifying it is disconnected...");
+                let (exit_tx, exit_rx) = tokio::sync::oneshot::channel();
+                let session_clone = session.box_clone();
+                tokio::spawn(async move {
+                    while let Some(_event) = session_clone.server_session_event().await {
+                        // Ignore events
+                    }
+                    let _ = exit_tx.send(());
+                });
+                timeout(Duration::from_secs(5), exit_rx)
+                    .await
+                    .context("Timeout waiting for server session to terminate after client reject")?
+                    .context("Exit channel closed without message")?;
+                println!("  [Success] Server session terminated correctly.");
+            }
+            Err(e) => {
+                println!("  [Success] Server accept failed as expected: {e:?}");
+            }
+        }
+
+        println!("  AUTH-03 finished successfully");
         Ok::<(), anyhow::Error>(())
     })?;
 

@@ -30,9 +30,8 @@ pub(super) fn pick_best_migration_path(
     current_connection_medium: ConnectionMedium,
 ) -> MediumMigrationPath {
     // First, always prefer Wi-Fi LAN.
-    if let Some(mdns_connection_info) = connection_info_list
-        .iter()
-        .find(|info| matches!(info, ConnectionInfo::Udp { .. } | ConnectionInfo::Tcp { .. }))
+    if let Some(mdns_connection_info) =
+        connection_info_list.iter().find(|info| matches!(info, ConnectionInfo::Udp { .. }))
     {
         if mdns_connection_info.medium().meet_constraints(connection_constraints) {
             return if current_connection_medium != ConnectionMedium::WifiLan {
@@ -74,7 +73,7 @@ pub(super) fn pick_best_connection_info(
     // Simple priority: WiFi LAN > BLE L2CAP > BLE GATT
     connection_info_list
         .iter()
-        .find(|info| matches!(info, ConnectionInfo::Tcp { .. } | ConnectionInfo::Udp { .. }))
+        .find(|info| matches!(info, ConnectionInfo::Udp { .. }))
         .or_else(|| {
             connection_info_list.iter().find(|info| matches!(info, ConnectionInfo::BleL2cap { .. }))
         })

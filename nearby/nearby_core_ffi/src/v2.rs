@@ -215,7 +215,7 @@ pub struct ServiceConfigV2Ffi {
     /// The visibility scope.
     pub visibility_scope: VisibilityScopeV2Ffi,
     /// The authorization policy.
-    pub authorization_policy: AuthenticationPolicyFfi,
+    pub authentication_policy: AuthenticationPolicyFfi,
     /// Whether to use unsolicited broadcast.
     pub use_unsolicited_broadcast: bool,
     /// Optional service-specific information.
@@ -229,7 +229,7 @@ impl TryFrom<ServiceConfigV2Ffi> for ServiceConfig {
         Ok(ServiceConfig::new(
             value.service_id.try_into()?,
             value.visibility_scope.into(),
-            value.authorization_policy.into(),
+            value.authentication_policy.into(),
             value.use_unsolicited_broadcast,
             value.service_specific_info,
         ))
@@ -546,7 +546,7 @@ pub struct DiscoveredDeviceV2 {
     handle: Arc<dyn DiscoveredDevice>,
 }
 
-#[uniffi::export]
+#[uniffi::export(async_runtime = "tokio")]
 impl DiscoveredDeviceV2 {
     /// Returns the device information.
     pub fn device_info(&self) -> DeviceInfoV2Ffi {

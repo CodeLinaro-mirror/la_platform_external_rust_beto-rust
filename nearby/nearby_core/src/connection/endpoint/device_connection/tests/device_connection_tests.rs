@@ -74,7 +74,7 @@ async fn test_update_connection_info_called_on_change() {
         );
 
     let new_info =
-        vec![ConnectionInfo::Tcp { ip_addr: IpAddr::V4("127.0.0.1".parse().unwrap()), port: 1234 }];
+        vec![ConnectionInfo::Udp { ip_addr: IpAddr::V4("127.0.0.1".parse().unwrap()), port: 1234 }];
     connection_info_list_sender.send(new_info.clone()).unwrap();
 
     // Give some time for the monitoring task to run

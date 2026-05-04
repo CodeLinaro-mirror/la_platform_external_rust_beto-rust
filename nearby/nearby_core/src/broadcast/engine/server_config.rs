@@ -28,7 +28,6 @@
 
 use crate::broadcast::engine::state_manager::BroadcastState;
 use crate::broadcast::{server_id, BroadcastEngineRequest, BroadcastEngineRequestPerIdentity};
-use crate::connection::CommunicationProtocol;
 use crate::medium::{ConnectionServerId, ConnectionServerInfo, ConnectionServerType};
 use crate::VisibilityScope;
 use std::collections::{HashMap, HashSet};
@@ -49,8 +48,7 @@ const UP_FOREGROUND_SERVER_TYPES: [ConnectionServerType; 2] =
 pub(super) struct ConnectionServerConfig {
     /// The set of connection server types that the `StateManager` last requested to be started.
     /// This is used to avoid sending redundant requests to the `MediumManager`.
-    requested_server_types:
-        HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>,
+    requested_server_types: HashMap<ConnectionServerId, ConnectionServerType>,
     /// Information about currently running connection servers, as reported by the `MediumManager`.
     server_info: HashMap<ConnectionServerId, ConnectionServerInfo>,
     supported_server_types: HashSet<ConnectionServerType>,
@@ -74,7 +72,7 @@ impl ConnectionServerConfig {
         &mut self,
         broadcast_state: BroadcastState,
         request: &BroadcastEngineRequest,
-    ) -> Option<HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>> {
+    ) -> Option<HashMap<ConnectionServerId, ConnectionServerType>> {
         let calculated_server_types = self.calculate_active_server_types(broadcast_state, request);
         if calculated_server_types == self.requested_server_types {
             // No change and no action needs to be taken.
@@ -106,7 +104,7 @@ impl ConnectionServerConfig {
         &mut self,
         broadcast_state: BroadcastState,
         request: &BroadcastEngineRequest,
-    ) -> HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)> {
+    ) -> HashMap<ConnectionServerId, ConnectionServerType> {
         let mut server_types = HashMap::new();
         if request.is_empty() {
             return server_types;
@@ -123,20 +121,12 @@ impl ConnectionServerConfig {
         server_types
     }
 
-    pub(super) fn lookup_psm_from_server_info(
-        &self,
-        protocol: CommunicationProtocol,
-    ) -> Option<u16> {
+    pub(super) fn lookup_psm_from_server_info(&self) -> Option<u16> {
         self.server_info.iter().find_map(|(id, info)| {
-            if let Some((existing_protocol, _)) = self.requested_server_types.get(id) {
-                if protocol == *existing_protocol {
-                    match info {
-                        ConnectionServerInfo::L2cap { psm } => Some(*psm),
-
-                        _ => None,
-                    }
-                } else {
-                    None
+            if self.requested_server_types.contains_key(id) {
+                match info {
+                    ConnectionServerInfo::L2cap { psm } => Some(*psm),
+                    _ => None,
                 }
             } else {
                 None
@@ -155,7 +145,7 @@ impl ConnectionServerConfig {
         broadcast_state: BroadcastState,
         _services: &HashMap<VisibilityScope, BroadcastEngineRequestPerIdentity>,
         supported_server_types: &HashSet<ConnectionServerType>,
-    ) -> HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)> {
+    ) -> HashMap<ConnectionServerId, ConnectionServerType> {
         // Unified protocol
         let server_types: &[ConnectionServerType] = match broadcast_state {
             BroadcastState::ScreenLockedOrOff => &UP_SCREEN_OFF_SERVER_TYPES,
@@ -171,12 +161,7 @@ impl ConnectionServerConfig {
 
         supported_server_types
             .into_iter()
-            .map(|server_type| {
-                (
-                    server_id(CommunicationProtocol::Unified, server_type),
-                    (CommunicationProtocol::Unified, server_type),
-                )
-            })
+            .map(|server_type| (server_id(server_type), server_type))
             .collect()
     }
 }

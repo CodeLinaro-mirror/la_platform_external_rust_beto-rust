@@ -25,7 +25,6 @@ pub(crate) mod fast_init_scan;
 pub(crate) mod manager;
 pub(crate) mod wakeup_scan;
 
-use crate::connection::CommunicationProtocol;
 use crate::medium::{ConnectionServerId, ConnectionServerType, MediumError};
 use crate::{
     BroadcastHandle, BroadcastRequest, DataElement, DeviceCapability, DiscoveryProtocol, ServiceId,
@@ -139,12 +138,8 @@ pub(crate) struct BroadcastEngineRequestPerIdentity {
     pub(crate) data_elements: HashSet<DataElement>,
 }
 
-fn server_id(
-    protocol: CommunicationProtocol,
-    server_type: ConnectionServerType,
-) -> ConnectionServerId {
+fn server_id(server_type: ConnectionServerType) -> ConnectionServerId {
     let mut hasher = DefaultHasher::new();
-    protocol.hash(&mut hasher);
     server_type.hash(&mut hasher);
     ConnectionServerId(hasher.finish())
 }

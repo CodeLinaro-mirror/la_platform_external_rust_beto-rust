@@ -256,7 +256,10 @@ impl BleScan {
                 scan_priority,
             })
             .await
-            .map_err(|_| MediumError::ScanStart)
+            .map_err(|e| {
+                error!("ble_api.start_scan failed for UUID {uuid} with underlying error: {e:?}");
+                MediumError::ScanStart
+            })
     }
 
     /// Monitors for scan events from the BLE API and forwards them to the `MediumManager`.

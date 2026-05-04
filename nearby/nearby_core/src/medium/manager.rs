@@ -43,9 +43,6 @@ mod server;
 mod sockets;
 mod wifi;
 
-use crate::connection::CommunicationProtocol;
-#[allow(unused_imports)]
-use crate::discovery::DeviceUniqueId;
 use crate::medium::manager::broadcast::BroadcastState;
 use crate::medium::manager::connection::ConnectionState;
 use crate::medium::manager::scan::ScanState;
@@ -53,17 +50,18 @@ use crate::medium::manager::server::ServerState;
 use crate::medium::manager::wifi::WifiMediumApi;
 #[allow(unused_imports)]
 use crate::medium::{
-    BroadcastMedium, BroadcastMediumRequest, BroadcastPriority, BroadcastingActiveSockets,
-    BroadcastingNetwork, ConnectionInfo, ConnectionServerId, ConnectionServerInfo,
-    ConnectionServerType, MediumConnectionRequest, MediumError, MediumManager, MediumScanPriority,
-    Network, NetworkClientConfig, NetworkHostConfig, NetworkInfo, NetworkRole, NetworkType,
-    PhysicalSocket, ScanEvent, ScanMedium,
+    BroadcastMedium, BroadcastMediumRequest, BroadcastPriority, ConnectionInfo, ConnectionServerId,
+    ConnectionServerInfo, ConnectionServerType, IncomingConnectionListener,
+    MediumConnectionRequest, MediumError, MediumManager, MediumScanPriority, Network,
+    NetworkClientConfig, NetworkHostConfig, NetworkInfo, NetworkRole, NetworkType, PhysicalSocket,
+    ScanEvent, ScanMedium,
 };
 use crate::{AlreadySubscribed, UserResolvableError};
 use ::ble::api::uuids::BleUuid;
 use ::ble::api::BleApi;
 use ::ip_network::api::NetworkApi;
 use ::mdns::api::MdnsApi;
+use ::wifi_aware::WifiAwareMedium;
 use ::wifi_direct::{
     WifiDirectGroupConfig, WifiDirectGroupCreateResult, WifiDirectGroupJoinRequest,
     WifiDirectGroupToken, WifiDirectMedium,
@@ -171,6 +169,8 @@ pub(crate) struct MediumManagerImpl {
     #[allow(dead_code)]
     network_api: Option<Arc<dyn NetworkApi>>,
     #[allow(dead_code)]
+    wifi_aware_api: Option<Arc<AsyncMutex<dyn WifiAwareMedium>>>,
+    #[allow(dead_code)]
     mdns_api: Option<Arc<dyn MdnsApi>>,
 }
 
@@ -186,7 +186,7 @@ impl MediumManager for MediumManagerImpl {
     }
     async fn update_connection_server(
         &self,
-        server_configs: HashMap<ConnectionServerId, (CommunicationProtocol, ConnectionServerType)>,
+        server_configs: HashMap<ConnectionServerId, ConnectionServerType>,
     ) -> Result<HashMap<ConnectionServerId, ConnectionServerInfo>, MediumError> {
         self.server_state.update_connection_server(server_configs).await
     }
@@ -319,22 +319,13 @@ impl MediumManager for MediumManagerImpl {
         }
     }
 
-    /// Returns a receiver for monitoring broadcasting networks.
-    ///
-    /// This method allows the caller to subscribe to updates about active broadcasting networks.
-    fn broadcasting_networks(
-        &self,
-    ) -> Result<mpsc::Receiver<BroadcastingNetwork>, AlreadySubscribed> {
-        self.server_state.broadcasting_networks()
-    }
-
     /// Returns a receiver for monitoring active server sockets.
     ///
     /// This method allows the caller to subscribe to updates about active server sockets
     /// that are ready to accept connections.
     fn active_server_sockets(
         &self,
-    ) -> Result<mpsc::Receiver<BroadcastingActiveSockets>, AlreadySubscribed> {
+    ) -> Result<mpsc::Receiver<Box<dyn IncomingConnectionListener>>, AlreadySubscribed> {
         self.server_state.active_server_sockets()
     }
 
@@ -464,6 +455,7 @@ impl MediumManagerImpl {
         ble_api: Arc<dyn BleApi>,
         mdns_api: Option<Arc<dyn MdnsApi>>,
         wifi_direct_api: Option<Arc<AsyncMutex<dyn WifiDirectMedium>>>,
+        wifi_aware_api: Option<Arc<AsyncMutex<dyn WifiAwareMedium>>>,
         wifi_utilities_api: Option<Arc<dyn WifiMediumUtilities>>,
         network_api: Option<Arc<dyn NetworkApi>>,
     ) -> Self {
@@ -479,6 +471,7 @@ impl MediumManagerImpl {
             connection_state: ConnectionState::new(ble_api),
             wifi_medium_api: wifi_medium,
             network_api,
+            wifi_aware_api,
             mdns_api,
         }
     }

@@ -9,40 +9,32 @@
 // http://www.apache.org/licenses/LICENSE-2.0
 //
 // Unless required by applicable law or agreed to in writing, software
-//
 // distributed under the License is distributed on an "AS IS" BASIS,
-//
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-//
 // See the License for the specific language governing permissions and
-//
 // limitations under the License.
 //
-//
+
 #![allow(unsafe_code)]
 
-// Auto-generated source codes by protoc, skip format and lint check.
+#[cfg(feature = "cargo_build")]
 #[allow(missing_docs, unused_results)]
 #[allow(clippy::all)]
 pub mod ble_ffi {
     include!(concat!(env!("OUT_DIR"), "/protobuf_generated/generated.rs"));
 }
 
-use crate::platform::aosp::ble_ffi::{
-    FfiAdvertiseRequest, FfiAdvertiseResult, FfiScanRequest, FfiScanResult,
-};
-use crate::platform::aosp::ScanError::BleEnvEmpty;
+#[cfg(not(feature = "cargo_build"))]
+pub use nearby_ble_ffi_rust_proto as ble_ffi;
+
+use crate::platform::android_jni::discovery::ScanError::BleEnvEmpty;
+use crate::platform::android_jni::BLE_ENV;
 use jni::objects::{GlobalRef, JByteArray, JObject};
 use jni::sys::{jboolean, jlong};
-use jni::{JNIEnv, JavaVM};
+use jni::JNIEnv;
+#[allow(unused_imports)]
 use protobuf::{Parse, Serialize};
-use std::sync::OnceLock;
 use thiserror::Error;
-
-/// Hold JVM and the reference to the object of BleFfi.
-/// This is initialized by Java to call the FFI function
-/// `Java_com_goog_android_nearby_bleffi_BleFfi_initRust`.
-static BLE_ENV: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
 
 /// Errors returned from BLE scan.
 #[derive(Debug, Error)]
@@ -53,18 +45,15 @@ pub enum ScanError {
     /// Failure in JNI calls.
     #[error("JNI error")]
     JniFail(#[from] jni::errors::Error),
-    /// Failure in Proto parse.
-    #[error("Proto parse error")]
-    ProtoFail(#[from] protobuf::ParseError),
-    /// Failure in Proto serialize.
-    #[error("Proto serialize error")]
-    ProtoSerialize(#[from] protobuf::SerializeError),
+    /// Failure in Proto operations.
+    #[error("Proto error: {0}")]
+    ProtoError(String),
 }
 
 /// Callback to return BLE scan results.
 pub trait ScanCallback {
     /// Return scan results.
-    fn on_result(&self, result: Result<FfiScanResult, ScanError>);
+    fn on_result(&self, result: Result<ble_ffi::FfiScanResult, ScanError>);
 }
 
 /// Returns to the caller after start_scan.
@@ -91,28 +80,47 @@ impl Drop for ScanHandle {
 ///   return a `ScanHandle` when success. The handle will be used by `stop_scan()` to stop the scan.
 ///   return a `ScanError` when failed.
 pub fn start_scan(
-    scan_request: FfiScanRequest,
+    scan_request: ble_ffi::FfiScanRequest,
     callback: impl ScanCallback + 'static,
 ) -> Result<ScanHandle, ScanError> {
     let (jvm, java_ffi) = BLE_ENV.get().ok_or(BleEnvEmpty)?;
     let mut env = jvm.get_env()?;
-    let out_bytes: Vec<u8> = scan_request.serialize()?;
+    let out_bytes: Vec<u8> =
+        scan_request.serialize().map_err(|e| ScanError::ProtoError(format!("{e:?}")))?;
     let byte_buf = env.byte_array_from_slice(&out_bytes)?;
     // Double Boxes to pass a thin pointer (instead of a fat pointer to the dyn object) through FFI.
     let callback_ptr: *mut Box<dyn ScanCallback> = Box::into_raw(Box::new(Box::new(callback)));
-    let j_object = env
-        .call_method(
-            java_ffi,
-            "startScan",
-            "([BJ)Lcom/goog/android/nearby/bleffi/BleFfi$ScanHandleInterface;",
-            &[(&byte_buf).into(), (callback_ptr as jlong).into()],
-        )?
-        .l()?;
+    let j_object = match env.call_method(
+        java_ffi,
+        "startScan",
+        "([BJ)Ljava/lang/Object;",
+        &[(&byte_buf).into(), (callback_ptr as jlong).into()],
+    ) {
+        Ok(res) => res.l()?,
+        Err(e) => {
+            log::error!("JNI call_method for startScan failed. Commanding ART VM to dump pending exception trace:");
+            if env.exception_occurred().is_ok() {
+                let _ = env.exception_describe();
+                let _ = env.exception_clear();
+            }
+            unsafe {
+                let _ = Box::from_raw(callback_ptr);
+            }
+            return Err(ScanError::JniFail(e));
+        }
+    };
+    if j_object.is_null() {
+        log::error!("Java startScan returned null (likely Bluetooth scanner is null or missing permissions).");
+        unsafe {
+            let _ = Box::from_raw(callback_ptr);
+        }
+        return Err(ScanError::BleEnvEmpty);
+    }
     let handle = env.new_global_ref(j_object)?;
     Ok(ScanHandle { handle, callback_ptr })
 }
 
-/// Stop the BLE scan by the `scan_handle` returned from `sart_scan()`.
+/// Stop the BLE scan by the `scan_handle` returned from `start_scan()`.
 /// # Return
 /// Return `ScanError` for a failure.
 pub fn stop_scan(scan_handle: ScanHandle) -> Result<(), ScanError> {
@@ -132,12 +140,9 @@ pub enum AdvertiseError {
     /// Failure in JNI calls.
     #[error("JNI error")]
     JniFail(#[from] jni::errors::Error),
-    /// Failure in Proto parse.
-    #[error("Proto parse error")]
-    ProtoFail(#[from] protobuf::ParseError),
-    /// Failure in Proto serialize.
-    #[error("Proto serialize error")]
-    ProtoSerialize(#[from] protobuf::SerializeError),
+    /// Failure in Proto operations.
+    #[error("Proto error: {0}")]
+    ProtoError(String),
     /// Failure in Advertise.
     #[error("Advertise failure: {0:?}")]
     AdvertiseFail(ble_ffi::ffi_advertise_result::ErrorCode),
@@ -173,23 +178,42 @@ impl Drop for AdvertiseHandle {
 ///   return a `AdvertiseHandle` when success. The handle will be used by `stop_advertise()` to stop the advertising.
 ///   return a `AdvertiseError` when failed.
 pub fn start_advertise(
-    advertise_request: FfiAdvertiseRequest,
+    advertise_request: ble_ffi::FfiAdvertiseRequest,
     callback: impl AdvertiseCallback + 'static,
 ) -> Result<AdvertiseHandle, AdvertiseError> {
     let (jvm, java_ffi) = BLE_ENV.get().ok_or(AdvertiseError::BleEnvEmpty)?;
     let mut env = jvm.get_env()?;
-    let out_bytes: Vec<u8> = advertise_request.serialize()?;
+    let out_bytes: Vec<u8> =
+        advertise_request.serialize().map_err(|e| AdvertiseError::ProtoError(format!("{e:?}")))?;
     let byte_buf = env.byte_array_from_slice(&out_bytes)?;
     // Double Boxes to pass a thin pointer (instead of a fat pointer to the dyn object) through FFI.
     let callback_ptr: *mut Box<dyn AdvertiseCallback> = Box::into_raw(Box::new(Box::new(callback)));
-    let j_object = env
-        .call_method(
-            java_ffi,
-            "startAdvertise",
-            "([BJ)Lcom/goog/android/nearby/bleffi/BleFfi$AdvertiseHandleInterface;",
-            &[(&byte_buf).into(), (callback_ptr as jlong).into()],
-        )?
-        .l()?;
+    let j_object = match env.call_method(
+        java_ffi,
+        "startAdvertise",
+        "([BJ)Ljava/lang/Object;",
+        &[(&byte_buf).into(), (callback_ptr as jlong).into()],
+    ) {
+        Ok(res) => res.l()?,
+        Err(e) => {
+            log::error!("JNI call_method for startAdvertise failed. Commanding ART VM to dump pending exception trace:");
+            if env.exception_occurred().is_ok() {
+                let _ = env.exception_describe();
+                let _ = env.exception_clear();
+            }
+            unsafe {
+                let _ = Box::from_raw(callback_ptr);
+            }
+            return Err(AdvertiseError::JniFail(e));
+        }
+    };
+    if j_object.is_null() {
+        log::error!("Java startAdvertise returned null (likely Bluetooth advertiser is null or missing permissions).");
+        unsafe {
+            let _ = Box::from_raw(callback_ptr);
+        }
+        return Err(AdvertiseError::BleEnvEmpty);
+    }
     let handle = env.new_global_ref(j_object)?;
     Ok(AdvertiseHandle { handle, callback_ptr })
 }
@@ -197,7 +221,6 @@ pub fn start_advertise(
 /// Stop the BLE advertisement by the `advertise_handle` returned from `start_advertise()`.
 /// # Return
 /// Return `AdvertiseError` for a failure.
-// TODO: handle race with onScanResult().
 pub fn stop_advertise(advertise_handle: AdvertiseHandle) -> Result<(), AdvertiseError> {
     let (jvm, _) = BLE_ENV.get().ok_or(AdvertiseError::BleEnvEmpty)?;
     let mut env = jvm.get_env()?;
@@ -215,7 +238,7 @@ pub fn stop_advertise(advertise_handle: AdvertiseHandle) -> Result<(), Advertise
 ///   True if the initialization succeeds.
 /// # Safety
 /// The caller from Java must ensure `ble_ffi`.
-#[unsafe(no_mangle)]
+#[no_mangle]
 #[allow(non_snake_case)]
 pub extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfi_initRust(
     env: JNIEnv,
@@ -234,53 +257,59 @@ pub extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfi_initRust(
 
 /// Callback to be called by Java to return results of BLE scan, initiated by `start_scan()`.
 /// # Arguments
-///   * `result` - the BLE scan result.
+///   * `env` - contains the JNI context.
+///   * `_class` - JNI class.
 ///   * `callback_ptr` - pointer to the callback object passed by `start_scan()`.
+///   * `result` - the BLE scan result.
 /// # Safety
 /// The caller from Java must ensure `result` and `callback_ptr` is valid.
-#[unsafe(no_mangle)]
+#[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfi_onScanResult(
     env: JNIEnv,
-    _ble_ffi: JObject,
+    _class: JObject,
     result: JByteArray,
     callback_ptr: jlong,
 ) {
     let callback = callback_ptr as *mut Box<dyn ScanCallback>;
     match env.convert_byte_array(result) {
-        Ok(result_serialized) => match FfiScanResult::parse(result_serialized.as_slice()) {
-            Ok(scan_result) => unsafe {
-                (*callback).on_result(Ok(scan_result));
-            },
-            Err(e) => unsafe {
-                (*callback).on_result(Err(e.into()));
-            },
-        },
+        Ok(result_serialized) => {
+            match ble_ffi::FfiScanResult::parse(result_serialized.as_slice()) {
+                Ok(scan_result) => unsafe {
+                    (*callback).on_result(Ok(scan_result));
+                },
+                Err(e) => unsafe {
+                    (*callback).on_result(Err(ScanError::ProtoError(format!("{e:?}"))));
+                },
+            }
+        }
         Err(e) => unsafe {
-            (*callback).on_result(Err(e.into()));
+            (*callback).on_result(Err(ScanError::JniFail(e)));
         },
     }
 }
 
 /// Callback to be called by Java to return results of BLE advertisement, initiated by `start_advertise()`.
 /// # Arguments
-///   * `result` - the BLE advertise result.
+///   * `env` - contains the JNI context.
+///   * `_class` - JNI class.
 ///   * `callback_ptr` - pointer to the callback object passed by `start_advertise()`.
+///   * `result` - the BLE advertise result.
 /// # Safety
 /// The caller from Java must ensure `result` and `callback_ptr` is valid.
-#[unsafe(no_mangle)]
+#[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfi_onAdvertiseResult(
     env: JNIEnv,
-    _ble_ffi: JObject,
+    _class: JObject,
     result: JByteArray,
     callback_ptr: jlong,
 ) {
     let callback = callback_ptr as *mut Box<dyn AdvertiseCallback>;
     match env.convert_byte_array(result) {
-        Ok(result_bytes) => match FfiAdvertiseResult::parse(result_bytes.as_slice()) {
+        Ok(result_bytes) => match ble_ffi::FfiAdvertiseResult::parse(result_bytes.as_slice()) {
             Ok(advertise_result) => {
-                let error_code = advertise_result.error_code();
+                let error_code = advertise_result.as_view().error_code();
                 if error_code == ble_ffi::ffi_advertise_result::ErrorCode::AdvertiseOk {
                     unsafe {
                         (*callback).on_result(Ok(()));
@@ -292,7 +321,7 @@ pub unsafe extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfi_onAdver
                 }
             }
             Err(e) => unsafe {
-                (*callback).on_result(Err(AdvertiseError::ProtoFail(e)));
+                (*callback).on_result(Err(AdvertiseError::ProtoError(format!("{e:?}"))));
             },
         },
         Err(e) => unsafe {
