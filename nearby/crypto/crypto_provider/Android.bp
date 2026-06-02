@@ -32,6 +32,7 @@ rust_library_rlib {
         "alloc",
         "default",
         "gcm_siv",
+        "raw_private_key_permit",
     ],
     rustlibs: [
         "libhex",

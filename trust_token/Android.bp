@@ -21,7 +21,10 @@ rust_library {
     crate_name: "trust_token",
     defaults: ["beto_rust_defaults"],
     srcs: ["lib/src/lib.rs"],
-    features: ["std"],
+    features: [
+        "std",
+        "create",
+    ],
     rustlibs: [
         "libcoset",
         "libbase64_rust",
@@ -37,6 +40,7 @@ rust_ffi_shared {
     srcs: ["jni/src/lib.rs"],
     rustlibs: [
         "libcoset",
+        "libcrypto_provider",
         "libcrypto_provider_default",
         "libhandle_map",
         "libjni_legacy",
