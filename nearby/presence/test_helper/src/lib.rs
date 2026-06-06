@@ -16,10 +16,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+// 
 use itertools::Itertools;
 use std::fs;
 use std::io::Read;
 
+// 
 /// Returns data file path for specific build system. Input is the path to the file relative to the
 /// workspace root dir
 pub fn get_data_file(file: &str) -> std::path::PathBuf {
@@ -75,5 +77,5 @@ pub fn string_to_hex(str: &str) -> Vec<u8> {
 /// ```
 #[cfg(feature = "std")]
 pub fn hex_bytes(data: impl AsRef<[u8]>) -> String {
-    hex::encode_upper(data).chars().tuples().map(|(a, b)| format!("0x{}{}", a, b)).join(", ")
+    hex::encode_upper(data).chars().tuples().map(|(a, b)| format!("0x{a}{b}")).join(", ")
 }

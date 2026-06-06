@@ -1,0 +1,34 @@
+[package]
+name = "np_yaml"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+np_adv = { workspace = true, features = ["alloc", "devtools"] }
+np_adv_dynamic.workspace = true
+ldt_np_adv.workspace = true
+np_creds_interchange.workspace = true
+np_hkdf.workspace = true
+crypto_provider = {workspace = true, features = ["std"]}
+crypto_provider_rustcrypto = {workspace = true, features = ["std"]}
+
+anyhow = "1.0.64"
+rand.workspace = true
+serde = {version = "1.0.149", features = ["derive"]}
+serde_yaml = "0.9.14"
+strum.workspace = true
+log.workspace = true
+thiserror.workspace = true
+strum_macros.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+rand_ext.workspace = true
+init_with = "1.1.0"
+array_ref.workspace = true
+anyhow.workspace = true
+test_helper.workspace = true
+np_adv = { workspace = true, features = ["testing", "alloc"] }
+chrono.workspace = true

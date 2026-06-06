@@ -17,9 +17,9 @@
 #include <string>
 #include <utility>
 
-#include "absl/strings/escaping.h"
-#include "nearby_protocol.h"
-#include "np_cpp_ffi_types.h"
+#include "third_party/absl/strings/escaping.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/include/nearby_protocol.h"
+#include "third_party/beto_core/nearby/presence/np_c_ffi/include/cpp/np_cpp_ffi_types.h"
 
 void SamplePanicHandler(nearby_protocol::PanicReason reason);
 
@@ -233,6 +233,31 @@ void HandleDataElement(nearby_protocol::V0DataElement de) {
       auto actions = de.AsActions();
       std::cout << "\t\t\tactions: " << std::bitset<32>(actions.GetAsU32())
                 << "\n";
+      return;
+    }
+    case nearby_protocol::V0DataElementKind::Psm: {
+      std::cout << "\t\t\tDE Type is Psm\n";
+      auto psm = de.AsPsm();
+      std::cout << "\t\t\tPSM: " << std::bitset<16>(psm.GetAsU16())
+                << "\n";
+      return;
+    }
+    case nearby_protocol::V0DataElementKind::DeviceInfo: {
+      std::cout << "\t\t\tDE Type is DeviceInfo\n";
+      auto device_info = de.AsDeviceInfo();
+      std::cout << "\t\t\tDeviceType: "
+                << static_cast<unsigned>(device_info.GetDeviceType()) << "\n";
+      std::cout << "\t\t\tIsNameTruncated: " << device_info.IsNameTruncated()
+                << "\n";
+      auto device_name = device_info.GetDeviceName();
+      if (device_name.tag ==
+          np_ffi::internal::OptionalByteBuffer<9>::Tag::Present) {
+        std::cout << "\t\t\tDeviceName: "
+                  << absl::BytesToHexString(nearby_protocol::ByteBuffer<9>(
+                                                device_name.present._0)
+                                                .ToString())
+                  << "\n";
+      }
       return;
     }
   }

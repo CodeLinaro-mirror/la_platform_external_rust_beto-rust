@@ -7,3 +7,5 @@ presence/cmake-build-debug
 build/
 project.xcworkspace/
 xcuserdata/
+.gemini/
+unified_protocol/dct2-staging

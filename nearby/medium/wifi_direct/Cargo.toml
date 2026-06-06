@@ -1,0 +1,27 @@
+[package]
+name = "wifi_direct"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+jni = []
+
+[dependencies]
+thiserror.workspace = true
+tokio = {workspace = true, features = ["full"]}
+tokio-util.workspace = true
+async-trait.workspace = true
+uniffi.workspace = true
+log = "0.4.25"
+cfg-if.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+uniffi = { workspace = true, features = ["build"] }
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]

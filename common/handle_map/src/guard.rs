@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::shard::{ShardMap, ShardValue};
 use crate::Handle;
+use crate::shard::{ShardMap, ShardValue};
 
 use lock_adapter::mapped_guard::RwMapping;
 use std::marker::PhantomData;

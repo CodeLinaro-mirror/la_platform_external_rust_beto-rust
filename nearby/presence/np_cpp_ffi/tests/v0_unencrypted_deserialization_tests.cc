@@ -16,12 +16,12 @@
 #include <cstdint>
 #include <utility>
 
-#include "absl/status/status.h"
-#include "gtest/gtest.h"
-#include "nearby_protocol.h"
-#include "np_cpp_ffi_types.h"
-#include "np_cpp_test.h"
-#include "shared_test_util.h"
+#include "third_party/absl/status/status.h"
+#include "testing/base/public/gunit.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/include/nearby_protocol.h"
+#include "third_party/beto_core/nearby/presence/np_c_ffi/include/cpp/np_cpp_ffi_types.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/tests/np_cpp_test.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/shared/shared_test_util.h"
 
 TEST_F(NpCppTest, InvalidCast) {
   nearby_protocol::CredentialSlab slab;
@@ -137,13 +137,13 @@ TEST_F(NpCppTest, V0LengthTwoActionsDataElement) {
   auto actions = de.AsActions();
   ASSERT_EQ(actions.GetAsU32(), 0x40400000U);
 
-  ASSERT_TRUE(actions.HasAction(nearby_protocol::ActionType::CrossDevSdk));
-  ASSERT_TRUE(actions.HasAction(nearby_protocol::ActionType::NearbyShare));
+  ASSERT_TRUE(actions.HasAction(nearby_protocol::ActionType::TryBuildFromU8(1).value()));
+  ASSERT_TRUE(actions.HasAction(nearby_protocol::ActionType::TryBuildFromU8(9).value()));
 
-  ASSERT_FALSE(actions.HasAction(nearby_protocol::ActionType::ActiveUnlock));
+  ASSERT_FALSE(actions.HasAction(nearby_protocol::ActionType::TryBuildFromU8(8).value()));
   ASSERT_FALSE(
-      actions.HasAction(nearby_protocol::ActionType::InstantTethering));
-  ASSERT_FALSE(actions.HasAction(nearby_protocol::ActionType::PhoneHub));
+      actions.HasAction(nearby_protocol::ActionType::TryBuildFromU8(10).value()));
+  ASSERT_FALSE(actions.HasAction(nearby_protocol::ActionType::TryBuildFromU8(11).value()));
 }
 
 TEST_F(NpCppTest, V0MultipleDataElements) {

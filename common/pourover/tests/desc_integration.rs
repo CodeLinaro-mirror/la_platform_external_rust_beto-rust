@@ -16,10 +16,10 @@
 #![allow(missing_docs)]
 
 use jni::{
+    JavaVM,
     descriptors::Desc,
     objects::JObject,
     signature::{JavaType, Primitive, ReturnType},
-    JavaVM,
 };
 use std::error::Error;
 

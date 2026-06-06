@@ -1,0 +1,7 @@
+# proto-file: devtools/metadata/metadata.proto
+# proto-message: MetaData
+
+presubmit: {
+  path_expression: "//depot/google3/third_party/beto_core/nearby/presence/ldt_np_jni/*"
+  include_presubmit: "//depot/google3/third_party/android/rust_toolchain/METADATA"
+}

@@ -25,8 +25,8 @@ extern "C" {
 #include <pthread.h>
 #endif
 
-#include "gtest/gtest.h"
-#include "json/json.h"
+#include "testing/base/public/gunit.h"
+#include "third_party/jsoncpp/include/json/json.h"
 
 #ifdef LDT_TEST_VECTORS
 static const char *PATH_TO_DATA_FILE = LDT_TEST_VECTORS;

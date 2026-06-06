@@ -15,7 +15,7 @@
 #ifndef NEARBY_PRESENCE_NP_CPP_FFI_TESTS_SHARED_TEST_UTILS_H_
 #define NEARBY_PRESENCE_NP_CPP_FFI_TESTS_SHARED_TEST_UTILS_H_
 
-#include "nearby_protocol.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/include/nearby_protocol.h"
 
 // Plaintext advertisement bytes
 constexpr std::array<uint8_t, 2> V0AdvEmptyBytes{0x00, 0x03};

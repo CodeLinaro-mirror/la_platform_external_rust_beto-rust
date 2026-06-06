@@ -196,7 +196,7 @@ mod proto {
             node_ids: &mut NodeMapping<String>,
         ) -> (
             submerge_internal_proto::protos::submerge::HybridLogicalTimestamp,
-            submerge_internal_proto::protos::submerge::VectorClock,
+            submerge_internal_proto::protos::submerge::CompressedVectorClock,
         ) {
             (
                 self.hybrid_logical_timestamp.to_proto(node_ids),
@@ -207,7 +207,7 @@ mod proto {
         /// Construct a compound timestamp from the given protos.
         pub fn from_proto(
             timestamp: &submerge_internal_proto::protos::submerge::HybridLogicalTimestamp,
-            vector_clock: &submerge_internal_proto::protos::submerge::VectorClock,
+            vector_clock: &submerge_internal_proto::protos::submerge::CompressedVectorClock,
             node_ids: &[String],
         ) -> Result<Self, FromProtoError> {
             Ok(CompoundTimestamp {
@@ -221,6 +221,7 @@ mod proto {
 
     #[cfg(test)]
     #[derive_fuzztest::proptest]
+    #[allow(clippy::unwrap_used)]
     fn compound_timestamp_round_trip(compound_timestamp: CompoundTimestamp<VectorClock<String>>) {
         let mut node_ids = NodeMapping::default();
         let (hlc_proto, vector_clock_proto) = compound_timestamp.to_proto(&mut node_ids);

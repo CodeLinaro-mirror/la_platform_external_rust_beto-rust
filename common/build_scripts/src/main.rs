@@ -20,7 +20,7 @@ use cmd_runner::{
     license_checker::LicenseSubcommand,
 };
 use license::LICENSE_CHECKER;
-use xshell::{cmd, Shell};
+use xshell::{Shell, cmd};
 
 mod license;
 

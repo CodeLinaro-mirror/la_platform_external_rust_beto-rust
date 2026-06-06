@@ -64,7 +64,7 @@ impl<H: HandleLike + Copy> Drop for OwnedHandle<H> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::{declare_handle_map, HandleLike, HandleMapDimensions, HandleNotPresentError};
+    use crate::{HandleLike, HandleMapDimensions, HandleNotPresentError, declare_handle_map};
 
     #[repr(C)]
     #[derive(Clone, Copy, PartialEq, Eq)]

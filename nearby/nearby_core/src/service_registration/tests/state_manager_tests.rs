@@ -1,0 +1,237 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+//
+
+use crate::api::{ServiceId, VisibilityScope};
+use crate::broadcast::wakeup_scan::WakeupScanState;
+use crate::medium::{
+    BroadcastMedium, BroadcastPriority, ConnectionServerId, ConnectionServerInfo,
+    ConnectionServerType, MockMediumManager,
+};
+use crate::service_registration::engine::{BroadcastEngineStateManager, EngineActionV2};
+use crate::service_registration::server_config::server_id;
+use crate::service_registration::state_manager::StateManagerV2;
+use crate::service_registration::ServiceInfo;
+use crate::system_state::ScreenState;
+use identity_codec::api_v2::MockCodecV2;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+#[test]
+fn test_active_service_ids_notified_to_codec() {
+    let mut mock_codec = MockCodecV2::new();
+    let mut mock_medium = MockMediumManager::new();
+
+    mock_medium.expect_supported_connection_server_types().return_const(vec![]);
+    mock_medium.expect_supported_broadcast_mediums().return_const(vec![]);
+
+    let sid = ServiceId::from_u128(1);
+    let expected_ids = HashSet::from([sid]);
+
+    // Expect the codec to be notified of the active service ID.
+    // First call (from on_screen_state_changed) with empty set.
+    mock_codec
+        .expect_set_active_service_ids()
+        .with(mockall::predicate::eq(HashSet::new()))
+        .return_const(())
+        .once();
+    // Second call (from update_requests) with expected IDs.
+    mock_codec
+        .expect_set_active_service_ids()
+        .with(mockall::predicate::eq(expected_ids))
+        .return_const(())
+        .once();
+
+    let mut sm = StateManagerV2::new(Arc::new(mock_codec), Arc::new(mock_medium));
+    let _ = sm.on_screen_state_changed(ScreenState::Unlocked).unwrap();
+
+    let mut requests = HashMap::new();
+    let _ = requests.insert(
+        VisibilityScope::Everyone,
+        vec![ServiceInfo { service_id: sid, service_specific_info: None }],
+    );
+
+    let _ = sm.update_requests(requests).unwrap();
+}
+
+#[test]
+fn test_screen_on_obeys_requests() {
+    let mut mock_codec = MockCodecV2::new();
+    let mut mock_medium = MockMediumManager::new();
+
+    mock_medium
+        .expect_supported_connection_server_types()
+        .return_const(vec![ConnectionServerType::L2cap]);
+    mock_medium
+        .expect_supported_broadcast_mediums()
+        .return_const(vec![BroadcastMedium::BleExtended]);
+
+    // Identity codec expectations for encoding
+    mock_codec.expect_set_active_service_ids().returning(|_| ());
+    mock_codec.expect_encode().returning(|_, _, _| {
+        Ok(identity_codec::types::AdvertisementServiceData { data: vec![1, 2, 3] })
+    });
+
+    let mut sm = StateManagerV2::new(Arc::new(mock_codec), Arc::new(mock_medium));
+    let _ = sm.on_screen_state_changed(ScreenState::Unlocked).unwrap();
+
+    // Screen is now on
+    let mut requests = HashMap::new();
+    let sid = ServiceId::from_u128(1);
+    let _ = requests.insert(
+        VisibilityScope::Everyone,
+        vec![ServiceInfo { service_id: sid, service_specific_info: None }],
+    );
+
+    // First call should request connection servers
+    let action = sm.update_requests(requests).unwrap().unwrap();
+    assert!(matches!(action, EngineActionV2::UpdateConnectionServer { .. }));
+
+    // Mock server info update
+    let mut server_info = HashMap::new();
+    let id = server_id(ConnectionServerType::L2cap);
+    let _ = server_info.insert(id, ConnectionServerInfo::L2cap { psm: 123 });
+    let action = sm.on_server_info_changed(server_info).unwrap().unwrap();
+
+    match action {
+        EngineActionV2::UpdateBroadcast { priority, requests, .. } => {
+            assert_eq!(priority, BroadcastPriority::Low);
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests.first().unwrap().medium, BroadcastMedium::BleExtended);
+        }
+        _ => panic!("Expected UpdateBroadcast"),
+    }
+}
+
+#[test]
+fn test_screen_off_no_adv_unless_private_wakeup() {
+    let mut mock_codec = MockCodecV2::new();
+    let mut mock_medium = MockMediumManager::new();
+
+    mock_medium
+        .expect_supported_connection_server_types()
+        .return_const(vec![ConnectionServerType::L2cap]);
+    mock_medium.expect_supported_broadcast_mediums().return_const(vec![BroadcastMedium::BleLegacy]);
+
+    mock_codec.expect_set_active_service_ids().returning(|_| ());
+    mock_codec
+        .expect_encode()
+        .returning(|_, _, _| Ok(identity_codec::types::AdvertisementServiceData { data: vec![1] }));
+
+    let mut sm = StateManagerV2::new(Arc::new(mock_codec), Arc::new(mock_medium));
+    let _ = sm.on_screen_state_changed(ScreenState::Unlocked).unwrap();
+
+    // Set some requests
+    let mut requests = HashMap::new();
+    let _ = requests.insert(
+        VisibilityScope::Everyone,
+        vec![ServiceInfo { service_id: ServiceId::from_u128(1), service_specific_info: None }],
+    );
+
+    // Initial server setup
+    let action = sm.update_requests(requests).unwrap().unwrap();
+    assert!(matches!(action, EngineActionV2::UpdateConnectionServer { .. }));
+    let mut server_info = HashMap::new();
+    let id = server_id(ConnectionServerType::L2cap);
+    let _ = server_info.insert(id, ConnectionServerInfo::L2cap { psm: 123 });
+    let _ = sm.on_server_info_changed(server_info).unwrap();
+
+    // Screen Off
+    let action = sm.on_screen_state_changed(ScreenState::Off).unwrap().unwrap();
+
+    // Should stop connection servers first (UpdateConnectionServer with empty map)
+    assert!(matches!(action, EngineActionV2::UpdateConnectionServer { .. }));
+
+    // Then stop broadcasts (might have OnLost)
+    let action = sm.on_server_info_changed(HashMap::new()).unwrap().unwrap();
+    let seq_num = match action {
+        EngineActionV2::UpdateBroadcast { requests, instant_on_lost_seq_num, .. } => {
+            // If requests not empty, they should be OnLost
+            if !requests.is_empty() {
+                assert!(instant_on_lost_seq_num.is_some());
+            }
+            instant_on_lost_seq_num
+        }
+        _ => panic!("Expected UpdateBroadcast"),
+    };
+
+    // If we had OnLost, stop it and verify it's finally empty
+    if let Some(seq) = seq_num {
+        let action = sm.on_stop_instant_on_lost_adv(seq).unwrap().unwrap();
+        match action {
+            EngineActionV2::UpdateBroadcast { requests, .. } => {
+                assert!(requests.is_empty());
+            }
+            _ => panic!("Expected UpdateBroadcast"),
+        }
+    }
+}
+
+#[test]
+fn test_private_wakeup_detected_during_screen_off() {
+    let mut mock_codec = MockCodecV2::new();
+    let mut mock_medium = MockMediumManager::new();
+
+    mock_medium
+        .expect_supported_connection_server_types()
+        .return_const(vec![ConnectionServerType::L2cap]);
+    mock_medium.expect_supported_broadcast_mediums().return_const(vec![BroadcastMedium::BleLegacy]);
+
+    mock_codec.expect_set_active_service_ids().returning(|_| ());
+    mock_codec
+        .expect_encode()
+        .returning(|_, _, _| Ok(identity_codec::types::AdvertisementServiceData { data: vec![1] }));
+
+    let mut sm = StateManagerV2::new(Arc::new(mock_codec), Arc::new(mock_medium));
+    let _ = sm.on_screen_state_changed(ScreenState::Unlocked).unwrap();
+
+    // Request a service at Private scope
+    let sid = ServiceId::from_u128(1);
+    let mut requests = HashMap::new();
+    let _ = requests.insert(
+        VisibilityScope::SelfScope,
+        vec![ServiceInfo { service_id: sid, service_specific_info: None }],
+    );
+
+    // Initial setup
+    let action = sm.update_requests(requests).unwrap().unwrap();
+    assert!(matches!(action, EngineActionV2::UpdateConnectionServer { .. }));
+    let mut server_info = HashMap::new();
+    let id = server_id(ConnectionServerType::L2cap);
+    let _ = server_info.insert(id, ConnectionServerInfo::L2cap { psm: 123 });
+    let _ = sm.on_server_info_changed(server_info.clone()).unwrap();
+
+    // Screen Off
+    let action = sm.on_screen_state_changed(ScreenState::Off).unwrap().unwrap();
+    assert!(matches!(action, EngineActionV2::UpdateConnectionServer { .. }));
+    let _ = sm.on_server_info_changed(HashMap::new()).unwrap();
+
+    // Detect wakeup for that service at Private scope
+    let mut wakeup_state = WakeupScanState::default();
+    let _ = wakeup_state.service_id_visibility_mapping.insert(sid, VisibilityScope::SelfScope);
+
+    // Should request connection servers again because max_visibility is now Some(Private)
+    let action = sm.on_wake_up_state_changed(wakeup_state).unwrap().unwrap();
+    assert!(matches!(action, EngineActionV2::UpdateConnectionServer { .. }));
+
+    let action = sm.on_server_info_changed(server_info).unwrap().unwrap();
+    match action {
+        EngineActionV2::UpdateBroadcast { priority, requests, .. } => {
+            assert_eq!(priority, BroadcastPriority::High);
+            assert!(!requests.is_empty());
+        }
+        _ => panic!("Expected UpdateBroadcast"),
+    }
+}

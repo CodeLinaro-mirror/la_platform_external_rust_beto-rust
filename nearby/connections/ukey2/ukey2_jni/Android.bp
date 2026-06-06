@@ -1,0 +1,66 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package {
+    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_applicable_licenses: ["external_rust_beto-rust_license"],
+}
+
+rust_ffi_shared {
+    name: "libukey2_jni_shared",
+    stem: "libukey2_jni",
+    crate_name: "ukey2_jni",
+    defaults: ["beto_rust_defaults"],
+    srcs: ["src/lib.rs"],
+    features: [
+        "openssl",
+        "std",
+    ],
+    // Using rlibs instead of rustlibs here to minimize the size impact on the system image. Since
+    // most of the transitive dependencies are included only by this project for U, building this
+    // as a single dylib will be more space-efficient. As more Rust project gets added, this may
+    // change and it may be better for different projects to share the same dylib, especially for
+    // common projects like libjni and libprotobuf.
+    rlibs: [
+        "libcfg_if",
+        "libcrypto_provider_default",
+        "libjni_legacy",
+        "liblazy_static",
+        "liblock_adapter",
+        "librand-0.8",
+        "librand_chacha-0.3",
+        "libukey2_connections",
+        "libukey2_rs",
+    ],
+    compile_multilib: "first",
+    visibility: ["//visibility:public"],
+}
+
+java_library_static {
+    name: "ukey2_jni",
+    srcs: [
+        "java/src/main/**/*.java",
+    ],
+    host_supported: true,
+    static_libs: [
+        "jsr305",
+    ],
+    visibility: ["//visibility:public"],
+    required: [
+        "libukey2_jni_shared",
+    ],
+    optimize: {
+        proguard_flags_files: ["proguard.flags"],
+    },
+}

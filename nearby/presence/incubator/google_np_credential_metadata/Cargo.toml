@@ -1,0 +1,19 @@
+[package]
+name = "google_np_credential_metadata"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+protobuf = "3.7.2"
+
+[features]
+default = ["cargo"]
+cargo = []
+
+[dev-dependencies]
+diff = "0.1.13"
+
+[build-dependencies]
+protobuf-codegen = "3.7.2"

@@ -1,0 +1,21 @@
+[package]
+name = "up_wire_proto"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+protobuf.workspace = true
+protobuf-well-known-types.workspace = true
+
+[build-dependencies]
+protobuf-codegen.workspace = true
+protobuf-well-known-types.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+blaze = []
+soong = []

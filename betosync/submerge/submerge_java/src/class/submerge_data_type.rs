@@ -178,10 +178,10 @@ where
     W: DerefMut<Target = JavaDocumentTransaction>,
 {
     pub fn get_context_and_node_mut(
-        &mut self,
+        &'_ mut self,
     ) -> Result<
         (
-            Option<SubmergeJavaTypedCrdtMut>,
+            Option<SubmergeJavaTypedCrdtMut<'_>>,
             &UpdateContext<JavaDataStoreConfig>,
         ),
         AccessError,
@@ -236,9 +236,10 @@ impl From<AccessError> for SubmergeJavaError<'_> {
 
 impl JavaSubmergeDataType {
     pub fn lock_write(
-        &self,
+        &'_ self,
     ) -> Result<
         SubmergeDataTypeWriteGuard<
+            '_,
             impl Deref<Target = JavaDocumentTransaction> + '_,
             impl DerefMut<Target = JavaDocumentTransaction> + '_,
         >,

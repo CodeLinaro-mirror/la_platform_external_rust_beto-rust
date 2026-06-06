@@ -17,7 +17,7 @@
 #include <cstdlib>
 #include <ctime>
 
-#include "benchmark/benchmark.h"
+#include "third_party/benchmark/include/benchmark/benchmark.h"
 
 using std::vector;
 using std::tuple;

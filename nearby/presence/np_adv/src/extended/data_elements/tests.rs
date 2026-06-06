@@ -65,6 +65,57 @@ fn serialize_cast_id() {
 }
 
 #[test]
+fn deserialize_media_deduplication_id() {
+    // Successful case
+    let media_deduplication_id: [u8; MEDIA_DEDUPLICATION_ID_LENGTH] =
+        [5u8; MEDIA_DEDUPLICATION_ID_LENGTH];
+    let de =
+        DataElement::new(MediaDeduplicationIdDataElement::DE_TYPE, &media_deduplication_id, None);
+    let de = DeserializedGoogleDE::try_deserialize(de)
+        .expect("Should recognize a media deduplication id.");
+    let DeserializedGoogleDE::MediaDeduplicationId(de) = de else {
+        panic!(
+            "Media deduplication Id data elements don't deserialize to Media deduplication Ids?"
+        );
+    };
+    let de = de.expect("A proper-length media deduplication ID should deserialize correctly.");
+    assert_eq!(&media_deduplication_id, de.get_id_as_bytes());
+
+    // Failure case
+    let bad_media_deduplication_id: [u8; MEDIA_DEDUPLICATION_ID_LENGTH + 1] =
+        [5u8; MEDIA_DEDUPLICATION_ID_LENGTH + 1];
+    let bad_de = DataElement::new(
+        MediaDeduplicationIdDataElement::DE_TYPE,
+        &bad_media_deduplication_id,
+        None,
+    );
+    let bad_de = DeserializedGoogleDE::try_deserialize(bad_de)
+        .expect("Should recognize even a malformatted cast id.");
+    let DeserializedGoogleDE::MediaDeduplicationId(bad_de) = bad_de else {
+        panic!(
+            "Media deduplication Id data elements don't deserialize to Media deduplication Ids?"
+        );
+    };
+    assert_eq!(
+        bad_de.expect_err(
+            "Wrong-length media deduplication IDs should yield a deserialization error."
+        ),
+        MediaDeduplicationIdDeserializationError::WrongLength
+    );
+}
+
+#[test]
+fn serialize_media_deduplication_id() {
+    let media_deduplication_id: [u8; MEDIA_DEDUPLICATION_ID_LENGTH] =
+        [5u8; MEDIA_DEDUPLICATION_ID_LENGTH];
+    let de = MediaDeduplicationIdDataElement::from(&media_deduplication_id);
+    let mut sink: ArrayVec<[u8; MEDIA_DEDUPLICATION_ID_LENGTH]> = ArrayVec::new();
+    de.write_de_contents(Unsalted, &mut sink)
+        .expect("Should be able to write a Media deduplication Id.");
+    assert_eq!(sink.as_slice(), &media_deduplication_id);
+}
+
+#[test]
 fn deserialize_dedup_hint() {
     // Successful case
     let dedup_hint: [u8; DEDUP_HINT_LENGTH] = [2u8; DEDUP_HINT_LENGTH];
@@ -143,6 +194,64 @@ fn serialize_device_type() {
         .write_de_contents(Unsalted, &mut sink)
         .expect("Should be able to write a device type.");
     assert_eq!(sink.as_slice(), &[DeviceType::Laptop as u8]);
+}
+
+#[test]
+fn deserialize_device_info() {
+    // Success case, with a recognized device type.
+    let device_type = crate::shared_data::DeviceType::TV;
+    let device_name = b"my-tv";
+    let mut device_info_bytes = Vec::new();
+    device_info_bytes.push(device_type as u8);
+    device_info_bytes.extend_from_slice(device_name);
+
+    let de = DataElement::new(DeviceInfoDataElement::DE_TYPE, &device_info_bytes, None);
+    let de = DeserializedGoogleDE::try_deserialize(de).expect("Should recognize a device info DE.");
+    let DeserializedGoogleDE::DeviceInfo(de) = de else {
+        panic!("Device info data elements don't deserialize to device info?");
+    };
+    let de = de.expect("Well formed device info DEs should always deserialize.");
+    assert_eq!(de.device_info.device_type(), device_type);
+    assert!(!de.device_info.name_truncated());
+    assert_eq!(de.device_info.device_name(), device_name);
+
+    // Failure case: wrong length
+    let de = DataElement::new(DeviceInfoDataElement::DE_TYPE, &device_info_bytes[..5], None);
+    let de = DeserializedGoogleDE::try_deserialize(de)
+        .expect("Should recognize even a malformatted device info DE.");
+    let DeserializedGoogleDE::DeviceInfo(de) = de else {
+        panic!("Device info data elements don't deserialize to device info?");
+    };
+    let err = de.expect_err("Device infos that are too short should not deserialize.");
+    assert_eq!(DeviceInfoDeserializationError::WrongLength, err);
+}
+
+#[test]
+fn serialize_device_info() {
+    let device_info = DeviceInfo::try_from((
+        crate::shared_data::DeviceType::Laptop,
+        true,
+        "my-laptop".as_bytes(),
+    ))
+    .unwrap();
+    let de = DeviceInfoDataElement::from(device_info);
+    let mut sink: ArrayVec<[u8; 10]> = ArrayVec::new();
+    de.write_de_contents(Unsalted, &mut sink).expect("Should be able to write a device info.");
+    assert_eq!(
+        sink.as_slice(),
+        &[
+            crate::shared_data::DeviceType::Laptop as u8 | 0b10000000,
+            b'm',
+            b'y',
+            b'-',
+            b'l',
+            b'a',
+            b'p',
+            b't',
+            b'o',
+            b'p'
+        ]
+    );
 }
 
 #[test]
@@ -419,7 +528,7 @@ fn ble_connectivity_info_no_disallowed_bitmasks() {
     // four bits are explicitly disallowed.
     for disallowed_bitmask in 1u8..=15u8 {
         let _ = BleConnectivityInfo::parse_from_payload(&[disallowed_bitmask])
-            .expect_err(&format!("Bitmask {} should be disallowed", disallowed_bitmask));
+            .expect_err(&format!("Bitmask {disallowed_bitmask} should be disallowed"));
     }
 }
 
@@ -429,8 +538,122 @@ fn wifi_lan_connectivity_info_no_disallowed_bitmasks() {
     // four bits are explicitly disallowed.
     for disallowed_bitmask in 1u8..=15u8 {
         let _ = WifiLanConnectivityInfo::parse_from_payload(&[disallowed_bitmask])
-            .expect_err(&format!("Bitmask {} should be disallowed", disallowed_bitmask));
+            .expect_err(&format!("Bitmask {disallowed_bitmask} should be disallowed"));
     }
+}
+
+#[test]
+fn capabilities_bitmask() {
+    let mut caps = CapabilitiesDataElement::new();
+    assert_eq!(caps.0, 0b0000_0000);
+
+    caps.add(Capability::InternetConnectivity);
+    assert_eq!(caps.0, 0b0000_0001);
+    assert!(caps.has(Capability::InternetConnectivity));
+    assert!(!caps.has(Capability::Speaker));
+
+    caps.add(Capability::Speaker);
+    assert_eq!(caps.0, 0b0000_1001);
+    assert!(caps.has(Capability::InternetConnectivity));
+    assert!(caps.has(Capability::Speaker));
+
+    let byte: u8 = caps.into();
+    assert_eq!(byte, 0b0000_1001);
+}
+
+#[test]
+fn capabilities_from_byte() {
+    let caps = CapabilitiesDataElement::try_from(0b0000_1101).unwrap();
+    assert!(caps.has(Capability::InternetConnectivity));
+    assert!(!caps.has(Capability::CastReceiver));
+    assert!(caps.has(Capability::Camera));
+    assert!(caps.has(Capability::Speaker));
+}
+
+#[test]
+fn capabilities_from_byte_reserved_bits_set() {
+    let err = CapabilitiesDataElement::try_from(0b0001_0001).unwrap_err();
+    assert_eq!(err, CapabilityBitsetDeserializationError::ReservedBitsSet);
+}
+
+#[test]
+fn deserialize_capabilities_de() {
+    let caps = CapabilitiesDataElement::try_deserialize(None, &[0b0000_0101]).unwrap();
+    assert!(caps.has(Capability::InternetConnectivity));
+    assert!(!caps.has(Capability::CastReceiver));
+    assert!(caps.has(Capability::Camera));
+    assert!(!caps.has(Capability::Speaker));
+}
+
+#[test]
+fn deserialize_capabilities_de_invalid_length() {
+    let err = CapabilitiesDataElement::try_deserialize(None, &[0b0, 0b1]).unwrap_err();
+    assert_eq!(err, CapabilityBitsetDeserializationError::InvalidLength);
+    let err = CapabilitiesDataElement::try_deserialize(None, &[]).unwrap_err();
+    assert_eq!(err, CapabilityBitsetDeserializationError::InvalidLength);
+}
+
+#[test]
+fn deserialize_capabilities_de_reserved_bits() {
+    let err = CapabilitiesDataElement::try_deserialize(None, &[0b1000_0001]).unwrap_err();
+    assert_eq!(err, CapabilityBitsetDeserializationError::ReservedBitsSet);
+}
+
+#[test]
+fn requirements_bitmask() {
+    let mut reqs = RequirementsDataElement::new();
+    assert_eq!(reqs.0, 0b0000_0000);
+
+    reqs.add(Capability::InternetConnectivity);
+    assert_eq!(reqs.0, 0b0000_0001);
+    assert!(reqs.has(Capability::InternetConnectivity));
+    assert!(!reqs.has(Capability::Speaker));
+
+    reqs.add(Capability::Speaker);
+    assert_eq!(reqs.0, 0b0000_1001);
+    assert!(reqs.has(Capability::InternetConnectivity));
+    assert!(reqs.has(Capability::Speaker));
+
+    let byte: u8 = reqs.into();
+    assert_eq!(byte, 0b0000_1001);
+}
+
+#[test]
+fn requirements_from_byte() {
+    let reqs = RequirementsDataElement::try_from(0b0000_1101).unwrap();
+    assert!(reqs.has(Capability::InternetConnectivity));
+    assert!(!reqs.has(Capability::CastReceiver));
+    assert!(reqs.has(Capability::Camera));
+    assert!(reqs.has(Capability::Speaker));
+}
+
+#[test]
+fn requirements_from_byte_reserved_bits_set() {
+    let err = RequirementsDataElement::try_from(0b0001_0001).unwrap_err();
+    assert_eq!(err, CapabilityBitsetDeserializationError::ReservedBitsSet);
+}
+
+#[test]
+fn deserialize_requirements_de() {
+    let reqs = RequirementsDataElement::try_deserialize(None, &[0b0000_0101]).unwrap();
+    assert!(reqs.has(Capability::InternetConnectivity));
+    assert!(!reqs.has(Capability::CastReceiver));
+    assert!(reqs.has(Capability::Camera));
+    assert!(!reqs.has(Capability::Speaker));
+}
+
+#[test]
+fn deserialize_requirements_de_invalid_length() {
+    let err = RequirementsDataElement::try_deserialize(None, &[0b0, 0b1]).unwrap_err();
+    assert_eq!(err, CapabilityBitsetDeserializationError::InvalidLength);
+    let err = RequirementsDataElement::try_deserialize(None, &[]).unwrap_err();
+    assert_eq!(err, CapabilityBitsetDeserializationError::InvalidLength);
+}
+
+#[test]
+fn deserialize_requirements_de_reserved_bits() {
+    let err = RequirementsDataElement::try_deserialize(None, &[0b1000_0001]).unwrap_err();
+    assert_eq!(err, CapabilityBitsetDeserializationError::ReservedBitsSet);
 }
 
 mod coverage_gaming {
@@ -449,7 +672,7 @@ mod coverage_gaming {
     #[test]
     fn generic_de_error_derives() {
         let err = GenericDataElementError::DataTooLong;
-        let _ = format!("{:?}", err);
+        let _ = format!("{err:?}");
         assert_eq!(err, err);
     }
 
@@ -457,6 +680,6 @@ mod coverage_gaming {
     fn generic_data_element_debug() {
         let generic =
             GenericDataElement::try_from(DeType::from(1000_u16), &[10, 11, 12, 13]).unwrap();
-        let _ = format!("{:?}", generic);
+        let _ = format!("{generic:?}");
     }
 }

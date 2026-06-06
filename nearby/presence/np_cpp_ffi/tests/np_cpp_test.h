@@ -15,9 +15,9 @@
 #ifndef NEARBY_PRESENCE_NP_CPP_FFI_TESTS_NP_CPP_TEST_H_
 #define NEARBY_PRESENCE_NP_CPP_FFI_TESTS_NP_CPP_TEST_H_
 
-#include "gtest/gtest.h"
-#include "nearby_protocol.h"
-#include "shared_test_util.h"
+#include "testing/base/public/gunit.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/include/nearby_protocol.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/shared/shared_test_util.h"
 
 class NpCppTest : public testing::Test {
  protected:

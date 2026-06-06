@@ -25,9 +25,10 @@ ignore = [
     # comment explaining why we have to ignore it
     # "RUSTSEC-FOO",
 
-    # instant is a dependency of rhai which is only used in the CLI for testing purposes
-    # at this time it's okay that this is un-maintained
-    "RUSTSEC-2024-0384",
+    # Rust protobuf team is still using paste.
+    "RUSTSEC-2024-0436",
+    # rustls-pemfile is a dependency of reqwest, which is used in the clearcut client. At this time, we are waiting for a reqwest upgrade.
+    "RUSTSEC-2025-0134",
 ]
 # Threshold for security vulnerabilities, any vulnerability with a CVSS score
 # lower than the range specified will be ignored. Note that ignored advisories
@@ -64,6 +65,8 @@ allow = [
     "ISC",
     "MPL-2.0",
     "Zlib",
+    "OpenSSL",
+    "NCSA",
 ]
 # The confidence threshold for detecting a license from license text.
 # The higher the value, the more closely the license text must be to the

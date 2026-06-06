@@ -1,0 +1,43 @@
+[package]
+name = "np_wasm"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+google_np_credential_data_types = { path = "../../google_np_credential_data_types" }
+np_adv = { path = "../../../np_adv", features = ["alloc"] }
+ldt_np_adv = { path = "../../../ldt_np_adv" }
+np_cli_support = { path = "../../np_cli_support" }
+np_creds_interchange = { path = "../../np_creds_interchange" }
+np_yaml = { path = "../../np_yaml" }
+crypto_provider = { path = "../../../../crypto/crypto_provider" }
+crypto_provider_rustcrypto = { path = "../../../../crypto/crypto_provider_rustcrypto" }
+# getrandom is not a direct dependency, but we need the "js" feature to work in wasm-pack
+getrandom = { version = "0.2.10", features = ["js"] }
+anyhow.workspace = true
+console_log = "1.0.0"
+log.workspace = true
+console_error_panic_hook = "0.1.7"
+chrono = { workspace = true, default-features = false, features = ["wasmbind"] }
+wasm-bindgen = "=0.2.99"
+serde = "1.0.186"
+serde-wasm-bindgen = "0.6.5"
+serde_json = "1.0.115"
+serde_yaml = "0.9.22"
+js-sys = "0.3.64"
+base64.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+anyhow.workspace = true
+vergen = { version = "8.3.1", features = ["build", "git", "gitcl"] }
+
+[dev-dependencies]
+serde_json.workspace = true

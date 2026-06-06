@@ -1,0 +1,241 @@
+// Copyright 2025 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+//
+// you may not use this file except in compliance with the License.
+//
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+//
+// distributed under the License is distributed on an "AS IS" BASIS,
+//
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//
+// See the License for the specific language governing permissions and
+//
+// limitations under the License.
+//
+//
+
+syntax = "proto3";
+
+package beto.nearby;
+
+import "presence_enums.proto";
+
+// Presence client side log go/presence-analytics-logger
+message PresenceClientLog {
+  //  optional logs.proto.wireless.beto
+  // The version of Nearby Presence.
+  string presence_version = 1;
+
+  oneof type {
+    // The type of the Presence session(s) in this log. E.g. BROADCAST_SESSION,
+    // DISCOVERY_SESSION
+    PresenceSessionType session_type = 2;
+
+    // The type of the Presence event in this log
+    PresenceEventType event_type = 3;
+  }
+
+  oneof data {
+    PresenceSession session = 4;
+    PresenceEvent event = 5;
+  }
+
+  // The source of the log. E.g. LAB_DEVICES, INTERNAL_DEVICES
+  beto.nearby.LogSource log_source = 6;
+
+  // Package name of the client app associated with this log event.
+  string package_name = 8;
+
+  beto.nearby.ProfileType profile_type = 9;
+
+  // A session encapsulating information during broadcasting.
+}
+
+message BroadcastSession {
+  // Elapsed time in milliseconds between startBroadcast and stopBroadcast.
+  int64 duration_millis = 1;
+
+  // The presence credential identity type that is used in broadcast
+  AnalyticsVisibilityScope visibility_scope = 2;
+}
+
+// A session encapsulating information during device discovery.
+message DiscoverySession {
+  // Elapsed time in milliseconds between startDiscovery and stopDiscovery.
+  int64 duration_millis = 1;
+
+  // Ranging process of each discovered device.
+  repeated RangingProcess ranging_process = 2;
+
+  // The presence credential identity type that is used in discovery
+  repeated AnalyticsVisibilityScope visibility_scope = 3;
+}
+
+// Ranging process of a discovered device.
+message RangingProcess {
+  // The device information of this ranging process.
+  DeviceInfo device_info = 1;
+
+  // Elapsed time in milliseconds during ranging attempts.
+  int64 duration_millis = 2;
+
+  // Number of ranging results received.
+  int32 num_ranging_results = 3;
+
+  // The statistics of ranging distance(m) during ranging attempts.
+  Stats distance = 4;
+
+  // The angle which a ranging signal was received at.
+  // (from = -90.0f, to = 90.0f)
+  // The statistics of azimuth Angle Of Arrival(AoA) during ranging attempts.
+  Stats azimuth_aoa = 5;
+
+  // The statistics of elevation Angle Of Arrival(AoA) during ranging
+  // attempts.
+  Stats elevation_aoa = 6;
+
+  // Elapsed time in milliseconds between onDeviceDiscovered and first ranging
+  // result. For retry, this will be the time between when retry starts and
+  // the first new ranging result.
+  repeated int64 first_ranging_result_latency_millis = 7;
+
+  // Total time spent in a zone by  device during a discovery session
+  repeated ZoneTotalMs zone_totals = 8;
+}
+
+// The information of the discovered device.
+message DeviceInfo {
+  // The type of the discovered device.
+  beto.nearby.DeviceType device_type = 1;
+
+  // Device name length
+  int32 device_name_length = 2;
+
+  // The medium on which the device was discovered.
+  beto.nearby.Medium medium = 3;
+
+  // Elapsed time in milliseconds between startDiscovery and the time
+  // at which the device was discovered.
+  int64 latency_millis = 4;
+
+  // Device manufacturer
+  string manufacturer = 5;
+
+  // Device model
+  string model = 6;
+}
+
+message ZoneTotalMs {
+  string label = 1;
+  int64 total_time_ms = 2;
+  int64 signal_count = 3;
+
+  // discovery medium != ranging medium in all cases
+  beto.nearby.Medium medium = 4;
+}
+
+// Statistical representation of a list of values.
+message Stats {
+  float min = 1;
+  float max = 2;
+  float avg = 3;
+  float variance = 4;
+  float accuracy = 5;
+  int32 count = 6;
+}
+
+// A session encapsulating information during Out-Of-Band (OOB) exchange.
+message OobSession {
+  int64 oob_latency_millis = 1;
+  OobResult oob_result = 2;
+}
+
+message CredentialUploadEvent {
+  int64 time_gap_since_last_upload_ms = 1;
+  CredentialActionCause credential_action_cause = 2;
+}
+
+message CredentialGenerateEvent {
+  int32 number_new_generate = 1;
+}
+
+message CredentialUpdateEvent {
+  AnalyticsVisibilityScope visibility_scope = 1;
+}
+
+message CredentialDownloadEvent {
+  CredentialActionCause credential_action_cause = 1;
+}
+
+message GrpcEvent {
+  bool result = 1;
+  int64 time_takes_finish_ms = 2;
+
+  int32 number_retry = 3;
+  GrpcError error_code = 4;
+  GrpcType type = 5;
+  bool network_available = 6;
+
+  // mil seconds between credential download time and credential takes effect
+  // time if at the download time the earliest credential has not take effective
+  // record 0
+  int64 time_passed_since_credential_start_ms = 7;
+}
+
+message TidepoolEvent {
+  TidepoolEventType type = 1;
+  bool tidepool_setting_state = 2;
+  int32 account_number = 3;
+}
+
+message GattMonitorReportEvent {
+  GattMonitorEventType type = 1;
+
+  // Daily temporary random device ID
+  uint32 ephemeral_device_id = 2;
+
+  int64 start_time_ms = 3;
+  int64 end_time_ms = 4;
+  repeated GattEventCount gatt_event_count = 5;
+  int32 estimated_ap_wake_up_time_ms = 6;
+}
+
+message GattEventCount {
+  GattEventType type = 1;
+  int32 count = 2;
+}
+
+// Do not have content right now
+message PresenceEvent {
+  oneof event {
+    CredentialUploadEvent credential_upload_event = 1;
+    CredentialGenerateEvent credential_generation_event = 2;
+    CredentialDownloadEvent credential_download_event = 3;
+    GrpcEvent grpc_event = 4;
+    TidepoolEvent tidepool_event = 5;
+    GattMonitorReportEvent gatt_monitor_report_event = 6;
+    CredentialUpdateEvent credential_update_event = 7;
+  }
+}
+
+message PresenceSession {
+  oneof session {
+    // Broadcast session of a client connected to Nearby Presence
+    // API.
+    BroadcastSession broadcast_session = 1;
+
+    // Discovery session of a client connected to Nearby Presence
+    // API.
+    DiscoverySession discovery_session = 2;
+
+    // Out-Of-Band (OOB) exchange session of a client connected to Nearby
+    // Presence API.
+    OobSession oob_session = 3;
+  }
+}

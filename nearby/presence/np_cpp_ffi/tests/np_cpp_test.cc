@@ -12,6 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "np_cpp_test.h"
+#include "third_party/beto_core/nearby/presence/np_cpp_ffi/tests/np_cpp_test.h"
 
 bool NpCppTest::panic_handler_set = false;

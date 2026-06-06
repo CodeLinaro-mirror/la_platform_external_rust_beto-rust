@@ -32,23 +32,10 @@ pub fn run_ukey2_jni_tests(root: &path::Path) -> anyhow::Result<()> {
 pub fn run_np_java_ffi_tests(root: &path::Path) -> anyhow::Result<()> {
     run_cmd_shell(root, "cargo build -p np_java_ffi -F np_ffi_core/rustcrypto -F testing")?;
     let np_java_path = root.to_path_buf().join("presence/np_java_ffi");
+    // This needs to run once a while to upgrade the gradle to the latest.
+    // Particularly, when these tests fail, uncomment and upgrade.
+    // run_cmd_shell(&np_java_path, "./gradlew wrapper --gradle-version latest")?;
     run_cmd_shell(&np_java_path, "./gradlew :test --info --rerun")?;
     run_cmd_shell(&np_java_path, "./gradlew :proguardedTest --info --rerun")?;
     Ok(())
 }
-
-pub fn run_dct_java_ffi_tests(root: &path::Path) -> anyhow::Result<()> {
-    run_cmd_shell(root, "cargo build -p dct_java_ffi")?;
-    let dct_java_path = root.to_path_buf().join("presence/dct_java_ffi");
-    run_cmd_shell(&dct_java_path, "./gradlew :test --info --rerun")?;
-    Ok(())
-}
-
-pub fn run_dct_ios_java_ffi_tests(root: &path::Path) -> anyhow::Result<()> {
-    run_cmd_shell(root, "cargo build -p dct_ios_java_ffi")?;
-    let dct_java_path = root.to_path_buf().join("presence/dct_ios_java_ffi");
-    run_cmd_shell(&dct_java_path, "./gradlew :test --info --rerun")?;
-    run_cmd_shell(&dct_java_path, "./gradlew :proguardedTest --info --rerun")?;
-    Ok(())
-}
-

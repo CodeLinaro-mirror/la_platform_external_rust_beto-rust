@@ -1,0 +1,204 @@
+// Copyright 2025 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+//
+// you may not use this file except in compliance with the License.
+//
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+//
+// distributed under the License is distributed on an "AS IS" BASIS,
+//
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//
+// See the License for the specific language governing permissions and
+//
+// limitations under the License.
+//
+//
+
+syntax = "proto3";
+
+package beto.nearby;
+
+// The type of presence session being logged.
+enum PresenceSessionType {
+  UNKNOWN_SESSION = 0;
+
+  // A Broadcast Session
+  BROADCAST_SESSION = 1;
+
+  // A Discovery Session
+  DISCOVERY_SESSION = 2;
+
+  // An OOB (Out of band) Exchange Session
+  OOB_SESSION = 3;
+}
+
+// The type of event being logged
+enum PresenceEventType {
+  // Tidepool event type
+  UNKNOWN_EVENT = 0;
+  ACCOUNT_ADD = 1;
+  ACCOUNT_REMOVE = 2;
+  DEVICE_NAME_CHANGE = 3;
+  ACCOUNT_OPT_IN = 4;
+  ACCOUNT_OPT_OUT = 5;
+
+  // The event happens in CertificateManager in nearby presence
+  CREDENTIAL_UPLOAD = 6;
+  CREDENTIAL_DOWNLOAD = 7;
+
+  // Generate local credential
+  CREDENTIAL_GENERATION = 8;
+  GRPC_CALL = 9;
+  TIDEPOOL = 10;
+  GATT_MONITOR = 11;
+
+  // Get info from different identity provider to update credential
+  CREDENTIAL_UPDATE = 12;
+}
+
+// The medium used for device discovery.
+enum Medium {
+  UNKNOWN_MEDIUM = 0;
+  BLE = 1;
+  WIFI_RTT = 2;
+  UWB = 3;
+  MDNS = 4;
+}
+
+// The type of the discovered device
+// LINT.IfChange(DeviceType)
+enum DeviceType {
+  UNKNOWN_DEVICE_TYPE = 0;
+  PHONE = 1;
+  TABLET = 2;
+  DISPLAY = 3;
+  LAPTOP = 4;
+  TV = 5;
+  WATCH = 6;
+  CHROMEOS = 7;
+  FOLDABLE = 8;
+  AUTOMOTIVE = 9;
+  SPEAKER = 10;
+}
+
+// LINT.ThenChange(
+//     //depot/google3/java/com/google/android/gmscore/integ/client/nearby/src/com/google/android/gms/nearby/presence/PresenceDevice.java:DeviceType,
+//     //depot/google3/java/com/google/android/gmscore/integ/client/nearby/src/com/google/android/gms/nearby/presence/PresenceDevice.java:deviceTypeStrings,
+//     //depot/google3/java/com/google/android/gmscore/integ/client/nearby/src/com/google/android/gms/nearby/presence/PresenceDevice.java:validateDeviceType
+// )
+
+// The device sources of the presence log.
+enum LogSource {
+  UNSPECIFIED_SOURCE = 0;
+
+  // Devices in Nearby labs.
+  LAB_DEVICES = 1;
+
+  // Devices tested by Nearby engs, in the long term can include
+  // any devices with newest feature flags.
+  INTERNAL_DEVICES = 2;
+
+  // Devices testing our in-development features before they're
+  // released to the greater public.
+  BETA_TESTER_DEVICES = 3;
+
+  // Devices of OEM partners (like Samsung) that we are working with to
+  // verify functionality on their devices.
+  OEM_DEVICES = 4;
+
+  // Devices for debugging.
+  DEBUG_DEVICES = 5;
+}
+
+enum ProfileType {
+  PROFILE_TYPE_UNKNOWN = 0;
+  PROFILE_PERSONAL = 1;
+  PROFILE_WORK = 2;
+}
+
+// The possible result states for an Out-Of-Band (OOB) exchange
+enum OobResult {
+  UNKNOWN_OOB_RESULT = 0;
+  SUCCESS = 1;
+  CONNECTION_FAILED = 2;
+}
+
+// LINT.IfChange(CredentialActionCause)
+enum CredentialActionCause {
+  UNKNOWN_CAUSE = 0;
+  MULTIDEVICE_SETTINGS_CHANGE = 1;
+  ACCOUNT_CHANGE = 2;
+  DISCOVER_REQUEST = 3;
+  BROADCAST_REQUEST = 4;
+  CHIME = 5;
+  PRESENCE_SERVICE_INIT = 6;
+  SCHEDULED = 7;
+  API_SYNC_REQUEST = 8;
+  DEVICE_NAME_UPDATE = 9;
+  CREDENTIALS_RESET = 10;
+}
+
+// LINT.ThenChange(
+//     //depot/google3/java/com/google/android/gmscore/integ/client/nearby/src/com/google/android/gms/nearby/presence/ServerSyncParam.java
+// )
+
+enum GrpcError {
+  UNKNOWN_ERROR = 0;
+  UNAUTHENTICATED = 1;
+  SERVER_UNAVAILABLE = 2;
+  DEADLINE_EXCEEDED = 3;
+  ILLEGAL_ARGUMENT = 4;
+}
+
+enum GrpcType {
+  UNKNOWN_TYPE = 0;
+  UPDATE_DEVICE_NAME = 1;
+  QUERY_DUSI = 2;
+  UPDATE_DEVICE_CREDENTIAL = 3;
+  GET_CURRENT_DEVICE_INFO = 4;
+  LIST_PUBLIC_CERTIFICATE = 5;
+  LIST_SHARED_CREDENTIAL = 6;
+  UPLOAD_CONTACT = 7;
+  UPLOAD_NEARBY_DEVICE = 8;
+  DELETE_NEARBY_DEVICE = 9;
+}
+
+enum TidepoolEventType {
+  TIDEPOOL_EVENT_UNKNOWN = 0;
+  TIDEPOOL_OPT_IN = 1;
+  TIDEPOOL_OPT_OUT = 2;
+  TIDEPOOL_ACCOUNT_INCREASE = 3;
+  TIDEPOOL_ACCOUNT_DECREASE = 4;
+  TIDEPOOL_DEVICE_NAME_CHANGE = 5;
+}
+
+enum GattMonitorEventType {
+  GATT_MONITOR_EVENT_UNKNOWN = 0;
+  GATT_MONITOR_PERIODICAL_EVENT_REPORT = 1;
+  GATT_MONITOR_POTENTIAL_ATTACK = 2;
+  GATT_MONITOR_DAILY_EXTRA_AP_TIME = 3;
+}
+
+enum GattEventType {
+  CONNECTION_EVENT_UNKNOWN = 0;
+  CONNECTION_EVENT_TYPE = 1;
+  DISCONNECTION_EVENT_TYPE = 2;
+  READ_EVENT_TYPE = 3;
+  WRITE_EVENT_TYPE = 4;
+  READ_BYTES_TYPE = 5;
+  WRITE_BYTES_TYPE = 6;
+}
+
+enum AnalyticsVisibilityScope {
+  VISIBILITY_SCOPE_SELF_GROUP = 0;
+  VISIBILITY_SCOPE_FAMILY_GROUP = 1;
+  VISIBILITY_SCOPE_ORGANIZATION_GROUP = 2;
+  VISIBILITY_SCOPE_CONTACTS_GROUP = 3;
+  VISIBILITY_SCOPE_EVERYONE = 4;
+}

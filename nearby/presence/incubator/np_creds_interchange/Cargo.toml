@@ -1,0 +1,23 @@
+[package]
+name = "np_creds_interchange"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+crypto_provider.workspace = true
+ldt_np_adv.workspace = true
+np_adv.workspace = true
+protobuf = "3.7.2"
+flate2 = "1.0.28"
+protobuf-json-mapping = "3.2.0"
+thiserror.workspace = true
+
+[dev-dependencies]
+diff = "0.1.13"
+crypto_provider_rustcrypto.workspace = true
+
+[build-dependencies]
+protobuf-codegen = "3.7.2"

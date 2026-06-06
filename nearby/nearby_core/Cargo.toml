@@ -1,0 +1,88 @@
+[package]
+name = "nearby_core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+mockall = { workspace = true, optional = true }
+anyhow.workspace = true
+common.workspace = true
+unified_protocol_common.workspace = true
+identity_provider.workspace = true
+identity_manager.workspace = true
+storage.workspace = true
+http3 = { path = "../unified_protocol/http3" }
+identity_codec.workspace = true
+tokio = {workspace = true, features = ["full"]}
+tokio-util.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+ble.workspace = true
+mdns.workspace = true
+ip_network.workspace = true
+wifi_direct.workspace = true
+wifi_aware.workspace = true
+wifi_utilities.workspace = true
+log.workspace = true
+crypto_provider = { workspace = true, features = ["std", "alloc"] }
+crypto_provider_default = { workspace = true, default-features = false, features = ["std"] }
+analytics_logger = { path = "../../../../ambient/mdp/foundations/rust/first_party/clearcut/analytics_logger", optional = true }
+clearcut_logger = { path = "../../../../ambient/mdp/foundations/rust/first_party/clearcut/internal/clearcut_logger", features = ["local-server-example"], optional = true }
+up_wire_proto.workspace = true
+base64.workspace = true
+protobuf.workspace = true
+core_analytics_proto = { path = "./src/analytics/proto" }
+uuid = {workspace = true, features = ["v4"] }
+chrono = { workspace = true, features = ["std"] }
+tempfile = "3.10.1"
+rand.workspace = true
+hex.workspace = true
+up_coap = { version = "0.1.0", path = "../unified_protocol/up_coap" }
+
+[dev-dependencies]
+futures.workspace = true
+mockall.workspace = true
+mockito = "1.7.0"
+env_logger.workspace = true
+identity_manager ={workspace = true, features = ["test-utils"]}
+identity_codec = { workspace = true, features = ["test-utils"] }
+identity_provider = { workspace = true, features = ["test-utils"] }
+
+
+ble = {workspace = true, features = ["testing"]}
+crypto_provider_rustcrypto = { workspace = true, features = ["std"] }
+serial_test.workspace = true
+tokio = {workspace = true, features = ["full", "test-util"]}
+system_features = { path = "../unified_protocol/system_features" }
+
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+uuid = { version = "1.11.0", features = ["v4"] }
+
+[features]
+default = ["encrypted_identity", "session_v1", "rustcrypto"]
+clearcut_analytics = ["dep:clearcut_logger", "dep:analytics_logger"]
+apple = []
+encrypted_identity = ["identity_codec/encrypted_identity"]
+blaze = []
+soong = []
+testing = ["test-util"]
+test-util = ["mockall", "identity_codec/test-utils", "identity_manager/test-utils", "testing"]
+session_v1 = []
+session_v2 = []
+rustcrypto = ["crypto_provider_default/rustcrypto"]
+boringssl = ["crypto_provider_default/boringssl"]
+
+[lints]
+workspace = true
+
+[[test]]
+name = "one_to_many_tests"
+required-features = ["test-util"]
+
+[[test]]
+name = "v2_integration_test"
+path = "tests/v2_integration_tests.rs"
+required-features = ["testing"]

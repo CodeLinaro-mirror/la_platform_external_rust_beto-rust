@@ -1,0 +1,7 @@
+[
+    "examples/v0_encrypted_actions.yaml",
+    "examples/v0_encrypted_tx_power.yaml",
+    "examples/v0_nearby_share_adv.yaml",
+    "examples/v1_encrypted_adv.yaml",
+    "examples/v1_public_adv.yaml"
+]

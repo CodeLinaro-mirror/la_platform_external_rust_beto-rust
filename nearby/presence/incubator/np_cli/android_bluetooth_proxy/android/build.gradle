@@ -1,0 +1,49 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.6.1'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'com.google.ambient.bluetooth_advertiser_tool'
+    compileSdkVersion 35
+
+    defaultConfig {
+        applicationId "com.google.ambient.bluetooth_advertiser_tool"
+        minSdkVersion 28
+        targetSdkVersion 35
+        versionCode 1
+        versionName "0.0.1"
+    }
+    compileOptions {
+        targetCompatibility = JavaVersion.VERSION_1_9
+        sourceCompatibility = JavaVersion.VERSION_1_9
+    }
+    lintOptions {
+        abortOnError false
+        checkAllWarnings true
+        warningsAsErrors true
+        disable 'HardwareIds','MissingApplicationIcon','GoogleAppIndexingWarning','InvalidPackage','OldTargetApi'
+    }
+}
+
+dependencies {
+    implementation 'com.google.android.mobly:mobly-snippet-lib:1.4.0'
+    implementation 'androidx.test:core:1.6.1'
+    implementation 'androidx.test:rules:1.6.1'
+    implementation 'junit:junit:4.12'
+}
