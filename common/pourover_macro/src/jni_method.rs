@@ -27,13 +27,7 @@ pub fn jni_method(meta: TokenStream, item: TokenStream) -> syn::Result<ItemFn> {
     let mut func = syn::parse2::<ItemFn>(item)?;
 
     // Check that ABI is set to `extern "system"`
-    if let Some(
-        ref abi @ syn::Abi {
-            name: Some(ref abi_name),
-            ..
-        },
-    ) = func.sig.abi
-    {
+    if let Some(ref abi @ syn::Abi { name: Some(ref abi_name), .. }) = func.sig.abi {
         if abi_name.value() != "system" {
             return Err(syn::Error::new(
                 abi.span(),
@@ -200,10 +194,7 @@ mod tests {
                 if !nv.path.is_ident("export_name") {
                     return None;
                 }
-                let syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(lit_str),
-                    ..
-                }) = &nv.value
+                let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(lit_str), .. }) = &nv.value
                 else {
                     return None;
                 };
@@ -227,10 +218,7 @@ mod tests {
                 if !nv.path.is_ident("export_name") {
                     return None;
                 }
-                let syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(lit_str),
-                    ..
-                }) = &nv.value
+                let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(lit_str), .. }) = &nv.value
                 else {
                     return None;
                 };

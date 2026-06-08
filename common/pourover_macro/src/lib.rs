@@ -124,9 +124,7 @@ pub fn jni_method(meta: TokenStream, item: TokenStream) -> TokenStream {
 #[cfg(proc_macro)]
 #[proc_macro]
 pub fn call_method(args: TokenStream) -> TokenStream {
-    call_method::call_method(args.into())
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
+    call_method::call_method(args.into()).unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
 /// Call a static Java method.
@@ -234,9 +232,7 @@ pub fn call_static_method(args: TokenStream) -> TokenStream {
 #[cfg(proc_macro)]
 #[proc_macro]
 pub fn call_constructor(args: TokenStream) -> TokenStream {
-    call_method::call_constructor(args.into())
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
+    call_method::call_constructor(args.into()).unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
 #[cfg(test)]
@@ -250,9 +246,7 @@ pub(crate) mod test_util {
 
     impl FlatStream {
         fn new(stream: TokenStream) -> Self {
-            Self {
-                streams: vec![stream.into_iter()],
-            }
+            Self { streams: vec![stream.into_iter()] }
         }
     }
 

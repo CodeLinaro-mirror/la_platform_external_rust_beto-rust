@@ -60,7 +60,7 @@ impl TrustTokenBuilder {
                     .map_err(|_| TrustTokenError::InvalidClaimFormat(TrustTokenClaim::PublicKey))?,
             )
             .build();
-        validate_claim_set(&claims)?;
+        validate_claim_set::<C>(&claims)?;
         Ok(TrustToken::from_claims(claims))
     }
 

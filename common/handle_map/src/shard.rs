@@ -19,15 +19,15 @@ use core::{
 use lock_adapter::RwLock as _;
 use std::{
     collections::{
-        HashMap,
         hash_map::Entry::{Occupied, Vacant},
+        HashMap,
     },
     sync::atomic::{AtomicU32, Ordering},
 };
 
 use crate::{
-    Handle, HandleNotPresentError,
     guard::{LookupByHandle, RawReadGuard, RawReadWriteGuard, ReadGuard, ReadWriteGuard, RwLock},
+    Handle, HandleNotPresentError,
 };
 
 // Bunch o' type aliases to make talking about them much easier in the shard code.
@@ -81,9 +81,7 @@ pub(crate) struct HandleMapShard {
 
 impl Default for HandleMapShard {
     fn default() -> Self {
-        Self {
-            data: ShardReadWriteLock::new(HashMap::new()),
-        }
+        Self { data: ShardReadWriteLock::new(HashMap::new()) }
     }
 }
 

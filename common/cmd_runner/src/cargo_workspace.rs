@@ -65,10 +65,7 @@ impl CargoOptions {
                 "cargo llvm-cov {locked} --workspace {args...} --lcov --output-path target/{tag}.info -- --color=always"
             )
         } else {
-            cmd!(
-                sh,
-                "cargo test {locked} --workspace {args...} -- --color=always"
-            )
+            cmd!(sh, "cargo test {locked} --workspace {args...} -- --color=always")
         }
     }
 
@@ -80,11 +77,7 @@ impl CargoOptions {
         args: impl IntoIterator<Item = S> + Copy,
     ) -> anyhow::Result<()> {
         self.test(sh, tag, args).run()?;
-        cmd!(
-            sh,
-            "cargo clippy --all-targets --workspace {args...} -- --deny warnings"
-        )
-        .run()?;
+        cmd!(sh, "cargo clippy --all-targets --workspace {args...} -- --deny warnings").run()?;
 
         self.run_cargo_deny(sh)?;
 
@@ -101,9 +94,7 @@ impl CargoOptions {
 
     fn run_cargo_deny(&self, sh: &xshell::Shell) -> anyhow::Result<()> {
         // We use .ignore_status().output() to capture the output even if it fails.
-        let output = cmd!(sh, "cargo deny --workspace check")
-            .ignore_status()
-            .output()?;
+        let output = cmd!(sh, "cargo deny --workspace check").ignore_status().output()?;
 
         if output.status.success() {
             return Ok(());
@@ -119,10 +110,7 @@ impl CargoOptions {
             return Ok(());
         }
 
-        Err(anyhow::anyhow!(
-            "cargo deny failed with status {}: {err_str}",
-            output.status
-        ))
+        Err(anyhow::anyhow!("cargo deny failed with status {}: {err_str}", output.status))
     }
 }
 
@@ -188,10 +176,7 @@ fn main() {
 
 #[derive(clap::Args, Debug, Clone, Default)]
 pub struct FormatterOptions {
-    #[arg(
-        long,
-        help = "reformat files files in the workspace with the code formatter"
-    )]
+    #[arg(long, help = "reformat files files in the workspace with the code formatter")]
     pub reformat: bool,
 }
 

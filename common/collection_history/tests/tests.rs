@@ -39,9 +39,7 @@ fn insert_remove_insert() {
     assert!(map.remove(1).is_ok());
     assert!(map.insert(1, "Bye".to_string()).is_ok());
     assert_that!(
-        map.entry_set()
-            .map(|(k, v)| (*k, v.clone()))
-            .collect::<Vec<(u64, String)>>(),
+        map.entry_set().map(|(k, v)| (*k, v.clone())).collect::<Vec<(u64, String)>>(),
         contains(eq(&(1, "Bye".to_string())))
     )
 }
@@ -78,10 +76,7 @@ fn history_limit_does_not_apply_to_active() {
 fn update_returns_old_value() {
     let mut map = CollectionHistory::<u64, String>::new(1);
     assert!(map.insert(1, "Hello".to_string()).is_ok());
-    assert_that!(
-        map.update(1, "Bye".to_string()),
-        matches_pattern!(Ok("Hello"))
-    );
+    assert_that!(map.update(1, "Bye".to_string()), matches_pattern!(Ok("Hello")));
 }
 
 /*

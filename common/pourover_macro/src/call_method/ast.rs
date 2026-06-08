@@ -38,12 +38,7 @@ impl Parse for ConstructorArgs {
         let sig = stream.parse()?;
         let args = parse_args(stream)?;
 
-        Ok(Self {
-            env,
-            cls,
-            sig,
-            args,
-        })
+        Ok(Self { env, cls, sig, args })
     }
 }
 
@@ -64,13 +59,7 @@ impl Parse for StaticArgs {
         let sig = stream.parse()?;
         let args = parse_args(stream)?;
 
-        Ok(Self {
-            env,
-            cls,
-            name,
-            sig,
-            args,
-        })
+        Ok(Self { env, cls, name, sig, args })
     }
 }
 
@@ -93,14 +82,7 @@ impl Parse for InstanceArgs {
         let this = stream.parse()?;
         let args = parse_args(stream)?;
 
-        Ok(Self {
-            env,
-            cls,
-            name,
-            sig,
-            this,
-            args,
-        })
+        Ok(Self { env, cls, name, sig, this, args })
     }
 }
 
@@ -124,10 +106,7 @@ pub struct CommaSep<T> {
 
 impl<T: Parse> Parse for CommaSep<T> {
     fn parse(stream: ParseStream<'_>) -> syn::Result<Self> {
-        Ok(Self {
-            node: stream.parse()?,
-            comma: stream.parse()?,
-        })
+        Ok(Self { node: stream.parse()?, comma: stream.parse()? })
     }
 }
 
@@ -213,10 +192,7 @@ mod test {
         ];
 
         for valid in tests {
-            assert!(
-                syn::parse2::<ConstructorArgs>(valid.clone()).is_ok(),
-                "test: {valid}"
-            );
+            assert!(syn::parse2::<ConstructorArgs>(valid.clone()).is_ok(), "test: {valid}");
         }
     }
 
@@ -227,29 +203,12 @@ mod test {
             quote![&mut env, &CLS, "methodName", "()V",],
             quote![&mut env, &CLS, "methodName", "(I)V", 123],
             quote![&mut env, &CLS, "methodName", "(I)V", 123,],
-            quote![
-                &mut env,
-                &CLS,
-                "methodName",
-                "(ILjava/lang/String;)V",
-                123,
-                &some_str
-            ],
-            quote![
-                &mut env,
-                &CLS,
-                "methodName",
-                "(ILjava/lang/String;)V",
-                123,
-                &some_str,
-            ],
+            quote![&mut env, &CLS, "methodName", "(ILjava/lang/String;)V", 123, &some_str],
+            quote![&mut env, &CLS, "methodName", "(ILjava/lang/String;)V", 123, &some_str,],
         ];
 
         for valid in tests {
-            assert!(
-                syn::parse2::<StaticArgs>(valid.clone()).is_ok(),
-                "test: {valid}"
-            );
+            assert!(syn::parse2::<StaticArgs>(valid.clone()).is_ok(), "test: {valid}");
         }
     }
 
@@ -281,10 +240,7 @@ mod test {
         ];
 
         for valid in tests {
-            assert!(
-                syn::parse2::<InstanceArgs>(valid.clone()).is_ok(),
-                "test: {valid}"
-            );
+            assert!(syn::parse2::<InstanceArgs>(valid.clone()).is_ok(), "test: {valid}");
         }
     }
 }

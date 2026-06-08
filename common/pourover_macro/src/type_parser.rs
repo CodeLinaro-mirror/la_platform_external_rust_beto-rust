@@ -49,13 +49,10 @@ impl<'a> JavaType<'a> {
             u8::try_from(brackets.len()).ok().and_then(NonZeroU8::new)
         }));
 
-        map(
-            parse_array.and(NonArray::parse),
-            |(depth, ty)| match depth {
-                Some(depth) => JavaType::Array { depth, ty },
-                None => JavaType::NonArray(ty),
-            },
-        )(s)
+        map(parse_array.and(NonArray::parse), |(depth, ty)| match depth {
+            Some(depth) => JavaType::Array { depth, ty },
+            None => JavaType::NonArray(ty),
+        })(s)
     }
 
     /// Try to parse a type from the given string in JNI descriptor format.
@@ -123,10 +120,9 @@ impl<'a> NonArray<'a> {
 
         let parse_prim = map(Primitive::parse, NonArray::Primitive);
 
-        let parse_object = map(
-            delimited(char('L'), take_while1(|c| c != ';'), char(';')),
-            |cls| NonArray::Object { cls },
-        );
+        let parse_object = map(delimited(char('L'), take_while1(|c| c != ';'), char(';')), |cls| {
+            NonArray::Object { cls }
+        });
 
         alt((parse_prim, parse_object))(s)
     }
@@ -252,10 +248,7 @@ impl<'a> ReturnType<'a> {
         use nom::character::complete::char;
         use nom::combinator::{map, value};
 
-        alt((
-            value(ReturnType::Void, char('V')),
-            map(JavaType::parse, ReturnType::Returns),
-        ))(s)
+        alt((value(ReturnType::Void, char('V')), map(JavaType::parse, ReturnType::Returns)))(s)
     }
 
     /// Try to parse a return type from the given string in JNI descriptor format.
@@ -302,10 +295,8 @@ impl<'a> MethodSig<'a> {
         use nom::sequence::delimited;
 
         let parse_args = delimited(char('('), many0(JavaType::parse), char(')'));
-        let mut parser = map(parse_args.and(ReturnType::parse), |(args, ret)| MethodSig {
-            args,
-            ret,
-        });
+        let mut parser =
+            map(parse_args.and(ReturnType::parse), |(args, ret)| MethodSig { args, ret });
 
         parser(s)
     }
@@ -335,22 +326,14 @@ mod test {
     fn parse_primitive() {
         let (rest, parsed) = JavaType::parse("II").unwrap();
         assert_eq!("I", rest);
-        assert_eq!(
-            JavaType::NonArray(NonArray::Primitive(Primitive::Int)),
-            parsed
-        );
+        assert_eq!(JavaType::NonArray(NonArray::Primitive(Primitive::Int)), parsed);
     }
 
     #[test]
     fn parse_object() {
         let (rest, parsed) = JavaType::parse("Ljava/lang/String;I").unwrap();
         assert_eq!("I", rest);
-        assert_eq!(
-            JavaType::NonArray(NonArray::Object {
-                cls: "java/lang/String"
-            }),
-            parsed
-        );
+        assert_eq!(JavaType::NonArray(NonArray::Object { cls: "java/lang/String" }), parsed);
     }
 
     #[test]
@@ -373,9 +356,7 @@ mod test {
         assert_eq!(
             JavaType::Array {
                 depth: NonZeroU8::new(3).unwrap(),
-                ty: NonArray::Object {
-                    cls: "java/lang/String"
-                }
+                ty: NonArray::Object { cls: "java/lang/String" }
             },
             parsed
         );
@@ -414,15 +395,10 @@ mod test {
             parsed.args[0]
         );
         assert_eq!(
-            JavaType::NonArray(NonArray::Object {
-                cls: "java/lang/String"
-            }),
+            JavaType::NonArray(NonArray::Object { cls: "java/lang/String" }),
             parsed.args[1]
         );
-        assert_eq!(
-            JavaType::NonArray(NonArray::Primitive(Primitive::Boolean)),
-            parsed.args[2]
-        );
+        assert_eq!(JavaType::NonArray(NonArray::Primitive(Primitive::Boolean)), parsed.args[2]);
     }
 
     #[test]
@@ -441,15 +417,10 @@ mod test {
             parsed.args[0]
         );
         assert_eq!(
-            JavaType::NonArray(NonArray::Object {
-                cls: "java/lang/String"
-            }),
+            JavaType::NonArray(NonArray::Object { cls: "java/lang/String" }),
             parsed.args[1]
         );
-        assert_eq!(
-            JavaType::NonArray(NonArray::Primitive(Primitive::Boolean)),
-            parsed.args[2]
-        );
+        assert_eq!(JavaType::NonArray(NonArray::Primitive(Primitive::Boolean)), parsed.args[2]);
     }
 
     #[test]
@@ -493,11 +464,7 @@ mod test {
         assert!(JavaType::try_from_str("I").unwrap().is_primitive());
         assert!(JavaType::try_from_str("Z").unwrap().is_primitive());
         assert!(!JavaType::try_from_str("[I").unwrap().is_primitive());
-        assert!(!JavaType::try_from_str("[Ljava/lang/String;")
-            .unwrap()
-            .is_primitive());
-        assert!(!JavaType::try_from_str("Ljava/lang/String;")
-            .unwrap()
-            .is_primitive());
+        assert!(!JavaType::try_from_str("[Ljava/lang/String;").unwrap().is_primitive());
+        assert!(!JavaType::try_from_str("Ljava/lang/String;").unwrap().is_primitive());
     }
 }

@@ -60,7 +60,7 @@ impl LicenseChecker {
             eprintln!("Binary file: {path:?}");
         }
         if !results.binary_files.is_empty() {
-            eprintln!("Consider adding binary files to the ignore list in src/licence.rs.");
+            eprintln!("Consider adding binary files to the ignore list in src/license.rs.");
         }
 
         if results.has_failure() {
@@ -96,10 +96,7 @@ impl LicenseChecker {
 
     pub fn check_new_ignore_is_likely_buggy(&self) {
         for dir in self.ignore {
-            assert!(
-                dir.starts_with("**/"),
-                "Matching on the root filesystem is likely unintended"
-            );
+            assert!(dir.starts_with("**/"), "Matching on the root filesystem is likely unintended");
         }
     }
 }

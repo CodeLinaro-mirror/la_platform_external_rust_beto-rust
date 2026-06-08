@@ -14,7 +14,7 @@
 
 #![allow(missing_docs)]
 
-use jni::{JavaVM, objects::JObject};
+use jni::{objects::JObject, JavaVM};
 use std::error::Error;
 
 mod common;
@@ -25,10 +25,7 @@ use common::foo_class::*;
 fn jni_access() -> Result<(), Box<dyn Error>> {
     // Create the environment
     let vm = JavaVM::new(
-        jni::InitArgsBuilder::new()
-            .version(jni::JNIVersion::V8)
-            .option("-Xcheck:jni")
-            .build()?,
+        jni::InitArgsBuilder::new().version(jni::JNIVersion::V8).option("-Xcheck:jni").build()?,
     )?;
     let mut env = vm.attach_current_thread()?;
 

@@ -18,7 +18,7 @@ use std::{
 };
 
 use serde::Deserialize;
-use xshell::{Shell, cmd};
+use xshell::{cmd, Shell};
 
 /// Partial structure for parsing the output of `cargo metadata --format-version=1`.
 ///
@@ -54,17 +54,10 @@ pub struct FuzzTarget {
 impl FuzzTarget {
     /// Run the fuzz target using `cargo fuzz run`.
     pub fn run(&self, sh: &xshell::Shell) -> xshell::Result<()> {
-        let FuzzTarget {
-            fuzz_dir,
-            target_name,
-            required_features,
-        } = self;
+        let FuzzTarget { fuzz_dir, target_name, required_features } = self;
         let feature_names = (!required_features.is_empty()).then(|| required_features.join(","));
-        let feature_flags = feature_names
-            .as_deref()
-            .map(|names| ["--features", names])
-            .into_iter()
-            .flatten();
+        let feature_flags =
+            feature_names.as_deref().map(|names| ["--features", names]).into_iter().flatten();
 
         cmd!(
             sh,
@@ -85,10 +78,7 @@ pub fn iter_fuzz_binaries(root: &path::Path) -> anyhow::Result<impl Iterator<Ite
     let metadata_json: CargoMetadata = serde_json::from_str(&cargo_metadata)?;
     let packages = metadata_json.packages.into_iter().filter_map(|package| {
         let metadata_map = package.metadata.as_ref()?;
-        metadata_map
-            .get("cargo-fuzz")?
-            .as_bool()?
-            .then_some(package)
+        metadata_map.get("cargo-fuzz")?.as_bool()?.then_some(package)
     });
     Ok(packages.flat_map(|package| {
         let fuzz_manifest = PathBuf::from(&package.manifest_path);
@@ -96,15 +86,13 @@ pub fn iter_fuzz_binaries(root: &path::Path) -> anyhow::Result<impl Iterator<Ite
             .parent()
             .expect("Fuzz manifest should have a parent directory")
             .to_owned();
-        package
-            .targets
-            .into_iter()
-            .filter(|t| t.kind.contains(&String::from("bin")))
-            .map(move |target| FuzzTarget {
+        package.targets.into_iter().filter(|t| t.kind.contains(&String::from("bin"))).map(
+            move |target| FuzzTarget {
                 fuzz_dir: fuzz_dir.clone(),
                 target_name: target.name.to_string(),
                 required_features: target.required_features,
-            })
+            },
+        )
     }))
 }
 

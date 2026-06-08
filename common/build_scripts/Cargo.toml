@@ -5,7 +5,6 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 rust-version = "1.85.0"
-
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true

@@ -14,6 +14,7 @@
 
 //! JNI bindings for the trust_token library.
 
+mod key;
 mod trust_anchor;
 mod trust_token;
 mod utils;

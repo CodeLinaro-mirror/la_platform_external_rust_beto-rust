@@ -1092,6 +1092,7 @@ name = "trust_token_jni"
 version = "0.1.0"
 dependencies = [
  "coset",
+ "crypto_provider",
  "crypto_provider_default",
  "handle_map",
  "jni",

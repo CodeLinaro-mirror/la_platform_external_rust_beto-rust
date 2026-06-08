@@ -14,7 +14,7 @@
 
 #![allow(missing_docs, unused_results, clippy::unwrap_used)]
 
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use handle_map::*;
 use std::sync::Arc;
 use std::thread;
@@ -36,10 +36,7 @@ const DEFAULT_SHARDS_AND_THREADS: u8 = 8;
 type BenchHandleMap = HandleMap<u8>;
 
 fn build_handle_map(num_shards: u8) -> BenchHandleMap {
-    let dimensions = HandleMapDimensions {
-        num_shards,
-        max_active_handles: MAX_ACTIVE_HANDLES,
-    };
+    let dimensions = HandleMapDimensions { num_shards, max_active_handles: MAX_ACTIVE_HANDLES };
     HandleMap::with_dimensions(dimensions)
 }
 
@@ -100,15 +97,12 @@ fn single_threaded_allocate_deallocate_near_empty_benchmark(c: &mut Criterion) {
     let handle_map = build_handle_map(8);
     let handle_map_ref = &handle_map;
     // Perform repeated allocation/deallocation pairs
-    c.bench_function(
-        "single-threaded allocate/deallocate pairs (empty init state)",
-        |b| {
-            b.iter(|| {
-                let handle = handle_map_ref.allocate(|| black_box(0xDD)).unwrap();
-                handle_map_ref.deallocate(handle);
-            })
-        },
-    );
+    c.bench_function("single-threaded allocate/deallocate pairs (empty init state)", |b| {
+        b.iter(|| {
+            let handle = handle_map_ref.allocate(|| black_box(0xDD)).unwrap();
+            handle_map_ref.deallocate(handle);
+        })
+    });
 }
 
 /// Benchmark for repeated allocation->deallocation starting
@@ -198,38 +192,18 @@ struct ReadWriteCount {
     num_writes: usize,
 }
 
-const READS_ONLY: ReadWriteCount = ReadWriteCount {
-    num_reads: 4,
-    num_writes: 0,
-};
+const READS_ONLY: ReadWriteCount = ReadWriteCount { num_reads: 4, num_writes: 0 };
 
-const READ_LEANING: ReadWriteCount = ReadWriteCount {
-    num_reads: 3,
-    num_writes: 1,
-};
+const READ_LEANING: ReadWriteCount = ReadWriteCount { num_reads: 3, num_writes: 1 };
 
-const BALANCED: ReadWriteCount = ReadWriteCount {
-    num_reads: 2,
-    num_writes: 2,
-};
+const BALANCED: ReadWriteCount = ReadWriteCount { num_reads: 2, num_writes: 2 };
 
-const WRITE_LEANING: ReadWriteCount = ReadWriteCount {
-    num_reads: 1,
-    num_writes: 3,
-};
+const WRITE_LEANING: ReadWriteCount = ReadWriteCount { num_reads: 1, num_writes: 3 };
 
-const WRITES_ONLY: ReadWriteCount = ReadWriteCount {
-    num_reads: 0,
-    num_writes: 4,
-};
+const WRITES_ONLY: ReadWriteCount = ReadWriteCount { num_reads: 0, num_writes: 4 };
 
-const READ_WRITE_COUNTS: [ReadWriteCount; 5] = [
-    READS_ONLY,
-    READ_LEANING,
-    BALANCED,
-    WRITE_LEANING,
-    WRITES_ONLY,
-];
+const READ_WRITE_COUNTS: [ReadWriteCount; 5] =
+    [READS_ONLY, READ_LEANING, BALANCED, WRITE_LEANING, WRITES_ONLY];
 
 /// Benchmarks a repeated allocate/[X writes]/[Y reads]/deallocate workflow across
 /// the default number of threads and shards.

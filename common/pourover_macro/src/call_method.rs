@@ -32,12 +32,8 @@ pub fn call_method(args: TokenStream) -> syn::Result<TokenStream> {
 
     let method_info = MethodInfo::new(args.cls, args.name, args.sig);
     let receiver = Receiver::Instance(args.this);
-    let method_call = MethodCall::new(
-        args.env,
-        method_info,
-        receiver,
-        args.args.into_iter().collect(),
-    );
+    let method_call =
+        MethodCall::new(args.env, method_info, receiver, args.args.into_iter().collect());
 
     method_call.generate().map_err(syn::Error::from)
 }
@@ -48,12 +44,8 @@ pub fn call_static_method(args: TokenStream) -> syn::Result<TokenStream> {
 
     let method_info = MethodInfo::new(args.cls, args.name, args.sig);
     let receiver = Receiver::Static;
-    let method_call = MethodCall::new(
-        args.env,
-        method_info,
-        receiver,
-        args.args.into_iter().collect(),
-    );
+    let method_call =
+        MethodCall::new(args.env, method_info, receiver, args.args.into_iter().collect());
 
     method_call.generate().map_err(syn::Error::from)
 }
@@ -65,12 +57,8 @@ pub fn call_constructor(args: TokenStream) -> syn::Result<TokenStream> {
     let name = parse_quote!["<init>"];
     let method_info = MethodInfo::new(args.cls, name, args.sig);
     let receiver = Receiver::Constructor;
-    let method_call = MethodCall::new(
-        args.env,
-        method_info,
-        receiver,
-        args.args.into_iter().collect(),
-    );
+    let method_call =
+        MethodCall::new(args.env, method_info, receiver, args.args.into_iter().collect());
 
     method_call.generate().map_err(syn::Error::from)
 }
