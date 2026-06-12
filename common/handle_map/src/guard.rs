@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::Handle;
 use crate::shard::{ShardMap, ShardValue};
+use crate::Handle;
 
 use lock_adapter::mapped_guard::RwMapping;
 use std::marker::PhantomData;
@@ -55,14 +55,12 @@ impl RwMapping for LookupByHandle {
 
     fn map<'a>(&self, arg: &'a Self::Arg) -> &'a Self::Ret {
         #[allow(clippy::expect_used)]
-        arg.get(&self.handle)
-            .expect("Caller must verify that provided handle exists")
+        arg.get(&self.handle).expect("Caller must verify that provided handle exists")
     }
 
     fn map_mut<'a>(&self, arg: &'a mut Self::Arg) -> &'a mut Self::Ret {
         #[allow(clippy::expect_used)]
-        arg.get_mut(&self.handle)
-            .expect("Caller must verify that provided handle exists")
+        arg.get_mut(&self.handle).expect("Caller must verify that provided handle exists")
     }
 }
 
@@ -86,13 +84,11 @@ impl<T: 'static> RwMapping for Downcast<T> {
 
     fn map<'a>(&self, arg: &'a Self::Arg) -> &'a Self::Ret {
         #[allow(clippy::expect_used)]
-        arg.downcast_ref::<T>()
-            .expect("Caller must verify the type is correct")
+        arg.downcast_ref::<T>().expect("Caller must verify the type is correct")
     }
 
     fn map_mut<'a>(&self, arg: &'a mut Self::Arg) -> &'a mut Self::Ret {
         #[allow(clippy::expect_used)]
-        arg.downcast_mut::<T>()
-            .expect("Caller must verify the type is correct")
+        arg.downcast_mut::<T>().expect("Caller must verify the type is correct")
     }
 }

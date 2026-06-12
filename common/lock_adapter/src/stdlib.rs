@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::NoPoisonMutex;
 use crate::mapped_guard::{MappedGuard, RwMapping};
+use crate::NoPoisonMutex;
 use core::ops::{Deref, DerefMut};
 
 /// A mutual exclusion primitive useful for protecting shared data

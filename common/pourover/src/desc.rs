@@ -38,9 +38,9 @@
 #![allow(unsafe_code)]
 
 use jni::{
-    JNIEnv,
     descriptors::Desc,
     objects::{GlobalRef, JClass, JFieldID, JMethodID, JObject, JStaticFieldID, JStaticMethodID},
+    JNIEnv,
 };
 use std::sync::{LockResult, RwLock, RwLockReadGuard};
 
@@ -58,10 +58,7 @@ pub struct ClassDesc {
 impl ClassDesc {
     /// Create a new descriptor with the given JNI descriptor string.
     pub const fn new(descriptor: &'static str) -> Self {
-        Self {
-            descriptor,
-            cls: RwLock::new(None),
-        }
+        Self { descriptor, cls: RwLock::new(None) }
     }
 
     /// Create a new descriptor for a field member of this class.
@@ -144,10 +141,7 @@ impl AsRef<JClass<'static>> for CachedClass<'_> {
     fn as_ref(&self) -> &JClass<'static> {
         // `unwrap` is valid since we checked for `Some` in the constructor.
         #[allow(clippy::expect_used)]
-        let global = self
-            .0
-            .as_ref()
-            .expect("Created CachedClass in an invalid state");
+        let global = self.0.as_ref().expect("Created CachedClass in an invalid state");
         // No direct conversion to JClass, so let's go through JObject first.
         let obj: &JObject<'static> = global.as_ref();
         // This assumes our object is a class object.
@@ -218,12 +212,7 @@ impl<'cls, Id: MemberId> MemberDesc<'cls, Id> {
     ///
     /// Please use the helpers on [`ClassDesc`] instead of directly calling this method.
     pub const fn new(cls: &'cls ClassDesc, name: &'static str, sig: &'static str) -> Self {
-        Self {
-            cls,
-            name,
-            sig,
-            id: RwLock::new(None),
-        }
+        Self { cls, name, sig, id: RwLock::new(None) }
     }
 
     /// Get the class descriptor that this member is associated to.

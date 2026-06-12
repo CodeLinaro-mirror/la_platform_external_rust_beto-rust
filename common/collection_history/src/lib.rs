@@ -51,11 +51,7 @@ pub enum RemoveError<K: Debug, V: Debug> {
         old_value,
         removal_time.to_rfc3339()
     )]
-    KeyAlreadyRemoved {
-        key: K,
-        old_value: V,
-        removal_time: DateTime<Utc>,
-    },
+    KeyAlreadyRemoved { key: K, old_value: V, removal_time: DateTime<Utc> },
     #[error("Key '{:?}' does not exist", key)]
     KeyDoesNotExist { key: K },
 }
@@ -69,11 +65,7 @@ pub enum GetError<K: Debug, V: Debug> {
         old_value,
         removal_time.to_rfc3339()
     )]
-    KeyAlreadyRemoved {
-        key: K,
-        old_value: V,
-        removal_time: DateTime<Utc>,
-    },
+    KeyAlreadyRemoved { key: K, old_value: V, removal_time: DateTime<Utc> },
     #[error("Key '{:?}' does not exist", key)]
     KeyDoesNotExist { key: K },
 }
@@ -91,13 +83,7 @@ pub struct Session<K, V> {
 impl<K, V> Session<K, V> {
     fn new(key: K, value: V) -> Self {
         let now = Utc::now();
-        Self {
-            key,
-            value,
-            insertion_time: now,
-            last_update_time: now,
-            removal_time: None,
-        }
+        Self { key, value, insertion_time: now, last_update_time: now, removal_time: None }
     }
 
     fn set_value(&mut self, value: V) -> V {
@@ -150,25 +136,16 @@ where
 {
     /// Creates a new [CollectionHistory] with a maximum number of `max_history` historical entries tracked.
     pub fn new(max_history: usize) -> Self {
-        Self {
-            max_history,
-            past_sessions: Vec::new(),
-            active_sessions: HashMap::new(),
-        }
+        Self { max_history, past_sessions: Vec::new(), active_sessions: HashMap::new() }
     }
 
     /// Inserts a key-value pair. If the key already exists, an InsertError with the key and value is returned.
     pub fn insert(&mut self, key: K, value: V) -> Result<(), InsertError<K, V>> {
         if let Some(session) = self.active_sessions.get(&key) {
-            return Err(InsertError {
-                key,
-                value,
-                insertion_time: session.insertion_time,
-            });
+            return Err(InsertError { key, value, insertion_time: session.insertion_time });
         }
 
-        self.active_sessions
-            .insert(key.clone(), Session::new(key, value));
+        self.active_sessions.insert(key.clone(), Session::new(key, value));
         self.prune_old_sessions();
         Ok(())
     }

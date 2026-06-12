@@ -64,7 +64,7 @@ impl<H: HandleLike + Copy> Drop for OwnedHandle<H> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::{HandleLike, HandleMapDimensions, HandleNotPresentError, declare_handle_map};
+    use crate::{declare_handle_map, HandleLike, HandleMapDimensions, HandleNotPresentError};
 
     #[repr(C)]
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,19 +76,14 @@ mod tests {
         name: String,
     }
 
-    static DIMENSIONS: HandleMapDimensions = HandleMapDimensions {
-        num_shards: 2,
-        max_active_handles: u32::MAX - 1,
-    };
+    static DIMENSIONS: HandleMapDimensions =
+        HandleMapDimensions { num_shards: 2, max_active_handles: u32::MAX - 1 };
 
     declare_handle_map!(DIMENSIONS, MyHandle, MyValue);
 
     #[test]
     fn owned_handle_will_free() {
-        let h = MyHandle::allocate(|| MyValue {
-            name: "Hello".to_owned(),
-        })
-        .unwrap();
+        let h = MyHandle::allocate(|| MyValue { name: "Hello".to_owned() }).unwrap();
 
         {
             let _owned = OwnedHandle::new(h);
@@ -99,10 +94,7 @@ mod tests {
 
     #[test]
     fn owned_handle_deallocate_will_free() {
-        let h = MyHandle::allocate(|| MyValue {
-            name: "Hello".to_owned(),
-        })
-        .unwrap();
+        let h = MyHandle::allocate(|| MyValue { name: "Hello".to_owned() }).unwrap();
 
         let owned = OwnedHandle::new(h);
         let _ = owned.deallocate();
@@ -112,10 +104,7 @@ mod tests {
 
     #[test]
     fn owned_handle_into_shared_will_not_free() {
-        let h = MyHandle::allocate(|| MyValue {
-            name: "Hello".to_owned(),
-        })
-        .unwrap();
+        let h = MyHandle::allocate(|| MyValue { name: "Hello".to_owned() }).unwrap();
 
         let h2 = {
             let owned = OwnedHandle::new(h);

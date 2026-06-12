@@ -41,10 +41,7 @@ impl<G: Deref, M: RwMapping<Arg = G::Target>> MappedGuard<G, M> {
         G::Target: Sized,
         M::Ret: 'static,
     {
-        MappedGuard {
-            guard: self.guard,
-            mapping: compose(self.mapping, m),
-        }
+        MappedGuard { guard: self.guard, mapping: compose(self.mapping, m) }
     }
 }
 

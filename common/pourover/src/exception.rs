@@ -15,9 +15,9 @@
 //! Utilities for handling errors and propagating them into exceptions in Java.
 
 use jni::{
-    JNIEnv,
     descriptors::Desc,
     objects::{JClass, JThrowable},
+    JNIEnv,
 };
 use std::fmt::Debug;
 
@@ -160,10 +160,7 @@ pub fn null_pointer_exception() -> jni::errors::Exception {
 
 /// Creates a runtime exception with the given message.
 pub fn runtime_exception(msg: impl ToString) -> jni::errors::Exception {
-    jni::errors::Exception {
-        class: "java/lang/RuntimeException".into(),
-        msg: msg.to_string(),
-    }
+    jni::errors::Exception { class: "java/lang/RuntimeException".into(), msg: msg.to_string() }
 }
 
 /// Creates an IllegalArgumentException with the given message.
@@ -176,10 +173,7 @@ pub fn illegal_argument_exception(msg: impl ToString) -> jni::errors::Exception 
 
 /// Creates an IllegalStateException with the given message.
 pub fn illegal_state_exception(msg: impl ToString) -> jni::errors::Exception {
-    jni::errors::Exception {
-        class: "java/lang/IllegalStateException".into(),
-        msg: msg.to_string(),
-    }
+    jni::errors::Exception { class: "java/lang/IllegalStateException".into(), msg: msg.to_string() }
 }
 
 /// Runs the given `func` and turns any [`ThrowableJniError`] into Java exceptions.

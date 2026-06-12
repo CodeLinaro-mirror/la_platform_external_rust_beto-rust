@@ -69,12 +69,7 @@ pub struct MethodCall {
 impl MethodCall {
     /// Create a new MethodCall instance
     pub fn new(env: Expr, method: MethodInfo, receiver: Receiver, arg_exprs: Vec<Expr>) -> Self {
-        Self {
-            env,
-            method,
-            receiver,
-            arg_exprs,
-        }
+        Self { env, method, receiver, arg_exprs }
     }
 
     /// Generate code to call the described method.
@@ -85,9 +80,7 @@ impl MethodCall {
 
         let args = self.generate_args(&sig)?;
 
-        let method_call = self
-            .receiver
-            .generate_call(&self.env, &self.method, &sig, &args)?;
+        let method_call = self.receiver.generate_call(&self.env, &self.method, &sig, &args)?;
 
         // Wrap the generated code in a closure so that we can access the outer scope but any
         // variables we define aren't accessible by the outer scope. There is small hygiene issue
@@ -250,12 +243,7 @@ pub struct MethodInfo {
 impl MethodInfo {
     pub fn new(cls: Expr, name: Expr, sig: LitStr) -> Self {
         let sig_str = sig.value();
-        Self {
-            cls,
-            name,
-            sig,
-            sig_str,
-        }
+        Self { cls, name, sig, sig_str }
     }
 
     /// Parse the type signature from `sig`. Will return a [`CodegenError`] if the signature cannot
@@ -379,10 +367,7 @@ fn return_value_conversion_from_sig(ret: ReturnType<'_>) -> TokenStream {
             }
             conversion
         }
-        ReturnType::Returns(Array {
-            depth,
-            ty: Primitive(p),
-        }) if depth.get() == 1 => {
+        ReturnType::Returns(Array { depth, ty: Primitive(p) }) if depth.get() == 1 => {
             let sys_type = prim_to_sys_type(p);
             quote! {
                 .and_then(::jni::objects::JValueOwned::l)
@@ -427,11 +412,7 @@ mod tests {
     fn example_method_call() -> MethodCall {
         MethodCall::new(
             parse_quote![&mut env],
-            MethodInfo::new(
-                parse_quote![&FOO_CLS],
-                parse_quote!["example"],
-                parse_quote!["(II)I"],
-            ),
+            MethodInfo::new(parse_quote![&FOO_CLS], parse_quote!["example"], parse_quote!["(II)I"]),
             Receiver::Instance(parse_quote![&foo]),
             vec![parse_quote![123], parse_quote![2 + 3]],
         )
@@ -444,13 +425,7 @@ mod tests {
 
         let CodegenError(_span, kind) = call.generate().unwrap_err();
 
-        assert_eq!(
-            ErrorKind::InvalidArgsLength {
-                expected: 2,
-                found: 3
-            },
-            kind
-        );
+        assert_eq!(ErrorKind::InvalidArgsLength { expected: 2, found: 3 }, kind);
     }
 
     #[test]
@@ -500,10 +475,7 @@ mod tests {
 
             let jvalue = generate_jvalue(jt, &expr);
 
-            assert!(
-                contains_ident(jvalue, jni_type),
-                "desc: {desc}, jni_type: {jni_type}"
-            );
+            assert!(contains_ident(jvalue, jni_type), "desc: {desc}, jni_type: {jni_type}");
         }
     }
 
@@ -523,10 +495,7 @@ mod tests {
 
             let conversion = return_value_conversion_from_sig(rt);
 
-            assert!(
-                contains_ident(conversion, jni_type),
-                "desc: {desc}, jni_type: {jni_type}"
-            );
+            assert!(contains_ident(conversion, jni_type), "desc: {desc}, jni_type: {jni_type}");
         }
     }
 
@@ -555,10 +524,7 @@ mod tests {
 
             let expr = return_type_from_sig(rt).into_token_stream();
 
-            assert!(
-                contains_ident(expr, return_type),
-                "desc: {desc}, return_type: {return_type}"
-            );
+            assert!(contains_ident(expr, return_type), "desc: {desc}, return_type: {return_type}");
         }
     }
 
@@ -593,16 +559,11 @@ mod tests {
         let tests = [
             (Receiver::Constructor, "new_object_unchecked"),
             (Receiver::Static, "call_static_method_unchecked"),
-            (
-                Receiver::Instance(parse_quote![this_value]),
-                "call_method_unchecked",
-            ),
+            (Receiver::Instance(parse_quote![this_value]), "call_method_unchecked"),
         ];
 
         for (receiver, method_ident) in tests {
-            let call = receiver
-                .generate_call(&call.env, &call.method, &sig, &args)
-                .unwrap();
+            let call = receiver.generate_call(&call.env, &call.method, &sig, &args).unwrap();
 
             assert!(contains_ident(call, method_ident), "method: {method_ident}");
         }

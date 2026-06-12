@@ -18,6 +18,7 @@ pub const LICENSE_CHECKER: LicenseChecker = LicenseChecker {
     ignore: &[
         "**/android/build/**",
         "**/target/**",
+        "**/.target/**",
         "**/.idea/**",
         "**/cmake-build/**",
         "**/java/build/**",
@@ -56,6 +57,7 @@ pub const LICENSE_CHECKER: LicenseChecker = LicenseChecker {
         "**/*.so",
         "**/*.a",
         "**/cooperative_cleaner/lib/build/**",
+        "**/nearby/unified_protocol/spec/**",
     ],
 };
 

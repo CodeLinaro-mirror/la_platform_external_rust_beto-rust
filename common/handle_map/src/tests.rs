@@ -34,10 +34,8 @@ const NUM_SHARDS: u8 = 4;
 // Deliberately picking a higher number of threads.
 const NUM_ACTIVE_THREADS: u32 = 8;
 
-const DEFAULT_DIMENSIONS: HandleMapDimensions = HandleMapDimensions {
-    num_shards: NUM_SHARDS,
-    max_active_handles: MAX_ACTIVE_HANDLES,
-};
+const DEFAULT_DIMENSIONS: HandleMapDimensions =
+    HandleMapDimensions { num_shards: NUM_SHARDS, max_active_handles: MAX_ACTIVE_HANDLES };
 
 fn build_handle_map<T: Send + Sync + 'static>() -> HandleMap<T> {
     HandleMap::with_dimensions(DEFAULT_DIMENSIONS)
@@ -69,9 +67,7 @@ where
 fn test_read_consistency_same_address() {
     let num_repetitions_per_thread = 10000;
     let handle_map = build_handle_map::<String>();
-    let handle = handle_map
-        .allocate(|| "hello".to_string())
-        .expect("Allocation shouldn't fail");
+    let handle = handle_map.allocate(|| "hello".to_string()).expect("Allocation shouldn't fail");
     let test_fn = Arc::new(move || {
         let value_ref = handle_map.get(handle).expect("Getting shouldn't fail");
         assert_eq!("hello", value_ref.deref());
@@ -140,19 +136,15 @@ fn test_full_lifecycle_independent_handles() {
     let num_repetitions_per_thread = 10000;
     let handle_map = build_handle_map::<String>();
     let test_fn = Arc::new(move || {
-        let handle = handle_map
-            .allocate(|| "Hello".to_string())
-            .expect("Allocation shouldn't fail");
+        let handle =
+            handle_map.allocate(|| "Hello".to_string()).expect("Allocation shouldn't fail");
         {
-            let value_ref = handle_map
-                .get(handle)
-                .expect("Getting the value shouldn't fail");
+            let value_ref = handle_map.get(handle).expect("Getting the value shouldn't fail");
             assert_eq!("Hello", &*value_ref);
         };
         {
-            let mut value_mut_ref = handle_map
-                .get_mut(handle)
-                .expect("Mutating the value shouldn't fail");
+            let mut value_mut_ref =
+                handle_map.get_mut(handle).expect("Mutating the value shouldn't fail");
             value_mut_ref.deref_mut().push_str(" World!");
         };
         {
@@ -161,9 +153,7 @@ fn test_full_lifecycle_independent_handles() {
                 .expect("Getting the value after modification shouldn't fail");
             assert_eq!("Hello World!", &*value_ref);
         };
-        let removed = handle_map
-            .deallocate(handle)
-            .expect("Deallocation shouldn't fail");
+        let removed = handle_map.deallocate(handle).expect("Deallocation shouldn't fail");
         assert_eq!("Hello World!", removed);
     });
     test_for_each_thread(test_fn, num_repetitions_per_thread);
@@ -185,9 +175,8 @@ fn test_consistency_of_same_handle_multithreaded_modifications() {
     let join_handle_a = thread::spawn(move || {
         for i in 1..num_repetitions_per_thread {
             {
-                let value_ref = handle_map
-                    .get(handle)
-                    .expect("Getting the value from thread A shouldn't fail");
+                let value_ref =
+                    handle_map.get(handle).expect("Getting the value from thread A shouldn't fail");
                 let value = &value_ref.0;
                 assert_eq!(i, value.len());
             }
@@ -232,9 +221,7 @@ fn test_non_overwriting_old_handles() {
     let num_repetitions_per_thread = 100;
     let mut handle_map = build_handle_map::<u8>();
     for _ in 0..(num_repetitions_per_thread * NUM_ACTIVE_THREADS) {
-        let handle = handle_map
-            .allocate(|| 0xFF)
-            .expect("Initial allocations shouldn't fail");
+        let handle = handle_map.allocate(|| 0xFF).expect("Initial allocations shouldn't fail");
         let _ = all_handles.insert(handle);
     }
     // Reset the new-handle-id counter
@@ -258,9 +245,7 @@ fn test_non_overwriting_old_handles() {
         thread_handles.push(thread_handle);
     }
     for thread_handle in thread_handles {
-        let handles: Vec<Handle> = thread_handle
-            .join()
-            .expect("Individual threads shouldn't fail");
+        let handles: Vec<Handle> = thread_handle.join().expect("Individual threads shouldn't fail");
         for handle in handles {
             let was_distinct = all_handles.insert(handle);
             assert!(was_distinct);
@@ -272,23 +257,16 @@ fn test_non_overwriting_old_handles() {
 fn test_id_wraparound() {
     let mut handle_map = build_handle_map::<u8>();
     handle_map.set_new_handle_id_counter(u64::MAX);
-    let _ = handle_map
-        .allocate(|| 0xAB)
-        .expect("Counter wrap-around allocation should not fail");
-    let _ = handle_map
-        .allocate(|| 0xCD)
-        .expect("Post-counter-wrap-around allocation should not fail");
+    let _ = handle_map.allocate(|| 0xAB).expect("Counter wrap-around allocation should not fail");
+    let _ =
+        handle_map.allocate(|| 0xCD).expect("Post-counter-wrap-around allocation should not fail");
 }
 
 #[test]
 fn test_deallocate_unallocated_handle() {
     let handle_map = build_handle_map::<usize>();
-    let handle = handle_map
-        .allocate(|| 2)
-        .expect("Allocation shouldn't fail");
-    let deallocated = handle_map
-        .deallocate(handle)
-        .expect("Deallocation shouldn't fail");
+    let handle = handle_map.allocate(|| 2).expect("Allocation shouldn't fail");
+    let deallocated = handle_map.deallocate(handle).expect("Deallocation shouldn't fail");
     assert_eq!(2, deallocated);
     let double_deallocate_result = handle_map.deallocate(handle);
     assert!(double_deallocate_result.is_err());
@@ -297,12 +275,8 @@ fn test_deallocate_unallocated_handle() {
 #[test]
 fn test_get_unallocated_handle() {
     let handle_map = build_handle_map::<u8>();
-    let handle = handle_map
-        .allocate(|| 0xFE)
-        .expect("Allocation shouldn't fail");
-    let deallocated = handle_map
-        .deallocate(handle)
-        .expect("Deallocation shouldn't fail");
+    let handle = handle_map.allocate(|| 0xFE).expect("Allocation shouldn't fail");
+    let deallocated = handle_map.deallocate(handle).expect("Deallocation shouldn't fail");
     assert_eq!(0xFE, deallocated);
     let read_result = handle_map.get(handle);
     assert!(read_result.is_err());
@@ -311,12 +285,8 @@ fn test_get_unallocated_handle() {
 #[test]
 fn test_get_mut_unallocated_handle() {
     let handle_map = build_handle_map::<(usize, usize, usize)>();
-    let handle = handle_map
-        .allocate(|| (1, 2, 3))
-        .expect("Allocation shouldn't fail");
-    let deallocated = handle_map
-        .deallocate(handle)
-        .expect("Deallocation shouldn't fail");
+    let handle = handle_map.allocate(|| (1, 2, 3)).expect("Allocation shouldn't fail");
+    let deallocated = handle_map.deallocate(handle).expect("Deallocation shouldn't fail");
     assert_eq!((1, 2, 3), deallocated);
     let get_mut_result = handle_map.get_mut(handle);
     assert!(get_mut_result.is_err());

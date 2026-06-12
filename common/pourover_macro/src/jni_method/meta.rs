@@ -52,41 +52,17 @@ impl Parse for JniMethodMeta {
 
         for arg in Structure::parse_terminated(stream)? {
             match arg {
-                MetaArg::Package {
-                    package_token,
-                    value,
-                    ..
-                } => {
+                MetaArg::Package { package_token, value, .. } => {
                     set_once(&mut package, value, package_token.span, "package")?;
                 }
-                MetaArg::Class {
-                    class_token, value, ..
-                } => {
+                MetaArg::Class { class_token, value, .. } => {
                     set_once(&mut class, value, class_token.span, "class")?;
                 }
-                MetaArg::MethodName {
-                    method_name_token,
-                    value,
-                    ..
-                } => {
-                    set_once(
-                        &mut method_name,
-                        value,
-                        method_name_token.span,
-                        "method_name",
-                    )?;
+                MetaArg::MethodName { method_name_token, value, .. } => {
+                    set_once(&mut method_name, value, method_name_token.span, "method_name")?;
                 }
-                MetaArg::PanicReturns {
-                    panic_returns_token,
-                    value,
-                    ..
-                } => {
-                    set_once(
-                        &mut panic_returns,
-                        value,
-                        panic_returns_token.span,
-                        "panic_returns",
-                    )?;
+                MetaArg::PanicReturns { panic_returns_token, value, .. } => {
+                    set_once(&mut panic_returns, value, panic_returns_token.span, "panic_returns")?;
                 }
             }
         }
@@ -112,11 +88,7 @@ impl Parse for JniMethodMeta {
         let class = substitute_class_chars(&class.value());
         let class_desc = format!("{package}_{class}");
 
-        Ok(Self {
-            class_desc,
-            method_name,
-            panic_returns,
-        })
+        Ok(Self { class_desc, method_name, panic_returns })
     }
 }
 

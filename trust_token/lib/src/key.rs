@@ -106,7 +106,8 @@ impl PublicKey {
             .map(|key| Self(key))
     }
 
-    pub(crate) fn verify<C: CryptoProvider>(
+    /// Verifies the signature on a message.
+    pub fn verify<C: CryptoProvider>(
         &self,
         message: &[u8],
         signature: &[u8],

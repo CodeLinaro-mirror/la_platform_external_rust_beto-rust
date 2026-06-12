@@ -12,20 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#![allow(
-    unsafe_code,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use jni::{
-    JNIEnv, JavaVM,
     descriptors::Desc,
     objects::{JObject, JString},
     signature::{Primitive, ReturnType},
     sys::jint,
+    JNIEnv, JavaVM,
 };
 use std::{
     error::Error,
@@ -80,10 +74,7 @@ extern "system" fn nativeReturnsObject<'local>(
 fn can_call_native_method() -> Result<(), Box<dyn Error>> {
     // Create the environment
     let vm = JavaVM::new(
-        jni::InitArgsBuilder::new()
-            .version(jni::JNIVersion::V8)
-            .option("-Xcheck:jni")
-            .build()?,
+        jni::InitArgsBuilder::new().version(jni::JNIVersion::V8).option("-Xcheck:jni").build()?,
     )?;
     let mut env = vm.attach_current_thread()?;
 

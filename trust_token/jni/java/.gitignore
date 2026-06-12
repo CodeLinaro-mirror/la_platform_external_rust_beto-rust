@@ -4,6 +4,7 @@
 # Ignore Gradle build output directory
 /build
 /src/build
+/lib/bin
 
 # Ignore IDEA dir
 /.idea
@@ -13,3 +14,8 @@
 
 # Ignore Gradle build output directory
 build
+
+# Ignore jdlts directory
+.classpath
+.project
+.settings

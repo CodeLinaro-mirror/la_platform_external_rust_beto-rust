@@ -12,23 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#![allow(
-    unsafe_code,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use jni::{
-    JNIEnv, JavaVM,
     descriptors::Desc,
     objects::{JObject, JString},
     sys::jint,
+    JNIEnv, JavaVM,
 };
 use pourover::{
     desc::ClassDesc,
-    exception::{JniResultExt, ThrowableJniResultExt, null_pointer_exception, runtime_exception},
+    exception::{null_pointer_exception, runtime_exception, JniResultExt, ThrowableJniResultExt},
 };
 use std::error::Error;
 
@@ -69,10 +63,7 @@ pub static RUNTIME_EXCEPTION_CLASS: ClassDesc = ClassDesc::new("java/lang/Runtim
 fn can_call_native_method() -> Result<(), Box<dyn Error>> {
     // Create the environment
     let vm = JavaVM::new(
-        jni::InitArgsBuilder::new()
-            .version(jni::JNIVersion::V8)
-            .option("-Xcheck:jni")
-            .build()?,
+        jni::InitArgsBuilder::new().version(jni::JNIVersion::V8).option("-Xcheck:jni").build()?,
     )?;
     let mut env = vm.attach_current_thread()?;
 
@@ -126,19 +117,15 @@ fn can_call_native_method() -> Result<(), Box<dyn Error>> {
         let result =
             pourover::call_method!(&mut env, FOO, "nativeReturnsInt", "(I)I", &obj_foo, 99);
         let extracted_result = result.extract_exception(&mut env, "java/lang/Throwable");
-        let Ok(Ok(99)) = extracted_result else {
-            panic!("extracted_result should be Ok(Ok(99))")
-        };
+        let Ok(Ok(99)) = extracted_result else { panic!("extracted_result should be Ok(Ok(99))") };
     }
 
     // Sub-test 3: Call nativeReturnsInt(-1) throws RuntimeException("test runtime exception")
     {
         let result =
             pourover::call_method!(&mut env, FOO, "nativeReturnsInt", "(I)I", &obj_foo, -1);
-        let throwable = result
-            .extract_exception(&mut env, "java/lang/RuntimeException")
-            .unwrap()
-            .unwrap_err();
+        let throwable =
+            result.extract_exception(&mut env, "java/lang/RuntimeException").unwrap().unwrap_err();
         let message = pourover::call_method!(
             &mut env,
             RUNTIME_EXCEPTION_CLASS,

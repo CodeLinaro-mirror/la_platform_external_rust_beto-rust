@@ -13,9 +13,9 @@
 // limitations under the License.
 
 use crate::{
-    Handle,
     guard::{Downcast, LookupByHandle, ReadGuard, ReadWriteGuard},
     shard::{BoxedAnyProvider, HandleMapShard, ShardAllocationError, ShardValue, ValueProvider},
+    Handle,
 };
 
 use core::{
@@ -74,10 +74,7 @@ pub struct HandleMap<T> {
 impl<T: Any + Send + Sync + 'static> HandleMap<T> {
     /// Creates a new handle-map with the given `HandleMapDimensions`.
     pub fn with_dimensions(dimensions: HandleMapDimensions) -> Self {
-        Self {
-            erased: ErasedHandleMap::with_dimensions(dimensions),
-            _t: PhantomData,
-        }
+        Self { erased: ErasedHandleMap::with_dimensions(dimensions), _t: PhantomData }
     }
 
     /// Allocates a new object within the given handle-map, returning
@@ -94,12 +91,10 @@ impl<T: Any + Send + Sync + 'static> HandleMap<T> {
     ) -> Result<Handle, HandleMapFullError> {
         let value_provider =
             BoxedAnyProvider(move || Ok::<_, Infallible>(initial_value_provider()));
-        self.erased
-            .try_allocate_impl(value_provider)
-            .map_err(|e| match e {
-                HandleMapTryAllocateError::ValueProviderFailed(never) => match never {},
-                HandleMapTryAllocateError::HandleMapFull => HandleMapFullError,
-            })
+        self.erased.try_allocate_impl(value_provider).map_err(|e| match e {
+            HandleMapTryAllocateError::ValueProviderFailed(never) => match never {},
+            HandleMapTryAllocateError::HandleMapFull => HandleMapFullError,
+        })
     }
 
     /// Attempts to allocate a new object within the given handle-map, returning
@@ -128,9 +123,7 @@ impl<T: Any + Send + Sync + 'static> HandleMap<T> {
         &self,
         handle: Handle,
     ) -> Result<impl Deref<Target = T> + '_, HandleNotPresentError> {
-        self.erased
-            .get(handle)
-            .map(|read_guard| read_guard.map(Downcast::<T>::new()))
+        self.erased.get(handle).map(|read_guard| read_guard.map(Downcast::<T>::new()))
     }
 
     /// Gets a read+write reference to an object within the given handle-map,
@@ -150,11 +143,8 @@ impl<T: Any + Send + Sync + 'static> HandleMap<T> {
     pub fn deallocate(&self, handle: Handle) -> Result<T, HandleNotPresentError> {
         // Values should always match T
         #[allow(clippy::expect_used)]
-        let downcast = |boxed: ShardValue| {
-            *boxed
-                .downcast::<T>()
-                .expect("Handle map value has invalid type")
-        };
+        let downcast =
+            |boxed: ShardValue| *boxed.downcast::<T>().expect("Handle map value has invalid type");
         self.erased.deallocate(handle).map(downcast)
     }
 
@@ -260,8 +250,7 @@ impl ErasedHandleMap {
     /// the handle-map, returning the removed object if it
     /// exists. Otherwise, returns [`HandleNotPresentError`].
     fn deallocate(&self, handle: Handle) -> Result<ShardValue, HandleNotPresentError> {
-        self.get_shard_from_handle(handle)
-            .deallocate(handle, &self.outstanding_allocations_counter)
+        self.get_shard_from_handle(handle).deallocate(handle, &self.outstanding_allocations_counter)
     }
 
     /// Lookup the shard containing the given handle.

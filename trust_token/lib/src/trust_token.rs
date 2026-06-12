@@ -117,7 +117,7 @@ impl TrustToken {
                 _ => TrustTokenError::SignatureError(err),
             })
             .and_then(|claims| {
-                validate_claim_set(&claims)?;
+                validate_claim_set::<C>(&claims)?;
                 Ok(Self::from_claims(claims))
             })
     }
@@ -230,7 +230,9 @@ impl TrustToken {
     }
 }
 
-pub(crate) fn validate_claim_set(claims: &ClaimsSet) -> Result<(), TrustTokenError> {
+pub(crate) fn validate_claim_set<C: CryptoProvider>(
+    claims: &ClaimsSet,
+) -> Result<(), TrustTokenError> {
     if claims.issuer.is_none() {
         return Err(TrustTokenError::MissingClaim(TrustTokenClaim::Issuer));
     }
@@ -261,7 +263,7 @@ pub(crate) fn validate_claim_set(claims: &ClaimsSet) -> Result<(), TrustTokenErr
         )?;
     }
 
-    check_claim_is_bytes(claims, TrustTokenClaim::PublicKey, PUBLIC_KEY_CLAIM_ID)?;
+    check_public_key_claim::<C>(claims)?;
 
     Ok(())
 }
@@ -277,6 +279,20 @@ fn check_claim_is_bytes(
         Value::Bytes(_) => Ok(()),
         _ => Err(TrustTokenError::InvalidClaimFormat(claim)),
     }
+}
+
+fn check_public_key_claim<C: CryptoProvider>(claims: &ClaimsSet) -> Result<(), TrustTokenError> {
+    let Some(value) = common::get_private_claim_value(&claims.rest, PUBLIC_KEY_CLAIM_ID) else {
+        return Err(TrustTokenError::MissingClaim(TrustTokenClaim::PublicKey));
+    };
+    if let Value::Bytes(public_key_bytes) = value {
+        if let Ok(cose_key) = coset::CoseKey::from_slice(public_key_bytes) {
+            if PublicKey::from_cose_key::<C>(&cose_key).is_ok() {
+                return Ok(());
+            }
+        }
+    }
+    Err(TrustTokenError::InvalidClaimFormat(TrustTokenClaim::PublicKey))
 }
 
 /// The output of a policy function `f(uid, attr)` about a user or their device

@@ -39,7 +39,7 @@ dependencies {
 
 java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }
 
-task<Exec>("cargo") { commandLine("cargo", "build", "--color=always", "--features=create") }
+task<Exec>("cargo") { commandLine("cargo", "build", "--color=always") }
 
 tasks.withType<JavaCompile> {
   dependsOn("cargo")

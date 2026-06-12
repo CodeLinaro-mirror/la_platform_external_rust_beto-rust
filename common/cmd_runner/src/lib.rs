@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use anyhow::{Context as _, anyhow};
+use anyhow::{anyhow, Context as _};
 use owo_colors::OwoColorize as _;
 use std::{collections, env, ffi, io, io::BufRead, path, process, thread};
 
@@ -37,12 +37,7 @@ pub fn run_cmd_shell_with_color<C: TermColors>(
     dir: &path::Path,
     cmd: impl AsRef<ffi::OsStr>,
 ) -> anyhow::Result<SuccessOutput> {
-    run::<C>(
-        dir,
-        process::Command::new("sh")
-            .current_dir(dir)
-            .args(["-c".as_ref(), cmd.as_ref()]),
-    )
+    run::<C>(dir, process::Command::new("sh").current_dir(dir).args(["-c".as_ref(), cmd.as_ref()]))
 }
 
 /// Run a cmd with explicit args directly without a shell.
@@ -62,12 +57,7 @@ where
     A: Clone + IntoIterator<Item = S>,
     S: AsRef<ffi::OsStr>,
 {
-    run::<C>(
-        dir,
-        process::Command::new(cmd.as_ref())
-            .current_dir(dir)
-            .args(args),
-    )
+    run::<C>(dir, process::Command::new(cmd.as_ref()).current_dir(dir).args(args))
 }
 
 /// Run the specified command.
@@ -87,16 +77,8 @@ fn run<C: TermColors>(
         },
     );
 
-    let context = format!(
-        "{} [{}]",
-        cmd_with_args.to_string_lossy(),
-        dir.to_string_lossy(),
-    );
-    println!(
-        "[{}] [{}]",
-        cmd_with_args.to_string_lossy().green(),
-        dir.to_string_lossy().blue()
-    );
+    let context = format!("{} [{}]", cmd_with_args.to_string_lossy(), dir.to_string_lossy(),);
+    println!("[{}] [{}]", cmd_with_args.to_string_lossy().green(), dir.to_string_lossy().blue());
 
     let mut child = command
         .env_clear()

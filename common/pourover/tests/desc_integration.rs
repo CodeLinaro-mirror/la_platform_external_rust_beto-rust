@@ -16,10 +16,10 @@
 #![allow(missing_docs)]
 
 use jni::{
-    JavaVM,
     descriptors::Desc,
     objects::JObject,
     signature::{JavaType, Primitive, ReturnType},
+    JavaVM,
 };
 use std::error::Error;
 
@@ -30,10 +30,7 @@ use common::foo_class::*;
 fn jni_access() -> Result<(), Box<dyn Error>> {
     // Create the environment
     let vm = JavaVM::new(
-        jni::InitArgsBuilder::new()
-            .version(jni::JNIVersion::V8)
-            .option("-Xcheck:jni")
-            .build()?,
+        jni::InitArgsBuilder::new().version(jni::JNIVersion::V8).option("-Xcheck:jni").build()?,
     )?;
     let mut env = vm.attach_current_thread()?;
 
@@ -58,10 +55,8 @@ fn jni_access() -> Result<(), Box<dyn Error>> {
 
     // Verify we can access all of the members
 
-    let field_value = {
-        env.get_field_unchecked(&obj_foo, &FIELD, ReturnType::Primitive(Primitive::Int))?
-            .i()?
-    };
+    let field_value =
+        { env.get_field_unchecked(&obj_foo, &FIELD, ReturnType::Primitive(Primitive::Int))?.i()? };
     assert_eq!(123, field_value);
 
     let method_value = {

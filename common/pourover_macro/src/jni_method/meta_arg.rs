@@ -27,26 +27,10 @@ pub mod kw {
 
 /// Arguments to the attribute
 pub enum MetaArg {
-    Package {
-        package_token: kw::package,
-        _eq_token: Token![=],
-        value: LitStr,
-    },
-    Class {
-        class_token: kw::class,
-        _eq_token: Token![=],
-        value: LitStr,
-    },
-    MethodName {
-        method_name_token: kw::method_name,
-        _eq_token: Token![=],
-        value: LitStr,
-    },
-    PanicReturns {
-        panic_returns_token: kw::panic_returns,
-        _eq_token: Token![=],
-        value: Expr,
-    },
+    Package { package_token: kw::package, _eq_token: Token![=], value: LitStr },
+    Class { class_token: kw::class, _eq_token: Token![=], value: LitStr },
+    MethodName { method_name_token: kw::method_name, _eq_token: Token![=], value: LitStr },
+    PanicReturns { panic_returns_token: kw::panic_returns, _eq_token: Token![=], value: Expr },
 }
 
 impl Parse for MetaArg {
@@ -112,8 +96,6 @@ mod tests {
             panic!("failed to parse")
         };
 
-        let syn::Expr::Block(_) = value else {
-            panic!("not a block expression")
-        };
+        let syn::Expr::Block(_) = value else { panic!("not a block expression") };
     }
 }
