@@ -783,7 +783,7 @@ impl QuicheHttp3Connection {
         }
         #[cfg(feature = "soong")]
         {
-            Ok(vec![])
+            unimplemented!()
         }
     }
 
