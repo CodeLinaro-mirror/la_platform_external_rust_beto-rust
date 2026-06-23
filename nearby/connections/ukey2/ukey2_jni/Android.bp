@@ -44,6 +44,8 @@ rust_ffi_shared {
         "libukey2_rs",
     ],
     compile_multilib: "first",
+    // TODO(b/526737604): prefer_rlib is needed for unit tests. Find a way to avoid this so prod code doesn't need to take the code size hit.
+    prefer_rlib: true,
     visibility: ["//visibility:public"],
 }
 
