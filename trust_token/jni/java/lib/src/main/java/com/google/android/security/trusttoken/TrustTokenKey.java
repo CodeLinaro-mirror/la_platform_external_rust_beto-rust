@@ -75,11 +75,11 @@ public final class TrustTokenKey {
     public boolean equals(Object o) {
         if (this == o)
             return true;
-        if (!(o instanceof TrustTokenKey))
-            return false;
-        TrustTokenKey that = (TrustTokenKey) o;
-        return Arrays.equals(mPublicKey, that.mPublicKey)
-                && Arrays.equals(mPrivateKey, that.mPrivateKey);
+        if (o instanceof TrustTokenKey that) {
+            return Arrays.equals(mPublicKey, that.mPublicKey)
+                    && Arrays.equals(mPrivateKey, that.mPrivateKey);
+        }
+        return false;
     }
 
     @Override

@@ -51,7 +51,15 @@ public final class TrustToken implements AutoCloseable {
     }
 
     public TrustTokenPolicy getPolicy() {
-        return native_get_policy(mHandle);
+        // This must be in sync with TrustTokenPolicy in Rust.
+        int policy = native_get_policy(mHandle);
+        return switch (policy) {
+            case 1 -> TrustTokenPolicy.VERIFIED_IDENTITY;
+            case 2 -> TrustTokenPolicy.VERIFIED_IDENTITY_STRONG;
+            case 3 -> TrustTokenPolicy.VERIFIED_DEVICE;
+            case 4 -> TrustTokenPolicy.VERIFIED_DEVICE_STRONG;
+            default -> throw new UnsupportedOperationException("unsupported policy " + policy);
+        };
     }
 
     public boolean verifyChallenge(byte[] challenge, byte[] remoteResponse) {
@@ -68,7 +76,7 @@ public final class TrustToken implements AutoCloseable {
 
     private static native byte[] native_get_public_key(long handle);
 
-    private static native TrustTokenPolicy native_get_policy(long handle);
+    private static native int native_get_policy(long handle);
 
     private static native boolean native_verify_challenge(
             long handle, byte[] challenge, byte[] remoteResponse);

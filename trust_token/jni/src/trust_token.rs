@@ -14,18 +14,15 @@
 
 //! JNI bindings for TrustToken from the trust_token crate.
 
-use std::ffi::c_void;
-use std::sync::{Once, OnceLock};
-
 use coset::{CborSerializable, CoseSign1};
 use crypto_provider_default::CryptoProviderImpl;
 use handle_map::{declare_handle_map, HandleLike};
-use jni::objects::{GlobalRef, JByteArray, JClass, JObject};
-use jni::sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE, JNI_VERSION_1_6};
-use jni::{JNIEnv, JavaVM};
+use jni::objects::{JByteArray, JClass};
+use jni::sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE};
+use jni::JNIEnv;
 use pourover::exception::{illegal_argument_exception, try_throwable, ThrowableJniError};
 use pourover::jni_method;
-use trust_token::{ChallengeError, TrustTokenPolicy};
+use trust_token::ChallengeError;
 use trust_token::{TrustToken, TrustTokenError};
 
 use crate::trust_anchor::TrustAnchorHandle;
@@ -37,46 +34,6 @@ pub(crate) struct TrustTokenHandle {
 
 jni_handle!(TrustTokenHandle);
 declare_handle_map!(default_handle_map_dimensions(), TrustTokenHandle, TrustToken);
-
-static INIT: Once = Once::new();
-
-static VERIFIED_IDENTITY: OnceLock<GlobalRef> = OnceLock::new();
-static VERIFIED_IDENTITY_STRONG: OnceLock<GlobalRef> = OnceLock::new();
-static VERIFIED_DEVICE: OnceLock<GlobalRef> = OnceLock::new();
-static VERIFIED_DEVICE_STRONG: OnceLock<GlobalRef> = OnceLock::new();
-
-#[allow(non_snake_case)]
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "system" fn JNI_OnLoad(vm: JavaVM, _: *mut c_void) -> jint {
-    INIT.call_once(|| {
-        (|| -> jni::errors::Result<()> {
-            let mut env = vm.get_env().expect("Cannot get reference to the JNIEnv");
-            let policy =
-                env.find_class("com/google/android/security/trusttoken/TrustTokenPolicy")?;
-            let mut get_policy_enum = |enum_name| {
-                let field: JObject = env
-                    .get_static_field(
-                        &policy,
-                        enum_name,
-                        "Lcom/google/android/security/trusttoken/TrustTokenPolicy;",
-                    )?
-                    .try_into()?;
-                env.new_global_ref(field)
-            };
-            // JNI_OnLoad should be called only once, but there can be bugs like b/220523932. We
-            // ignore the error if the values are already initialized to avoid crashing the system.
-            let _ = VERIFIED_IDENTITY.set(get_policy_enum("VERIFIED_IDENTITY")?);
-            let _ = VERIFIED_IDENTITY_STRONG.set(get_policy_enum("VERIFIED_IDENTITY_STRONG")?);
-            let _ = VERIFIED_DEVICE.set(get_policy_enum("VERIFIED_DEVICE")?);
-            let _ = VERIFIED_DEVICE_STRONG.set(get_policy_enum("VERIFIED_DEVICE_STRONG")?);
-            Ok(())
-        })()
-        .expect("caching JNI objects should succeed")
-    });
-    // This is the highest version supported by Android.
-    JNI_VERSION_1_6
-}
 
 /// Creates a new TrustToken struct.
 #[jni_method(package = "com.google.android.security.trusttoken", class = "TrustToken")]
@@ -183,19 +140,11 @@ pub extern "system" fn native_get_policy<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass,
     handle_id: jlong,
-) -> JObject<'local> {
-    try_throwable(&mut env, |env| {
+) -> jint {
+    try_throwable(&mut env, |_env| {
         let handle_id = handle_id.into();
         let token = TrustTokenHandle::get(&handle_id).map_err(adapt_handle_not_present_error)?;
-        let policy = match token.policy() {
-            TrustTokenPolicy::VerifiedIdentity => VERIFIED_IDENTITY.get(),
-            TrustTokenPolicy::VerifiedIdentityStrong => VERIFIED_IDENTITY_STRONG.get(),
-            TrustTokenPolicy::VerifiedDevice => VERIFIED_DEVICE.get(),
-            TrustTokenPolicy::VerifiedDeviceStrong => VERIFIED_DEVICE_STRONG.get(),
-        }
-        .expect("Java enum objects should be cached");
-        // Make a local reference as try_throwable doesn't support returning a GlobalRef.
-        env.new_local_ref(policy).map_err(Into::into)
+        Ok(token.policy() as i32)
     })
 }
 
