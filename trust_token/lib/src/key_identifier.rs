@@ -37,9 +37,9 @@ use thiserror::Error;
 /// This identifier is used in the `sub` (Subject) claim of an intermediate certificate and the
 /// `iss` (Issuer) claim of a Talisman issued by that intermediate.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct IntermediateKeyIdentifier([u8; 9]);
+pub struct KeyIdentifier([u8; 9]);
 
-impl IntermediateKeyIdentifier {
+impl KeyIdentifier {
     /// Creates an identifier.
     pub fn new(hash: [u8; 9]) -> Self {
         Self(hash)
@@ -52,23 +52,15 @@ impl IntermediateKeyIdentifier {
     ///
     /// # Errors
     ///
-    /// Returns `IntermediateKeyIdentifierError::InvalidEncodedLength` if the input
+    /// Returns `KeyIdentifierError::InvalidEncodedLength` if the input
     /// string's length is not exactly 12.
-    pub fn try_from_encoded_string(
-        encoded_identifier: &str,
-    ) -> Result<Self, IntermediateKeyIdentifierError> {
+    pub fn try_from_encoded_string(encoded_identifier: &str) -> Result<Self, KeyIdentifierError> {
         Ok(Self(
             URL_SAFE_NO_PAD
                 .decode(encoded_identifier)
-                .map_err(|_| {
-                    IntermediateKeyIdentifierError::DerivationError(
-                        "Invalid base64 encoding".into(),
-                    )
-                })?
+                .map_err(|_| KeyIdentifierError::DerivationError("Invalid base64 encoding".into()))?
                 .try_into()
-                .map_err(|e: Vec<u8>| {
-                    IntermediateKeyIdentifierError::InvalidEncodedLength(e.len())
-                })?,
+                .map_err(|e: Vec<u8>| KeyIdentifierError::InvalidEncodedLength(e.len()))?,
         ))
     }
 
@@ -82,15 +74,13 @@ impl IntermediateKeyIdentifier {
     ///
     /// # Errors
     ///
-    /// Returns `IntermediateKeyIdentifierError::DerivationError` if the `CoseKey` cannot be
+    /// Returns `KeyIdentifierError::DerivationError` if the `CoseKey` cannot be
     /// serialized.
     pub fn try_from_cose_key<C: CryptoProvider>(
         authority_public_key: CoseKey,
-    ) -> Result<Self, IntermediateKeyIdentifierError> {
+    ) -> Result<Self, KeyIdentifierError> {
         let key_bytes = authority_public_key.to_vec().map_err(|e: CoseError| {
-            IntermediateKeyIdentifierError::DerivationError(format!(
-                "COSE Key serialization failed: {e}"
-            ))
+            KeyIdentifierError::DerivationError(format!("COSE Key serialization failed: {e}"))
         })?;
 
         let hash_result = C::Sha256::sha256(&key_bytes);
@@ -99,51 +89,51 @@ impl IntermediateKeyIdentifier {
 }
 
 /// Enables easy display and formatting of the identifier.
-impl fmt::Display for IntermediateKeyIdentifier {
+impl fmt::Display for KeyIdentifier {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", URL_SAFE_NO_PAD.encode(self.0))
     }
 }
 
 /// Allows attempting to create an identifier from a `String` (assumes pre-encoded).
-impl TryFrom<String> for IntermediateKeyIdentifier {
-    type Error = IntermediateKeyIdentifierError;
+impl TryFrom<String> for KeyIdentifier {
+    type Error = KeyIdentifierError;
 
     fn try_from(s: String) -> Result<Self, Self::Error> {
-        IntermediateKeyIdentifier::try_from_encoded_string(&s)
+        KeyIdentifier::try_from_encoded_string(&s)
     }
 }
 
 /// Allows attempting to create an identifier from a `&str` (assumes pre-encoded).
-impl TryFrom<&str> for IntermediateKeyIdentifier {
-    type Error = IntermediateKeyIdentifierError;
+impl TryFrom<&str> for KeyIdentifier {
+    type Error = KeyIdentifierError;
 
     fn try_from(s: &str) -> Result<Self, Self::Error> {
         // Clone the string slice into an owned String for the struct
-        IntermediateKeyIdentifier::try_from_encoded_string(s)
+        KeyIdentifier::try_from_encoded_string(s)
     }
 }
 
-/// Error type for IntermediateKeyIdentifier creation or derivation failures.
+/// Error type for KeyIdentifier creation or derivation failures.
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
-pub enum IntermediateKeyIdentifierError {
+pub enum KeyIdentifierError {
     /// The provided pre-encoded string representation has an invalid length (must be 12 characters).
     InvalidEncodedLength(usize),
     /// An error occurred during the derivation process from a CoseKey (e.g., serialization).
     DerivationError(String),
 }
 
-impl fmt::Display for IntermediateKeyIdentifierError {
+impl fmt::Display for KeyIdentifierError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            IntermediateKeyIdentifierError::InvalidEncodedLength(len) => {
+            KeyIdentifierError::InvalidEncodedLength(len) => {
                 write!(
                     f,
                     "invalid pre-encoded intermediate key identifier length: expected 12, got {}",
                     len
                 )
             }
-            IntermediateKeyIdentifierError::DerivationError(msg) => {
+            KeyIdentifierError::DerivationError(msg) => {
                 write!(f, "failed to derive intermediate key identifier: {}", msg)
             }
         }

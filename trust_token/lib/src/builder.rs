@@ -12,9 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::string::{String, ToString as _};
+use std::string::ToString as _;
 
-use crate::trust_anchor::{IntermediateCertificate, IntermediateClaim, TrustAnchorError};
+use crate::trust_anchor::{
+    IntermediateCertificate, IntermediateCertificateError, IntermediateClaim,
+};
 use crate::trust_token::{
     EncryptedIdentityHash, Seconds, TrustToken, TrustTokenError, TrustTokenPolicy,
     ENCRYPTED_IDENTITY_HASH_CLAIM_ID, POLICY_CLAIM_ID, PUBLIC_KEY_CLAIM_ID,
@@ -22,8 +24,8 @@ use crate::trust_token::{
 #[cfg(feature = "create")]
 use crate::PrivateKey;
 use crate::{
-    validate_claim_set, IntermediateKeyIdentifier, IntermediateUsage, PublicKey, TrustTokenClaim,
-    INTERMEDIATE_PUBLIC_KEY_CLAIM_ID, INTERMEDIATE_USAGE_CLAIM_ID,
+    IntermediateUsage, KeyIdentifier, PublicKey, TrustTokenClaim, INTERMEDIATE_PUBLIC_KEY_CLAIM_ID,
+    INTERMEDIATE_USAGE_CLAIM_ID,
 };
 use coset::cbor::Value;
 use coset::cwt::ClaimsSet;
@@ -34,7 +36,7 @@ use crypto_provider::CryptoProvider;
 pub struct TrustTokenBuilder {
     claims_builder: cwt::ClaimsSetBuilder,
     public_key: Option<PublicKey>,
-    issuer: Option<IntermediateKeyIdentifier>,
+    issuer: Option<KeyIdentifier>,
 }
 
 impl TrustTokenBuilder {
@@ -60,8 +62,7 @@ impl TrustTokenBuilder {
                     .map_err(|_| TrustTokenError::InvalidClaimFormat(TrustTokenClaim::PublicKey))?,
             )
             .build();
-        validate_claim_set::<C>(&claims)?;
-        Ok(TrustToken::from_claims(claims))
+        TrustToken::from_claims::<C>(claims)
     }
 
     /// Builds the unsigned token with the set claims, without verifying that the required fields
@@ -81,12 +82,12 @@ impl TrustTokenBuilder {
                 public_key.try_into().expect("public key should be valid"),
             )
             .build();
-        TrustToken::from_claims(claims)
+        TrustToken::from_claims_unverified(claims)
     }
 
     /// The issuing principle.
     #[must_use]
-    pub fn issuer(mut self, issuer: IntermediateKeyIdentifier) -> Self {
+    pub fn issuer(mut self, issuer: KeyIdentifier) -> Self {
         self.issuer = Some(issuer);
         self
     }
@@ -142,16 +143,19 @@ impl TrustTokenBuilder {
 pub struct IntermediateCertificateBuilder {
     claims_builder: cwt::ClaimsSetBuilder,
     public_key: Option<PublicKey>,
+    issuer: Option<KeyIdentifier>,
 }
 
 impl IntermediateCertificateBuilder {
     /// Creates a new builder.
     pub fn new() -> Self {
-        Self { claims_builder: cwt::ClaimsSetBuilder::new(), public_key: None }
+        Self { claims_builder: cwt::ClaimsSetBuilder::new(), public_key: None, issuer: None }
     }
 
     /// Builds the unsigned intermediate certificate with the set claims.
-    pub fn build<C: CryptoProvider>(self) -> Result<IntermediateCertificate, TrustAnchorError> {
+    pub fn build<C: CryptoProvider>(
+        self,
+    ) -> Result<IntermediateCertificate, IntermediateCertificateError> {
         let claims = self.build_claims::<C>()?;
         IntermediateCertificate::new::<C>(claims)
     }
@@ -161,13 +165,14 @@ impl IntermediateCertificateBuilder {
     pub fn build_signed<C: CryptoProvider>(
         self,
         root_signing_key: &PrivateKey,
-    ) -> Result<CoseSign1, TrustAnchorError> {
+    ) -> Result<CoseSign1, IntermediateCertificateError> {
         let claims = self.build_claims::<C>()?;
         // Ensure that we can create a valid |IntermediateCertificate| from the claims.
         let _ = IntermediateCertificate::new::<C>(claims.clone())?;
         let protected = coset::HeaderBuilder::new().algorithm(iana::Algorithm::EdDSA).build();
         let unprotected = coset::HeaderBuilder::new().key_id(b"AsymmetricEdDSA".to_vec()).build();
-        let payload = claims.to_vec().map_err(|err| TrustAnchorError::CborSerialization(err))?;
+        let payload =
+            claims.to_vec().map_err(|err| IntermediateCertificateError::CborSerialization(err))?;
         let aad = b"";
         let intermediate_cose_sign1 = CoseSign1Builder::new()
             .protected(protected.clone())
@@ -178,23 +183,26 @@ impl IntermediateCertificateBuilder {
         Ok(intermediate_cose_sign1)
     }
 
-    fn build_claims<C: CryptoProvider>(self) -> Result<ClaimsSet, TrustAnchorError> {
+    fn build_claims<C: CryptoProvider>(self) -> Result<ClaimsSet, IntermediateCertificateError> {
         let Some(public_key) = self.public_key else {
-            return Err(TrustAnchorError::MissingClaim(IntermediateClaim::PublicKey));
+            return Err(IntermediateCertificateError::MissingClaim(IntermediateClaim::PublicKey));
         };
         let claims = self
             .claims_builder
             .subject(
-                IntermediateKeyIdentifier::try_from_cose_key::<C>(public_key.clone().into())
+                KeyIdentifier::try_from_cose_key::<C>(public_key.clone().into())
                     .map_err(|_| {
-                        TrustAnchorError::InvalidClaimFormat(IntermediateClaim::PublicKey)
+                        IntermediateCertificateError::InvalidClaimFormat(
+                            IntermediateClaim::PublicKey,
+                        )
                     })?
                     .to_string(),
             )
+            .issuer(self.issuer.expect("issuer is required").to_string())
             .private_claim(
                 INTERMEDIATE_PUBLIC_KEY_CLAIM_ID,
                 public_key.try_into().map_err(|_| {
-                    TrustAnchorError::InvalidClaimFormat(IntermediateClaim::PublicKey)
+                    IntermediateCertificateError::InvalidClaimFormat(IntermediateClaim::PublicKey)
                 })?,
             )
             .build();
@@ -203,8 +211,8 @@ impl IntermediateCertificateBuilder {
 
     /// The issuing principle.
     #[must_use]
-    pub fn issuer(mut self, issuer: String) -> Self {
-        self.claims_builder = self.claims_builder.issuer(issuer);
+    pub fn issuer(mut self, issuer: KeyIdentifier) -> Self {
+        self.issuer = Some(issuer);
         self
     }
 

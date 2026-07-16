@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::certified_claims::CertifiedClaims;
 use crate::common::{get_current_system_time, get_timestamp_claim_as_seconds};
-use crate::intermediate_key_identifier::IntermediateKeyIdentifierError;
+use crate::key_identifier::KeyIdentifierError;
 #[cfg(feature = "create")]
 use crate::PrivateKey;
 use crate::{common, KeyError, PublicKey, VerificationError};
@@ -57,7 +58,7 @@ pub enum TrustTokenError {
     InvalidClaimFormat(TrustTokenClaim),
     /// The issuer had an invalid format.
     #[error("the issuer had an invalid format: {0}")]
-    IntermediateIssuer(IntermediateKeyIdentifierError),
+    IntermediateIssuer(KeyIdentifierError),
     /// The token was not signed by a trust anchor.
     #[error("the token was not signed by a trust anchor: {0}")]
     SignatureError(VerificationError),
@@ -100,12 +101,12 @@ pub enum TrustTokenClaim {
 
 impl TrustToken {
     /// Parses a signed CWT encoding of a token, verifying it against the trust anchor.
-    pub fn from_encoded<C: CryptoProvider>(
-        encoded: coset::CoseSign1,
+    pub fn from_certified_claims<C: CryptoProvider>(
+        certified_claims: &CertifiedClaims,
         trust_anchor: &crate::TrustAnchor,
     ) -> Result<Self, TrustTokenError> {
-        trust_anchor
-            .verify::<C>(encoded)
+        certified_claims
+            .verify::<C>(trust_anchor)
             .map_err(|err| match err {
                 VerificationError::MissingPayload => TrustTokenError::MissingPayload,
                 VerificationError::CborDeserialization(e) => {
@@ -116,15 +117,20 @@ impl TrustToken {
                 }
                 _ => TrustTokenError::SignatureError(err),
             })
-            .and_then(|claims| {
-                validate_claim_set::<C>(&claims)?;
-                Ok(Self::from_claims(claims))
-            })
+            .and_then(Self::from_claims::<C>)
     }
 
     /// Builds a token from a claim set without verifying the required fields are present. Note
     /// that a public key claim is still required.
-    pub(crate) fn from_claims(claims: ClaimsSet) -> Self {
+    pub(crate) fn from_claims<C: CryptoProvider>(
+        claims: ClaimsSet,
+    ) -> Result<Self, TrustTokenError> {
+        validate_claim_set::<C>(&claims)?;
+        Ok(Self { claims })
+    }
+
+    #[cfg(feature = "testing")]
+    pub(crate) fn from_claims_unverified(claims: ClaimsSet) -> Self {
         Self { claims }
     }
 
@@ -137,10 +143,11 @@ impl TrustToken {
     #[cfg(feature = "testing")]
     pub fn from_cose_sign1(cose: coset::CoseSign1) -> Result<Self, TrustTokenError> {
         use coset::CborSerializable;
+        use crypto_provider_default::CryptoProviderImpl;
         let payload_bytes = cose.payload.as_ref().ok_or(TrustTokenError::MissingPayload)?;
         let claims = ClaimsSet::from_slice(payload_bytes)
             .map_err(|e| TrustTokenError::CborDeserialization(e))?;
-        Ok(Self::from_claims(claims))
+        Self::from_claims::<CryptoProviderImpl>(claims)
     }
 
     /// Returns the issuer claim (iss).

@@ -22,14 +22,16 @@ extern crate std;
 extern crate alloc;
 
 mod builder;
+mod certified_claims;
 mod common;
-mod intermediate_key_identifier;
 mod key;
+mod key_identifier;
 mod trust_anchor;
 mod trust_token;
 
 pub use builder::*;
-pub use intermediate_key_identifier::*;
+pub use certified_claims::*;
 pub use key::*;
+pub use key_identifier::*;
 pub use trust_anchor::*;
 pub use trust_token::*;

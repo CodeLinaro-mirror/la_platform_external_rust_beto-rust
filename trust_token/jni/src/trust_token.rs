@@ -14,7 +14,6 @@
 
 //! JNI bindings for TrustToken from the trust_token crate.
 
-use coset::{CborSerializable, CoseSign1};
 use crypto_provider_default::CryptoProviderImpl;
 use handle_map::{declare_handle_map, HandleLike};
 use jni::objects::{JByteArray, JClass};
@@ -22,7 +21,7 @@ use jni::sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use pourover::exception::{illegal_argument_exception, try_throwable, ThrowableJniError};
 use pourover::jni_method;
-use trust_token::ChallengeError;
+use trust_token::{CertifiedClaims, ChallengeError};
 use trust_token::{TrustToken, TrustTokenError};
 
 use crate::trust_anchor::TrustAnchorHandle;
@@ -50,31 +49,33 @@ pub extern "system" fn native_init(
         env.convert_byte_array(&encoded)
             .map_err(ThrowableJniError::from)
             .and_then(|encoded| {
-                CoseSign1::from_slice(encoded.as_slice()).map_err(|err| {
+                CertifiedClaims::from_encoded(encoded.as_slice()).map_err(|err| {
                     illegal_argument_exception(format!(
-                        "failed to parse the encoded CoseSign1 when parsing the token: {err:?}"
+                        "failed to parse the encoded CertifiedClaims: {err:?}"
                     ))
                     .into()
                 })
             })
-            .and_then(|cose_encoded| {
+            .and_then(|certified_claims| {
                 TrustTokenHandle::try_allocate(|| {
-                    TrustToken::from_encoded::<CryptoProviderImpl>(cose_encoded, &trust_anchor)
-                        .map_err(|e| {
-                            match e {
-                                TrustTokenError::SignatureError(inner_err) => {
-                                    trust_token_invalid_signature_exception(format!(
-                                        "the trust token is not signed correctly: {:?}",
-                                        inner_err
-                                    ))
-                                }
-                                _ => illegal_argument_exception(format!(
-                                    "invalid trust token: {:?}",
-                                    e
-                                )),
+                    TrustToken::from_certified_claims::<CryptoProviderImpl>(
+                        &certified_claims,
+                        &trust_anchor,
+                    )
+                    .map_err(|e| {
+                        match e {
+                            TrustTokenError::SignatureError(inner_err) => {
+                                trust_token_invalid_signature_exception(format!(
+                                    "the trust token is not signed correctly: {:?}",
+                                    inner_err
+                                ))
                             }
-                            .into()
-                        })
+                            _ => {
+                                illegal_argument_exception(format!("invalid trust token: {:?}", e))
+                            }
+                        }
+                        .into()
+                    })
                 })
                 .map_err(adapt_handle_map_try_allocate_error)
             })

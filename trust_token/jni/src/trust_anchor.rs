@@ -14,7 +14,7 @@
 
 //! JNI bindings for TrustAnchor from the trust_token crate.
 
-use coset::{CborSerializable, CoseKey, CoseKeySet, CoseSign1};
+use coset::{CborSerializable, CoseKey, CoseKeySet};
 use crypto_provider_default::CryptoProviderImpl;
 use handle_map::{declare_handle_map, HandleLike};
 use jni::objects::{JClass, JList, JObject};
@@ -35,12 +35,7 @@ declare_handle_map!(default_handle_map_dimensions(), TrustAnchorHandle, TrustAnc
 
 /// Creates a new TrustAnchor struct.
 #[jni_method(package = "com.google.android.security.trusttoken", class = "TrustAnchor")]
-pub extern "system" fn native_init(
-    mut env: JNIEnv,
-    _class: JClass,
-    root_keys: JObject,
-    intermediate_certificates: JObject,
-) -> jlong {
+pub extern "system" fn native_init(mut env: JNIEnv, _class: JClass, root_keys: JObject) -> jlong {
     try_throwable(&mut env, |env| {
         let root_keys = JList::from_env(env, &root_keys)?;
         let root_key_set = map_byte_array_list_to_vec(env, &root_keys, |encoded| {
@@ -48,22 +43,8 @@ pub extern "system" fn native_init(
                 illegal_argument_exception(format!("failed to parse the root keys: {err}")).into()
             })
         })?;
-        let intermediate_certificates = JList::from_env(env, &intermediate_certificates)?;
-        let cert_set = map_byte_array_list_to_vec(env, &intermediate_certificates, |encoded| {
-            CoseSign1::from_slice(encoded).map_err(|err| {
-                illegal_argument_exception(format!(
-                    "failed to parse the intermediate certificates: {err}"
-                ))
-                .into()
-            })
-        })?;
         TrustAnchorHandle::try_allocate(|| {
-            TrustAnchor::new::<CryptoProviderImpl>(&CoseKeySet(root_key_set), cert_set).map_err(
-                |e| {
-                    illegal_argument_exception(format!("failed to build the trust anchor: {:?}", e))
-                        .into()
-                },
-            )
+            Ok(TrustAnchor::new::<CryptoProviderImpl>(&CoseKeySet(root_key_set)))
         })
         .map(|handle| handle.into())
         .map_err(adapt_handle_map_try_allocate_error)

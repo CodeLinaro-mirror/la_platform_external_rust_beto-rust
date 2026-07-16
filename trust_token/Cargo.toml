@@ -40,6 +40,7 @@ unwrap_used = "deny"
 [workspace.dependencies]
 anyhow = "1.0"
 base64 = "0.22.1"
+ciborium-io = "0.2.2"
 clap = { version = "4.5", features = ["derive"] }
 coset = "0.3.8"
 ed25519-dalek = { version = "2.1.1", features = ["pem", "pkcs8", "rand_core"] }

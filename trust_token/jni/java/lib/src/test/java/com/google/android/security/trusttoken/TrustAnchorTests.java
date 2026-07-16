@@ -28,7 +28,6 @@ import java.util.List;
 @RunWith(JUnit4.class)
 public final class TrustAnchorTests {
     static final byte[] ROOT_KEY = testdata("root_1_public");
-    static final byte[] INTERMEDIATE_CERTIFICATE = testdata("root_1_intermediate_1");
     static final byte[] TRUST_TOKEN = testdata("root_1_intermediate_1_token_1");
 
     static byte[] testdata(String path) {
@@ -45,14 +44,13 @@ public final class TrustAnchorTests {
     @Test
     public void testTrustAnchor_new() {
         // No exception is pass.
-        try (var trustAnchor =
-                new TrustAnchor(List.of(ROOT_KEY), List.of(INTERMEDIATE_CERTIFICATE))) {}
+        try (var trustAnchor = new TrustAnchor(List.of(ROOT_KEY))) {}
     }
 
     @Test
     public void testTrustAnchor_close() {
         // No exception is pass.
-        var trustAnchor = new TrustAnchor(List.of(ROOT_KEY), List.of(INTERMEDIATE_CERTIFICATE));
+        var trustAnchor = new TrustAnchor(List.of(ROOT_KEY));
         // close() should be idempotent.
         trustAnchor.close();
         trustAnchor.close();
@@ -63,19 +61,6 @@ public final class TrustAnchorTests {
     public void testTrustAnchor_invalid_root_key() {
         assertThrows(
                 IllegalArgumentException.class,
-                () ->
-                        new TrustAnchor(
-                                List.of("invalid-root-key".getBytes()),
-                                List.of(INTERMEDIATE_CERTIFICATE)));
-    }
-
-    @Test
-    public void testTrustAnchor_invalid_intermediate_certificate() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        new TrustAnchor(
-                                List.of(ROOT_KEY),
-                                List.of("invalid-intermediate-cert".getBytes())));
+                () -> new TrustAnchor(List.of("invalid-root-key".getBytes())));
     }
 }

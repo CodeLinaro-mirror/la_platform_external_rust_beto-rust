@@ -13,8 +13,7 @@
 // limitations under the License.
 
 use crate::Seconds;
-use coset::cbor::Value;
-use coset::cwt;
+use coset::{cbor::Value, cwt};
 
 pub(crate) fn get_private_claim_value(
     claims_rest_map: &[(cwt::ClaimName, Value)],

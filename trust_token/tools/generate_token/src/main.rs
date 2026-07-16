@@ -24,9 +24,7 @@ use ed25519_dalek::SigningKey;
 use std::fs;
 use std::io::{stdout, Write};
 use std::path::PathBuf;
-use trust_token::{
-    IntermediateKeyIdentifier, PrivateKey, PublicKey, TrustTokenBuilder, TrustTokenPolicy,
-};
+use trust_token::{KeyIdentifier, PrivateKey, PublicKey, TrustTokenBuilder, TrustTokenPolicy};
 
 #[allow(dead_code)] // TODO: remove dead code
 const PUBLIC_KEY_SIZE: usize = 32; // Ed25519 public key
@@ -90,7 +88,7 @@ fn parse_hex<const N: usize>(hex_str: &str) -> Result<[u8; N]> {
 fn main() -> Result<()> {
     let args = Args::parse();
 
-    let issuer = IntermediateKeyIdentifier::new(args.issuer_hash);
+    let issuer = KeyIdentifier::new(args.issuer_hash);
     // --- Create TrustToken ---
     let mut builder = TrustTokenBuilder::new()
         .issuer(issuer)
