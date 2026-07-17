@@ -26,6 +26,7 @@ rust_library {
         "create",
     ],
     rustlibs: [
+        "libciborium_io",
         "libcoset",
         "libbase64_rust",
         "libcrypto_provider",
