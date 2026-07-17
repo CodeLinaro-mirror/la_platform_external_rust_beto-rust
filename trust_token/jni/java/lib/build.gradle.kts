@@ -18,7 +18,7 @@ import net.ltgt.gradle.errorprone.errorprone
 
 plugins {
   `java-library`
-  id("net.ltgt.errorprone") version "4.0.0"
+  id("net.ltgt.errorprone") version "5.0.0"
 }
 
 repositories {
@@ -28,8 +28,8 @@ repositories {
 
 dependencies {
   compileOnly("org.checkerframework:checker-qual:3.47.0")
-  compileOnly("com.google.errorprone:error_prone_annotations:2.29.2")
-  errorprone("com.google.errorprone:error_prone_core:2.29.2")
+  compileOnly("com.google.errorprone:error_prone_annotations:2.50.0")
+  errorprone("com.google.errorprone:error_prone_core:2.50.0")
 
   implementation("com.google.guava:guava:31.1-jre")
 
@@ -37,7 +37,10 @@ dependencies {
   testImplementation("org.junit.jupiter:junit-jupiter:5.9.2")
 }
 
-java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }
+java {
+  sourceCompatibility = JavaVersion.VERSION_17
+  targetCompatibility = JavaVersion.VERSION_17
+}
 
 task<Exec>("cargo") { commandLine("cargo", "build", "--color=always") }
 

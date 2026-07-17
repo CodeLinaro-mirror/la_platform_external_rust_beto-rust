@@ -49,6 +49,10 @@ ignore = [
     "RUSTSEC-2025-0134",
     # Reqwest uses rand v0.9.2
     "RUSTSEC-2026-0097",
+    # anyhow 1.0.102 has unsoundness in Error::downcast_mut()
+    "RUSTSEC-2026-0190",
+    # crossbeam-epoch < 0.9.20 invalid pointer dereference in fmt::Pointer
+    "RUSTSEC-2026-0204",
 ]
 # Threshold for security vulnerabilities, any vulnerability with a CVSS score
 # lower than the range specified will be ignored. Note that ignored advisories
