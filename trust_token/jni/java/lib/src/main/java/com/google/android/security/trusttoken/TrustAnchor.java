@@ -34,16 +34,15 @@ public final class TrustAnchor implements AutoCloseable {
         }
     }
 
-    public TrustAnchor(List<byte[]> rootKeys, List<byte[]> intermediateCertificates) {
-        mHandle = native_init(rootKeys, intermediateCertificates);
+    public TrustAnchor(List<byte[]> rootKeys) {
+        mHandle = native_init(rootKeys);
     }
 
     long getHandle() {
         return mHandle;
     }
 
-    private static native long native_init(
-            List<byte[]> rootKeys, List<byte[]> intermediateCertificates);
+    private static native long native_init(List<byte[]> rootKeys);
 
     private static native void native_release(long handle);
 }

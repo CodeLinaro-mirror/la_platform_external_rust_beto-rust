@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 base64.workspace = true
+ciborium-io = { workspace = true, features= ["std"] }
 coset.workspace = true
 crypto_provider.workspace = true
 crypto_provider_default = { workspace = true, features = [

@@ -33,8 +33,6 @@ import java.util.List;
 public final class TrustTokenTests {
     static final byte[] ROOT_KEY = testdata("root_1_public");
     static final byte[] OTHER_ROOT_KEY = testdata("root_2_public");
-    static final byte[] INTERMEDIATE_CERTIFICATE = testdata("root_1_intermediate_1");
-    static final byte[] OTHER_INTERMEDIATE_CERTIFICATE = testdata("root_2_intermediate_1");
     static final byte[] TRUST_TOKEN = testdata("root_1_intermediate_1_token_1");
 
     static byte[] testdata(String path) {
@@ -50,8 +48,7 @@ public final class TrustTokenTests {
 
     @Test
     public void testTrustToken_attributes() {
-        try (var trustAnchor =
-                        new TrustAnchor(List.of(ROOT_KEY), List.of(INTERMEDIATE_CERTIFICATE));
+        try (var trustAnchor = new TrustAnchor(List.of(ROOT_KEY));
                 var token = new TrustToken(trustAnchor, TRUST_TOKEN)) {
             assertThat(token.getExpirationTime().toEpochMilli()).isEqualTo(4294967295000L);
             assertThat(token.getIssuedAt().toEpochMilli()).isEqualTo(0);
@@ -63,8 +60,7 @@ public final class TrustTokenTests {
 
     @Test
     public void testTrustToken_close() {
-        try (var trustAnchor =
-                new TrustAnchor(List.of(ROOT_KEY), List.of(INTERMEDIATE_CERTIFICATE))) {
+        try (var trustAnchor = new TrustAnchor(List.of(ROOT_KEY))) {
             var token = new TrustToken(trustAnchor, TRUST_TOKEN);
             // close() should be idempotent.
             token.close();
@@ -75,8 +71,7 @@ public final class TrustTokenTests {
 
     @Test
     public void testTrustToken_invalidEncoding() {
-        try (var trustAnchor =
-                new TrustAnchor(List.of(ROOT_KEY), List.of(INTERMEDIATE_CERTIFICATE))) {
+        try (var trustAnchor = new TrustAnchor(List.of(ROOT_KEY))) {
             assertThrows(
                     IllegalArgumentException.class,
                     () -> new TrustToken(trustAnchor, "some-random-stuff".getBytes()));
@@ -85,8 +80,7 @@ public final class TrustTokenTests {
 
     @Test
     public void testTrustToken_invalidSignature() {
-        try (var trustAnchor =
-                new TrustAnchor(List.of(OTHER_ROOT_KEY), List.of(OTHER_INTERMEDIATE_CERTIFICATE))) {
+        try (var trustAnchor = new TrustAnchor(List.of(OTHER_ROOT_KEY))) {
             assertThrows(
                     TrustTokenInvalidSignatureException.class,
                     () -> new TrustToken(trustAnchor, TRUST_TOKEN));
@@ -97,8 +91,7 @@ public final class TrustTokenTests {
     public void testVerifyChallenge_success() {
         byte[] challenge = testdata("challenge_1");
         byte[] correctResponse = testdata("root_1_intermediate_1_token_1_challenge_1_response");
-        try (var trustAnchor =
-                        new TrustAnchor(List.of(ROOT_KEY), List.of(INTERMEDIATE_CERTIFICATE));
+        try (var trustAnchor = new TrustAnchor(List.of(ROOT_KEY));
                 var token = new TrustToken(trustAnchor, TRUST_TOKEN)) {
             assertTrue(token.verifyChallenge(challenge, correctResponse));
             assertFalse(token.verifyChallenge(challenge, "incorrect-response".getBytes()));

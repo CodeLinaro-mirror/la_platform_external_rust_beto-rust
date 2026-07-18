@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use crate::common::get_current_system_time;
-use crate::{common, IntermediateKeyIdentifier, PublicKey};
+use crate::{common, KeyIdentifier, PublicKey};
 use crate::{Seconds, SignatureError};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -28,19 +28,26 @@ pub(crate) const INTERMEDIATE_USAGE_CLAIM_ID: i64 = -11255479;
 /// the signature of a TrustToken.
 #[derive(Debug, Clone, Default)]
 pub struct TrustAnchor {
-    intermediates: Vec<IntermediateCertificate>,
+    roots: Vec<TrustRoot>,
+}
+
+/// A root key.
+#[derive(Debug, Clone)]
+pub struct TrustRoot {
+    /// Key identifier for this root.
+    subject: KeyIdentifier,
+    /// Verifying key extracted from the public_key
+    verifying_key: PublicKey,
 }
 
 /// Represents a verified intermediate certificate containing its claims.
 #[derive(Debug, Clone)]
-
 pub struct IntermediateCertificate {
-    // TODO: remove
     #[allow(unused)]
     /// Standard Issuer claim (iss, 1). Key identifier of the issuing root.
     issuer: String,
     /// Standard Subject claim (sub, 2). Key identifier for this intermediate.
-    subject: IntermediateKeyIdentifier,
+    subject: KeyIdentifier,
     /// Standard Expiration time claim (exp, 4).
     expiration_time: Seconds,
     /// Standard Issued at claim (iat, 6).
@@ -80,7 +87,7 @@ pub enum IntermediateUsage {
 
 /// Error types for TrustAnchor operations
 #[derive(Debug, Error)]
-pub enum TrustAnchorError {
+pub enum IntermediateCertificateError {
     /// The CoseSign1 payload is missing.
     #[error("The CoseSign1 payload is missing.")]
     MissingPayload,
@@ -101,21 +108,15 @@ pub enum TrustAnchorError {
     SignatureError,
     /// Multiple errors occurred
     #[error("Multiple errors occurred: {0:?}")]
-    ErrorSet(Vec<TrustAnchorError>),
-    /// A problem with the root key
-    #[error("A problem with the root key.")]
-    RootKeyInvalid,
-    /// Verification of a token against the trust anchor failed
-    #[error("Verification of a token against the trust anchor failed: {0:?}")]
-    VerificationFailed(VerificationError),
+    ErrorSet(Vec<IntermediateCertificateError>),
 }
 
 /// Error types verification
 #[derive(Debug, Error)]
 pub enum VerificationError {
-    /// No intermediate with a subject that matches the token's issuer was found.
-    #[error("No intermediate with a subject that matches the token's issuer was found.")]
-    IntermediateNotFound,
+    /// No Issuer with the given subject was found.
+    #[error("no issuer with the given subject was found.")]
+    IssuerNotFound,
     /// The signature in the token had an invalid format.
     #[error("The signature in the token had an invalid format.")]
     InvalidSignatureFormat,
@@ -139,6 +140,9 @@ pub enum VerificationError {
     /// The token has a invalid issuer claim.
     #[error("The token has a invalid issuer claim.")]
     InvalidIssuerClaim,
+    /// The issuer certificate is invalid.
+    #[error("The issuer certificate is invalid: {0}.")]
+    InvalidIssuer(IntermediateCertificateError),
     /// The current time has passed the expiration time of the cert.
     #[error("The current time has passed the expiration time of the cert.")]
     ExpiredCertificate,
@@ -147,80 +151,15 @@ pub enum VerificationError {
     InvalidIssuedAtTime,
 }
 
-impl TryFrom<u64> for IntermediateUsage {
-    type Error = TrustAnchorError;
-
-    fn try_from(value: u64) -> Result<Self, Self::Error> {
-        match value {
-            1 => Ok(IntermediateUsage::Signing),
-            2 => Ok(IntermediateUsage::Encryption),
-            _ => Err(TrustAnchorError::InvalidClaimFormat(IntermediateClaim::Usage)),
-        }
-    }
-}
-
-impl TrustAnchor {
-    /// Construct a new TrustAnchor using only the intermediate certificates which are signed by one of the roots.
-    pub fn new<C: CryptoProvider>(
-        roots: &coset::CoseKeySet,
-        intermediate_certificates: Vec<CoseSign1>,
-    ) -> Result<Self, TrustAnchorError> {
-        let root_verifying_keys: Vec<PublicKey> = roots
-            .0 // Access the Vec<CoseKey> within CoseKeySet
-            .iter()
-            .filter_map(|root_key| PublicKey::from_cose_key::<C>(root_key).ok())
-            .collect();
-
-        // Helper function to process a single intermediate certificate
-        let process_intermediate =
-            |intermediate: CoseSign1| -> Result<IntermediateCertificate, TrustAnchorError> {
-                // 1. Verify signature against roots
-                if !Self::is_verified_by_any_root::<C>(&root_verifying_keys, &intermediate) {
-                    return Err(TrustAnchorError::SignatureError);
-                }
-
-                // 2. Extract and deserialize payload
-                let payload_bytes = intermediate.payload.ok_or(TrustAnchorError::MissingPayload)?;
-                let claims = cwt::ClaimsSet::from_slice(&payload_bytes)
-                    .map_err(|e| TrustAnchorError::CborDeserialization(e))?;
-
-                // 3. Create IntermediateCertificate from claims
-                IntermediateCertificate::new::<C>(claims) // This returns Result<_, TrustAnchorError>
-            };
-
-        // Process all intermediates and collect results
-        let results: Vec<Result<IntermediateCertificate, TrustAnchorError>> =
-            intermediate_certificates.into_iter().map(process_intermediate).collect();
-
-        // Separate successful results from errors
-        let mut verified_intermediates = Vec::new();
-        let mut errors = Vec::new();
-        for result in results {
-            match result {
-                Ok(cert) => verified_intermediates.push(cert),
-                Err(err) => errors.push(err),
-            }
-        }
-
-        // Check if any errors occurred
-        if !errors.is_empty() {
-            Err(TrustAnchorError::ErrorSet(errors))
-        } else {
-            Ok(Self { intermediates: verified_intermediates })
-        }
-    }
-
-    /// Verifies the token was signed by a configured trust anchor.
-    pub fn verify<C: CryptoProvider>(
+pub(crate) trait Verifier {
+    fn verify<C: CryptoProvider>(
         &self,
-        encoded_token: CoseSign1,
+        signed_claims: &CoseSign1,
     ) -> Result<cwt::ClaimsSet, VerificationError> {
         let payload_bytes =
-            encoded_token.payload.as_ref().ok_or(VerificationError::MissingPayload)?;
-
+            signed_claims.payload.as_ref().ok_or(VerificationError::MissingPayload)?;
         let claims = cwt::ClaimsSet::from_slice(payload_bytes)
             .map_err(|e| VerificationError::CborDeserialization(e))?;
-
         let issuer = claims
             .issuer
             .as_ref()
@@ -228,87 +167,137 @@ impl TrustAnchor {
             .as_str()
             .try_into()
             .map_err(|_| VerificationError::InvalidIssuerClaim)?;
-
-        let intermediate_cert = self
-            .intermediates
-            .iter()
-            .find(|cert| cert.subject.eq(&issuer))
-            .ok_or(VerificationError::IntermediateNotFound)?;
-
-        intermediate_cert.verify::<C>(encoded_token)?;
-
+        self.verify_impl::<C>(&issuer, &signed_claims.tbs_data(b""), &signed_claims.signature)?;
         Ok(claims)
     }
 
-    fn is_verified_by_any_root<C>(
-        root_verifying_keys: &Vec<PublicKey>,
-        intermediate: &CoseSign1,
-    ) -> bool
-    where
-        C: CryptoProvider,
-    {
-        root_verifying_keys.iter().any(|public_key| {
-            let verifier = |sig_bytes: &[u8], tbs_data: &[u8]| -> Result<(), TrustAnchorError> {
-                public_key.verify::<C>(tbs_data, sig_bytes)?;
-                Ok(())
-            };
+    fn verify_impl<C: CryptoProvider>(
+        &self,
+        issuer: &KeyIdentifier,
+        tbs_data: &[u8],
+        signature: &[u8],
+    ) -> Result<(), VerificationError>;
+}
 
-            let external_aad: &[u8] = b""; // Assuming empty AAD
-                                           // Pass a reference to the inline closure to verify_signature
-            intermediate.verify_signature(external_aad, &verifier).is_ok()
-        })
+impl<V: Verifier> Verifier for &V {
+    fn verify_impl<C: CryptoProvider>(
+        &self,
+        issuer: &KeyIdentifier,
+        tbs_data: &[u8],
+        signature: &[u8],
+    ) -> Result<(), VerificationError> {
+        (**self).verify_impl::<C>(issuer, tbs_data, signature)
+    }
+}
+
+impl TryFrom<u64> for IntermediateUsage {
+    type Error = IntermediateCertificateError;
+
+    fn try_from(value: u64) -> Result<Self, Self::Error> {
+        match value {
+            1 => Ok(IntermediateUsage::Signing),
+            2 => Ok(IntermediateUsage::Encryption),
+            _ => Err(IntermediateCertificateError::InvalidClaimFormat(IntermediateClaim::Usage)),
+        }
+    }
+}
+
+impl TrustAnchor {
+    /// Construct a new TrustAnchor using only the intermediate certificates which are signed by one of the roots.
+    pub fn new<C: CryptoProvider>(roots: &coset::CoseKeySet) -> Self {
+        let roots: Vec<TrustRoot> = roots
+            .0 // Access the Vec<CoseKey> within CoseKeySet
+            .iter()
+            .filter_map(|root_key| {
+                PublicKey::from_cose_key::<C>(root_key)
+                    .ok()
+                    .zip(KeyIdentifier::try_from_cose_key::<C>(root_key.clone()).ok())
+                    .map(|(key, key_id)| TrustRoot { subject: key_id, verifying_key: key })
+            })
+            .collect();
+        TrustAnchor { roots }
     }
 
-    /// Returns the number of trust anchor certificates.
+    /// Returns the number of trust roots.
     pub fn size(&self) -> usize {
-        self.intermediates.len()
+        self.roots.len()
+    }
+}
+
+impl Verifier for TrustAnchor {
+    fn verify_impl<C: CryptoProvider>(
+        &self,
+        issuer: &KeyIdentifier,
+        tbs_data: &[u8],
+        signature: &[u8],
+    ) -> Result<(), VerificationError> {
+        let root = self
+            .roots
+            .iter()
+            .find(|root| root.subject.eq(issuer))
+            .ok_or(VerificationError::IssuerNotFound)?;
+        root.verifying_key
+            .verify::<C>(tbs_data, signature)
+            .map_err(|e| VerificationError::VerificationFailed(e))
     }
 }
 
 impl IntermediateCertificate {
     /// Constructs an |IntermediateCertificate| from its encoded form.
-    pub fn from_encoded<C: CryptoProvider>(encoded: &[u8]) -> Result<Self, TrustAnchorError> {
+    pub fn from_encoded<C: CryptoProvider>(
+        encoded: &[u8],
+    ) -> Result<Self, IntermediateCertificateError> {
         let cose_sign1 = CoseSign1::from_slice(encoded)
-            .map_err(|err| TrustAnchorError::CborDeserialization(err))?;
-        let payload_bytes = cose_sign1.payload.ok_or(TrustAnchorError::MissingPayload)?;
+            .map_err(|err| IntermediateCertificateError::CborDeserialization(err))?;
+        let payload_bytes =
+            cose_sign1.payload.ok_or(IntermediateCertificateError::MissingPayload)?;
         let claims = cwt::ClaimsSet::from_slice(&payload_bytes)?;
         Self::new::<C>(claims)
     }
 
     /// Creates a new IntermediateCertificate by extracting required claims.
     /// Returns an error if any required claim is missing or invalid.
-    pub(crate) fn new<C>(claims: cwt::ClaimsSet) -> Result<Self, TrustAnchorError>
+    pub(crate) fn new<C>(claims: cwt::ClaimsSet) -> Result<Self, IntermediateCertificateError>
     where
         C: CryptoProvider,
     {
-        let issuer =
-            claims.issuer.ok_or(TrustAnchorError::MissingClaim(IntermediateClaim::Issuer))?;
+        let issuer = claims
+            .issuer
+            .ok_or(IntermediateCertificateError::MissingClaim(IntermediateClaim::Issuer))?;
         let subject = claims
             .subject
-            .ok_or(TrustAnchorError::MissingClaim(IntermediateClaim::Subject))?
+            .ok_or(IntermediateCertificateError::MissingClaim(IntermediateClaim::Subject))?
             .try_into()
-            .map_err(|_| TrustAnchorError::InvalidClaimFormat(IntermediateClaim::Subject))?;
+            .map_err(|_| {
+                IntermediateCertificateError::InvalidClaimFormat(IntermediateClaim::Subject)
+            })?;
 
         let expiration_time = common::get_timestamp_claim_as_seconds(&claims.expiration_time)
-            .ok_or(TrustAnchorError::MissingClaim(IntermediateClaim::ExpirationTime))?;
+            .ok_or(IntermediateCertificateError::MissingClaim(IntermediateClaim::ExpirationTime))?;
         let issued_at = common::get_timestamp_claim_as_seconds(&claims.issued_at)
-            .ok_or(TrustAnchorError::MissingClaim(IntermediateClaim::IssuedAt))?;
+            .ok_or(IntermediateCertificateError::MissingClaim(IntermediateClaim::IssuedAt))?;
 
         // Extract Public Key
         let public_key_value =
             common::get_private_claim_value(&claims.rest, INTERMEDIATE_PUBLIC_KEY_CLAIM_ID)
-                .ok_or(TrustAnchorError::MissingClaim(IntermediateClaim::PublicKey))?;
-        let verifying_key = PublicKey::from_claim::<C>(&public_key_value)
-            .map_err(|_| TrustAnchorError::InvalidClaimFormat(IntermediateClaim::PublicKey))?;
+                .ok_or(IntermediateCertificateError::MissingClaim(IntermediateClaim::PublicKey))?;
+        let verifying_key = PublicKey::from_claim::<C>(&public_key_value).map_err(|_| {
+            IntermediateCertificateError::InvalidClaimFormat(IntermediateClaim::PublicKey)
+        })?;
 
         // Extract Usage
         let usage_value =
             common::get_private_claim_value(&claims.rest, INTERMEDIATE_USAGE_CLAIM_ID)
-                .ok_or(TrustAnchorError::MissingClaim(IntermediateClaim::Usage))?;
+                .ok_or(IntermediateCertificateError::MissingClaim(IntermediateClaim::Usage))?;
         let usage_uint = match usage_value {
-            cbor::Value::Integer(ival) => u64::try_from(*ival)
-                .map_err(|_| TrustAnchorError::InvalidClaimFormat(IntermediateClaim::Usage))?,
-            _ => return Err(TrustAnchorError::InvalidClaimFormat(IntermediateClaim::Usage)),
+            cbor::Value::Integer(ival) => u64::try_from(*ival).map_err(|_| {
+                IntermediateCertificateError::InvalidClaimFormat(IntermediateClaim::Usage)
+            })?,
+            _ => {
+                return Err(IntermediateCertificateError::InvalidClaimFormat(
+                    IntermediateClaim::Usage,
+                ))
+            }
         };
         let usage = IntermediateUsage::try_from(usage_uint)?;
 
@@ -316,18 +305,21 @@ impl IntermediateCertificate {
     }
 
     /// Returns the identifier.
-    pub fn identifier(&self) -> &IntermediateKeyIdentifier {
+    pub fn identifier(&self) -> &KeyIdentifier {
         &self.subject
     }
+}
 
-    fn verify<C>(&self, token: CoseSign1) -> Result<(), VerificationError>
-    where
-        C: CryptoProvider,
-    {
+impl Verifier for IntermediateCertificate {
+    fn verify_impl<C: CryptoProvider>(
+        &self,
+        issuer: &KeyIdentifier,
+        tbs_data: &[u8],
+        signature: &[u8],
+    ) -> Result<(), VerificationError> {
         if self.usage != IntermediateUsage::Signing {
             return Err(VerificationError::IncorrectKeyUsage);
         }
-
         let current_time = get_current_system_time();
         if current_time >= self.expiration_time {
             return Err(VerificationError::ExpiredCertificate);
@@ -335,28 +327,24 @@ impl IntermediateCertificate {
         if self.issued_at > current_time {
             return Err(VerificationError::InvalidIssuedAtTime);
         }
-
-        let verifier = |sig_bytes: &[u8], tbs_data: &[u8]| -> Result<(), VerificationError> {
-            self.verifying_key
-                .verify::<C>(tbs_data, sig_bytes)
-                .map_err(|e| VerificationError::VerificationFailed(e))
-        };
-
-        let external_aad = b"";
-
-        token.verify_signature(external_aad, &verifier)
+        if self.subject.ne(issuer) {
+            return Err(VerificationError::IssuerNotFound);
+        }
+        self.verifying_key
+            .verify::<C>(tbs_data, signature)
+            .map_err(|e| VerificationError::VerificationFailed(e))
     }
 }
 
-impl From<CoseError> for TrustAnchorError {
+impl From<CoseError> for IntermediateCertificateError {
     fn from(err: CoseError) -> Self {
-        TrustAnchorError::CborDeserialization(err)
+        IntermediateCertificateError::CborDeserialization(err)
     }
 }
 
-impl From<SignatureError> for TrustAnchorError {
+impl From<SignatureError> for IntermediateCertificateError {
     fn from(_: SignatureError) -> Self {
-        TrustAnchorError::SignatureError
+        IntermediateCertificateError::SignatureError
     }
 }
 
@@ -364,7 +352,7 @@ impl From<SignatureError> for TrustAnchorError {
 mod test {
     use super::*;
     use crate::key::generate_key;
-    use crate::{IntermediateKeyIdentifier, TrustTokenBuilder, TrustTokenPolicy};
+    use crate::{KeyIdentifier, TrustTokenBuilder, TrustTokenPolicy};
     use crypto_provider_default::CryptoProviderImpl;
 
     #[test]
@@ -372,7 +360,7 @@ mod test {
         let (public_key, _) = generate_key::<CryptoProviderImpl>();
         let expired_cert = IntermediateCertificate {
             issuer: "abcd".into(),
-            subject: IntermediateKeyIdentifier::new([0, 1, 2, 3, 4, 5, 6, 7, 8]),
+            subject: KeyIdentifier::new([0, 1, 2, 3, 4, 5, 6, 7, 8]),
             expiration_time: Seconds(3),
             issued_at: Seconds(1),
             usage: IntermediateUsage::Signing,
@@ -380,7 +368,7 @@ mod test {
         };
 
         assert!(matches!(
-            expired_cert.verify::<CryptoProviderImpl>(default_token()).unwrap_err(),
+            expired_cert.verify::<CryptoProviderImpl>(&default_token()).unwrap_err(),
             VerificationError::ExpiredCertificate
         ))
     }
@@ -390,7 +378,7 @@ mod test {
         let (public_key, _) = generate_key::<CryptoProviderImpl>();
         let expired_cert = IntermediateCertificate {
             issuer: "abcd".into(),
-            subject: IntermediateKeyIdentifier::new([0, 1, 2, 3, 4, 5, 6, 7, 8]),
+            subject: KeyIdentifier::new([0, 1, 2, 3, 4, 5, 6, 7, 8]),
             expiration_time: Seconds(u32::MAX),
             issued_at: Seconds(u32::MAX),
             usage: IntermediateUsage::Signing,
@@ -398,7 +386,7 @@ mod test {
         };
 
         assert!(matches!(
-            expired_cert.verify::<CryptoProviderImpl>(default_token()).unwrap_err(),
+            expired_cert.verify::<CryptoProviderImpl>(&default_token()).unwrap_err(),
             VerificationError::InvalidIssuedAtTime
         ))
     }
@@ -406,12 +394,13 @@ mod test {
     fn default_token() -> CoseSign1 {
         let (public_key, private_key) = generate_key::<CryptoProviderImpl>();
         let token = TrustTokenBuilder::new()
-            .issuer(IntermediateKeyIdentifier::new([0, 1, 2, 3, 4, 5, 6, 7, 8]))
+            .issuer(KeyIdentifier::new([0, 1, 2, 3, 4, 5, 6, 7, 8]))
             .issued_at(Seconds(1))
             .expiration_time(Seconds(u32::MAX))
             .public_key(public_key)
             .policy(TrustTokenPolicy::VerifiedDevice)
-            .build_for_test();
+            .build::<CryptoProviderImpl>()
+            .unwrap();
         token.sign::<CryptoProviderImpl>(&private_key).unwrap()
     }
 }

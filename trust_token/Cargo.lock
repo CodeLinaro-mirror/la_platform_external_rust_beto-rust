@@ -1078,6 +1078,7 @@ name = "trust_token"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "ciborium-io",
  "coset",
  "crypto_provider",
  "crypto_provider_default",
