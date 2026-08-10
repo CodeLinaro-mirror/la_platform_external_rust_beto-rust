@@ -54,7 +54,7 @@ class AndroidGattServer(private val gattServer: BluetoothGattServer) : PlatformG
     confirm: Boolean,
     value: ByteArray,
   ): Boolean {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       return gattServer.notifyCharacteristicChanged(device, characteristic, confirm, value) ==
         BluetoothStatusCodes.SUCCESS
     } else {

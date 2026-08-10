@@ -57,9 +57,9 @@ pub trait IdentityProvider: Send + Sync {
     /// 1. Mint signing keys for the new local discovery credentials. Unchanged credentials do not need new signing keys.
     /// 2. Overwrite the existing set of local discovery credentials with the new set.
     /// 3. Distribute the updated set of local discovery credentials via an out-of-band channel (e.g. a server).
-    /// 4. Return from the function once the local discovery credentials have been updated with signing keys and distributed.
+    /// 4. Return the fully populated `DiscoveryCredential`s (with RPKs for TLS authentication) once they have been updated and distributed.
     async fn update_local_discovery_credentials(
         &self,
         local_discovery_credentials: HashMap<VisibilityScope, Vec<DiscoveryCredential>>,
-    ) -> Result<(), IdentityProviderError>;
+    ) -> Result<Vec<DiscoveryCredential>, IdentityProviderError>;
 }

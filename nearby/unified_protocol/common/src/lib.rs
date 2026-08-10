@@ -26,9 +26,18 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-pub use up_adv::shared_data::FormFactor;
+pub use up_adv::shared_data::DeviceType;
 use uuid::Uuid;
+
+/// Authentication-related types and traits.
+pub mod auth;
+pub use auth::*;
+
+/// Native batched UDP socket implementation using sendmmsg and recvmmsg.
+pub mod native_batch_socket;
+pub use native_batch_socket::NativeBatchUdpSocket;
 
 /// Represents the human-readable name of a device.
 ///
@@ -122,22 +131,6 @@ pub enum VisibilityScope {
     Everyone,
 }
 
-/// The authentication mode for the connection.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AuthMode {
-    /// Raw Public Key authentication.
-    RawPublicKey {},
-    /// Pre-Shared Key authentication.
-    PreSharedKey {
-        /// The seed used to derive the PSK and its identity hint via HKDF.
-        key_seed: Vec<u8>,
-    },
-    /// Unauthenticated connection (still provides TLS keying material).
-    Unauthenticated,
-}
-
-use std::sync::{Arc, OnceLock};
-
 /// Interface for UDP socket operations.
 #[async_trait]
 pub trait UdpSocket: Send + Sync + std::fmt::Debug {
@@ -145,6 +138,10 @@ pub trait UdpSocket: Send + Sync + std::fmt::Debug {
     async fn send_to(&self, buf: &[u8], target: SocketAddr) -> io::Result<usize>;
     /// Receives data from the socket.
     async fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)>;
+    /// Non-blocking receive from the socket, if supported.
+    fn try_recv_from(&self, _buf: &mut [u8]) -> io::Result<Option<(usize, SocketAddr)>> {
+        Ok(None)
+    }
     /// Returns the local address of the socket.
     fn local_addr(&self) -> io::Result<SocketAddr>;
     /// Returns the remote peer address of the socket.
@@ -170,6 +167,22 @@ impl UdpSocket for tokio::net::UdpSocket {
         }
     }
 
+    fn try_recv_from(&self, buf: &mut [u8]) -> io::Result<Option<(usize, SocketAddr)>> {
+        if let Ok(peer_addr) = self.peer_addr() {
+            match self.try_recv(buf) {
+                Ok(n) => Ok(Some((n, peer_addr))),
+                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+                Err(e) => Err(e),
+            }
+        } else {
+            match tokio::net::UdpSocket::try_recv_from(self, buf) {
+                Ok((n, addr)) => Ok(Some((n, addr))),
+                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+    }
+
     fn local_addr(&self) -> io::Result<SocketAddr> {
         self.local_addr()
     }
@@ -180,12 +193,11 @@ impl UdpSocket for tokio::net::UdpSocket {
 }
 
 /// Interface for network IO operations to allow decoupling socket creation.
-#[async_trait]
 pub trait NetworkIO: Send + Sync {
     /// Binds a UDP socket to the specified address.
-    async fn bind_udp_socket(&self, addr: SocketAddr) -> Result<Arc<dyn UdpSocket>, io::Error>;
+    fn bind_udp_socket(&self, addr: SocketAddr) -> Result<Arc<dyn UdpSocket>, io::Error>;
     /// Binds a UDP socket to the local address and connects it to the remote address.
-    async fn bind_and_connect(
+    fn bind_and_connect(
         &self,
         local_addr: SocketAddr,
         remote_addr: SocketAddr,
@@ -193,36 +205,30 @@ pub trait NetworkIO: Send + Sync {
 }
 
 /// Default implementation of NetworkIO using standard tokio network types.
+#[derive(Default)]
 pub struct DefaultNetworkIO {}
 
-#[async_trait]
+impl DefaultNetworkIO {
+    /// Creates a new `DefaultNetworkIO` instance.
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
 impl NetworkIO for DefaultNetworkIO {
-    async fn bind_udp_socket(&self, addr: SocketAddr) -> Result<Arc<dyn UdpSocket>, io::Error> {
-        let socket = tokio::net::UdpSocket::bind(addr).await?;
+    fn bind_udp_socket(&self, addr: SocketAddr) -> Result<Arc<dyn UdpSocket>, io::Error> {
+        let socket = NativeBatchUdpSocket::bind(addr)?;
         Ok(Arc::new(socket))
     }
 
-    async fn bind_and_connect(
+    fn bind_and_connect(
         &self,
         local_addr: SocketAddr,
         remote_addr: SocketAddr,
     ) -> Result<Arc<dyn UdpSocket>, io::Error> {
-        let socket = tokio::net::UdpSocket::bind(local_addr).await?;
-        socket.connect(remote_addr).await?;
+        let socket = NativeBatchUdpSocket::bind_and_connect(local_addr, remote_addr)?;
         Ok(Arc::new(socket))
     }
-}
-
-static NETWORK_IO: OnceLock<Box<dyn NetworkIO>> = OnceLock::new();
-
-/// Sets the global NetworkIO implementation. Returns Err if already set.
-pub fn set_network_io(io: Box<dyn NetworkIO>) -> Result<(), Box<dyn NetworkIO>> {
-    NETWORK_IO.set(io)
-}
-
-/// Returns the global NetworkIO implementation, initializing it with DefaultNetworkIO if not set.
-pub fn get_network_io() -> &'static dyn NetworkIO {
-    NETWORK_IO.get_or_init(|| Box::new(DefaultNetworkIO {})).as_ref()
 }
 
 /// Modes for opening a file.
@@ -254,7 +260,15 @@ pub trait FileIO: Send + Sync {
 }
 
 /// Default implementation of FileIO using std::fs::OpenOptions.
+#[derive(Default)]
 pub struct DefaultFileIO {}
+
+impl DefaultFileIO {
+    /// Creates a new `DefaultFileIO` instance.
+    pub fn new() -> Self {
+        Self {}
+    }
+}
 
 impl FileIO for DefaultFileIO {
     fn open_file(&self, file_id: FileId, mode: FileOpenMode) -> Result<File, io::Error> {
@@ -286,22 +300,8 @@ impl FileIO for DefaultFileIO {
     }
 }
 
-static FILE_IO: OnceLock<Box<dyn FileIO>> = OnceLock::new();
-
-/// Sets the global FileIO implementation. Returns Err if already set.
-pub fn set_file_io(io: Box<dyn FileIO>) -> Result<(), Box<dyn FileIO>> {
-    FILE_IO.set(io)
-}
-
-/// Returns the global FileIO implementation, initializing it with DefaultFileIO if not set.
-pub fn get_file_io() -> &'static dyn FileIO {
-    FILE_IO.get_or_init(|| Box::new(DefaultFileIO {})).as_ref()
-}
-
-static COMMON_FILE_PATHS: OnceLock<CommonFilePaths> = OnceLock::new();
-
 /// Common file paths.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CommonFilePaths {
     /// The directory to which files are downloaded.
     download_directory: PathBuf,
@@ -310,6 +310,11 @@ pub struct CommonFilePaths {
 }
 
 impl CommonFilePaths {
+    /// Creates a new `CommonFilePaths` instance.
+    pub fn new(download_directory: PathBuf, local_app_data_dir: PathBuf) -> Self {
+        Self { download_directory, local_app_data_dir }
+    }
+
     /// The directory to which files are downloaded.
     pub fn download_directory(&self) -> &PathBuf {
         &self.download_directory
@@ -321,20 +326,57 @@ impl CommonFilePaths {
     }
 }
 
-/// Sets up the common file paths.
-///
-/// This must be called before any other functions in this module, and will panic if called more
-/// than once.
-pub fn setup_common_file_paths(download_directory: PathBuf, local_app_data_dir: PathBuf) {
-    if COMMON_FILE_PATHS.set(CommonFilePaths { download_directory, local_app_data_dir }).is_err() {
-        // Already set, ignore.
+/// A structure that holds all the IO related stuff.
+#[derive(Clone)]
+pub struct IOContext {
+    network_io: Arc<dyn NetworkIO>,
+    file_io: Arc<dyn FileIO>,
+    common_file_paths: Arc<CommonFilePaths>,
+}
+
+impl std::fmt::Debug for IOContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IOContext")
+            .field("common_file_paths", &self.common_file_paths)
+            .finish_non_exhaustive()
     }
 }
 
-/// Gets the common file paths.
-///
-/// Panics if `setup_common_file_paths` has not yet been called.
-pub fn get_common_file_paths() -> &'static CommonFilePaths {
-    #[allow(clippy::expect_used)]
-    COMMON_FILE_PATHS.get().expect("Common file paths not initialized")
+impl IOContext {
+    /// Creates a new `IOContext`.
+    pub fn new(
+        network_io: Arc<dyn NetworkIO>,
+        file_io: Arc<dyn FileIO>,
+        common_file_paths: Arc<CommonFilePaths>,
+    ) -> Self {
+        Self { network_io, file_io, common_file_paths }
+    }
+
+    /// Returns the network IO implementation.
+    pub fn network_io(&self) -> &Arc<dyn NetworkIO> {
+        &self.network_io
+    }
+
+    /// Returns the file IO implementation.
+    pub fn file_io(&self) -> &Arc<dyn FileIO> {
+        &self.file_io
+    }
+
+    /// Returns the common file paths.
+    pub fn common_file_paths(&self) -> &Arc<CommonFilePaths> {
+        &self.common_file_paths
+    }
+}
+
+impl Default for IOContext {
+    fn default() -> Self {
+        Self {
+            network_io: Arc::new(DefaultNetworkIO {}),
+            file_io: Arc::new(DefaultFileIO {}),
+            common_file_paths: Arc::new(CommonFilePaths::new(
+                PathBuf::from("/tmp"),
+                PathBuf::from("/tmp"),
+            )),
+        }
+    }
 }

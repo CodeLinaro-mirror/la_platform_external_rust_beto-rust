@@ -42,7 +42,15 @@ pub trait RawFdProvider: Send + Sync {
 }
 
 /// A default implementation using standard library `std::fs` calls.
+#[derive(Default)]
 pub struct DefaultRawFdProvider;
+
+impl DefaultRawFdProvider {
+    /// Creates a new `DefaultRawFdProvider` instance.
+    pub fn new() -> Self {
+        Self {}
+    }
+}
 
 #[async_trait::async_trait]
 impl RawFdProvider for DefaultRawFdProvider {

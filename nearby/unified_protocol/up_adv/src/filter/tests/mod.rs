@@ -14,25 +14,11 @@
 
 use crate::credential::book::CredentialBookBuilder;
 use crate::credential::matched::KeySeedMatchedCredential;
-use crate::extended::V1_ENCODING_UNENCRYPTED;
-use crate::filter::IdentityFilterType::Any;
-use crate::filter::{
-    FilterOptions, FilterResult, NoMatch, V0DataElementsFilter, V0Filter, V1Filter,
-};
-use crate::header::{VERSION_HEADER_V0_UNENCRYPTED, VERSION_HEADER_V1};
+use crate::filter::{FilterOptions, FixedFilter, IdentityFilterType, NoMatch};
 use crypto_provider_default::CryptoProviderImpl;
 
-mod actions_filter_tests;
-mod data_elements_filter_tests;
-mod v0_filter_tests;
-
 #[test]
-fn top_level_match_v0_adv() {
-    let v0_filter = V0Filter {
-        identity: Any,
-        data_elements: V0DataElementsFilter { contains_tx_power: None, actions_filter: None },
-    };
-
+fn test_fixed_filter_no_match_empty_book() {
     let empty_cred_book =
         CredentialBookBuilder::<KeySeedMatchedCredential>::build_cached_slice_book::<
             0,
@@ -40,71 +26,15 @@ fn top_level_match_v0_adv() {
             CryptoProviderImpl,
         >(&[], &[]);
 
-    let filter = FilterOptions::V0FilterOptions(v0_filter);
-    let result = filter.match_advertisement::<_, CryptoProviderImpl>(
-        &empty_cred_book,
-        &[
-            VERSION_HEADER_V0_UNENCRYPTED,
-            0x16,
-            0x00, // actions
-        ],
-    );
+    let filter = FilterOptions::Fixed(FixedFilter::new(IdentityFilterType::Any));
 
-    assert_eq!(Ok(FilterResult::Public), result);
-}
+    // Header 0x02 (V0, Encrypted Fixed Format) + 23 bytes of dummy payload (starts with 0 hint)
+    let mut adv = [0u8; 24];
+    adv[0] = 0x02; // Header
+    adv[1] = 0x00; // Identity hint (must be 0)
+                   // rest can be 0
 
-#[test]
-fn top_level_match_v0_adv_either() {
-    let v0_filter = V0Filter {
-        identity: Any,
-        data_elements: V0DataElementsFilter { contains_tx_power: None, actions_filter: None },
-    };
-
-    let empty_cred_book =
-        CredentialBookBuilder::<KeySeedMatchedCredential>::build_cached_slice_book::<
-            0,
-            0,
-            CryptoProviderImpl,
-        >(&[], &[]);
-
-    let filter = FilterOptions::Either(v0_filter, V1Filter {});
-    let result = filter.match_advertisement::<_, CryptoProviderImpl>(
-        &empty_cred_book,
-        &[
-            VERSION_HEADER_V0_UNENCRYPTED,
-            0x16,
-            0x00, // actions
-        ],
-    );
-
-    assert_eq!(Ok(FilterResult::Public), result);
-}
-
-#[test]
-fn top_level_no_match_v0_adv() {
-    let v0_filter = V0Filter {
-        identity: Any,
-        data_elements: V0DataElementsFilter { contains_tx_power: None, actions_filter: None },
-    };
-
-    let empty_cred_book =
-        CredentialBookBuilder::<KeySeedMatchedCredential>::build_cached_slice_book::<
-            0,
-            0,
-            CryptoProviderImpl,
-        >(&[], &[]);
-
-    let filter = FilterOptions::V0FilterOptions(v0_filter);
-    let result = filter.match_advertisement::<_, CryptoProviderImpl>(
-        &empty_cred_book,
-        &[
-            VERSION_HEADER_V1,
-            0x03, // Section Header
-            V1_ENCODING_UNENCRYPTED.byte_value(),
-            0x13,
-            0x03, // Length 1 Tx Power DE with value 3
-        ],
-    );
+    let result = filter.match_advertisement::<_, CryptoProviderImpl>(&empty_cred_book, &adv);
 
     assert_eq!(Err(NoMatch), result);
 }

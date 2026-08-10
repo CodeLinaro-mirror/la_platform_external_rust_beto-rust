@@ -16,17 +16,17 @@
 //
 
 use crate::api::{ServiceId, VisibilityScope};
-use crate::broadcast;
-use crate::broadcast::wakeup_scan::WakeupScanState;
 use crate::discovery::wakeup::WakeupAdv;
 use crate::medium::{
     BroadcastMediumRequest, BroadcastPriority, ConnectionServerId, ConnectionServerInfo,
     ConnectionServerType, MediumManager,
 };
-use crate::service_registration::{BroadcastEngineV2, ServiceInfo};
+use crate::service_registration;
+use crate::service_registration::wakeup_scan::WakeupScanState;
+use crate::service_registration::{BroadcastEngine, ServiceInfo, TemporaryCredentialInfo};
 use crate::system_state::{ScreenState, SystemStateProvider};
 use async_trait::async_trait;
-use identity_codec::api_v2::CodecV2;
+use identity_codec::api::Codec;
 use log::{info, warn};
 use rand::Rng;
 use std::collections::HashMap;
@@ -36,7 +36,7 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
-const INSTANT_ON_LOST_PERIOD_MS: u64 = 3000;
+pub(super) const INSTANT_ON_LOST_PERIOD_MS: u64 = 3000;
 const INSTANT_ON_LOST_CHANNEL_SIZE: usize = 40;
 const SESSION_ID_ROTATION_INTERVAL_MIN_SECONDS: u64 = 12 * 60;
 const SESSION_ID_ROTATION_INTERVAL_MAX_SECONDS: u64 = 15 * 60;
@@ -59,47 +59,61 @@ pub(crate) enum EngineActionV2 {
 #[cfg_attr(test, mockall::automock)]
 #[allow(dead_code)]
 pub(crate) trait BroadcastEngineStateManager: Send + Sync {
-    /// Sets or updates the set of registered services.
-    fn update_requests(
+    /// Sets or updates the set of registered services and active temporary credentials.
+    fn update_broadcast_requests(
         &mut self,
         requests: HashMap<VisibilityScope, Vec<ServiceInfo>>,
-    ) -> broadcast::Result<Option<EngineActionV2>>;
+        temp_credentials: HashMap<ServiceId, TemporaryCredentialInfo>,
+    ) -> service_registration::Result<Option<EngineActionV2>>;
 
     /// Sets or updates the set of wakeup advertisements.
     fn update_wakeup_adv(
         &mut self,
         requests: HashMap<ServiceId, VisibilityScope>,
-    ) -> broadcast::Result<Option<EngineActionV2>>;
+    ) -> service_registration::Result<Option<EngineActionV2>>;
 
     /// Called when the wakeup state changes.
     fn on_wake_up_state_changed(
         &mut self,
         state: WakeupScanState,
-    ) -> broadcast::Result<Option<EngineActionV2>>;
+    ) -> service_registration::Result<Option<EngineActionV2>>;
 
     /// Called when the screen state changes.
     fn on_screen_state_changed(
         &mut self,
         state: ScreenState,
-    ) -> broadcast::Result<Option<EngineActionV2>>;
+    ) -> service_registration::Result<Option<EngineActionV2>>;
 
     /// Called when the connection server information changes.
     fn on_server_info_changed(
         &mut self,
         server_info: HashMap<ConnectionServerId, ConnectionServerInfo>,
-    ) -> broadcast::Result<Option<EngineActionV2>>;
+    ) -> service_registration::Result<Option<EngineActionV2>>;
 
     /// Called when the local identity credentials have changed.
-    fn on_local_identity_changed(&mut self) -> broadcast::Result<Option<EngineActionV2>>;
+    fn on_local_identity_changed(&mut self)
+        -> service_registration::Result<Option<EngineActionV2>>;
 
     /// Called periodically to rotate the broadcast session ID.
-    fn on_rotate_session_id(&mut self) -> broadcast::Result<Option<EngineActionV2>>;
+    fn on_rotate_session_id(&mut self) -> service_registration::Result<Option<EngineActionV2>>;
 
     /// Stops an "instant on-lost" advertisement.
     fn on_stop_instant_on_lost_adv(
         &mut self,
         seq_num: u64,
-    ) -> broadcast::Result<Option<EngineActionV2>>;
+    ) -> service_registration::Result<Option<EngineActionV2>>;
+
+    /// Broadcasts a 7-byte migration session ID.
+    fn broadcast_migration_session_id(
+        &mut self,
+        session_id: [u8; 7],
+    ) -> service_registration::Result<(Option<u16>, Option<EngineActionV2>)>;
+
+    /// Stops a migration session ID broadcast.
+    fn stop_migration_session_id_broadcast(
+        &mut self,
+        session_id: [u8; 7],
+    ) -> service_registration::Result<Option<EngineActionV2>>;
 }
 
 /// The internal implementation of the `BroadcastEngineV2`.
@@ -136,13 +150,18 @@ impl<SM: BroadcastEngineStateManager> Drop for BroadcastEngineV2Impl<SM> {
 }
 
 #[async_trait]
-impl<SM: BroadcastEngineStateManager + 'static> BroadcastEngineV2 for BroadcastEngineV2Impl<SM> {
+impl<SM: BroadcastEngineStateManager + 'static> BroadcastEngine for BroadcastEngineV2Impl<SM> {
     async fn set_requests(
         &self,
         request: HashMap<VisibilityScope, Vec<ServiceInfo>>,
-    ) -> broadcast::Result<()> {
+        temp_credentials: HashMap<ServiceId, TemporaryCredentialInfo>,
+    ) -> service_registration::Result<()> {
         info!("BroadcastEngineV2: set_requests called");
-        self.inner.with_state_manager_and_execute(|sm| sm.update_requests(request)).await
+        self.inner
+            .with_state_manager_and_execute(|sm| {
+                sm.update_broadcast_requests(request, temp_credentials)
+            })
+            .await
     }
 
     async fn on_wake_up_state_changed(&self, state: WakeupScanState) {
@@ -152,6 +171,38 @@ impl<SM: BroadcastEngineStateManager + 'static> BroadcastEngineV2 for BroadcastE
         {
             warn!("Failed to update medium on wake up state change: {e}");
         }
+    }
+
+    async fn broadcast_migration_session_id(
+        &self,
+        session_id: [u8; 7],
+        duration: std::time::Duration,
+    ) -> service_registration::Result<Option<u16>> {
+        info!("BroadcastEngineV2: broadcast_migration_session_id called for duration {duration:?}");
+        let (psm, action) = {
+            #[allow(clippy::expect_used)]
+            let mut sm =
+                self.inner.state_manager.lock().expect("Broadcast StateManager lock poisoned");
+            sm.broadcast_migration_session_id(session_id)?
+        };
+        if let Some(action) = action {
+            self.inner.execute_action(action).await?;
+        }
+
+        let inner_clone = self.inner.clone();
+        drop(tokio::spawn(async move {
+            tokio::time::sleep(duration).await;
+            if let Err(e) = inner_clone
+                .with_state_manager_and_execute(|sm| {
+                    sm.stop_migration_session_id_broadcast(session_id)
+                })
+                .await
+            {
+                warn!("Failed to stop migration session ID broadcast: {e}");
+            }
+        }));
+
+        Ok(psm)
     }
 }
 
@@ -173,7 +224,7 @@ impl<SM: BroadcastEngineStateManager + 'static> BroadcastEngineV2Impl<SM> {
         state_manager: SM,
         medium_manager: Arc<dyn MediumManager>,
         system_state_provider: Arc<dyn SystemStateProvider>,
-        identity_codec: Arc<dyn CodecV2>,
+        identity_codec: Arc<dyn Codec>,
     ) -> Self {
         let (instant_on_lost_start_sender, instant_on_lost_start_receiver) =
             mpsc::channel(INSTANT_ON_LOST_CHANNEL_SIZE);
@@ -204,7 +255,7 @@ impl<SM: BroadcastEngineStateManager + 'static> BroadcastEngineV2Impl<SM> {
     }
 
     fn spawn_identity_change_subscriber(
-        identity_codec: Arc<dyn CodecV2>,
+        identity_codec: Arc<dyn Codec>,
         inner: Arc<EngineInnerV2<SM>>,
     ) -> JoinHandle<()> {
         tokio::spawn(async move {
@@ -292,15 +343,18 @@ impl<SM: BroadcastEngineStateManager + 'static> BroadcastEngineV2Impl<SM> {
 }
 
 impl<SM: BroadcastEngineStateManager + 'static> EngineInnerV2<SM> {
-    async fn with_state_manager_and_execute<F>(self: &Arc<Self>, f: F) -> broadcast::Result<()>
+    async fn with_state_manager_and_execute<F>(
+        self: &Arc<Self>,
+        f: F,
+    ) -> service_registration::Result<()>
     where
-        F: FnOnce(&mut SM) -> broadcast::Result<Option<EngineActionV2>>,
+        F: FnOnce(&mut SM) -> service_registration::Result<Option<EngineActionV2>>,
     {
         let action = {
-            f(
-                #[allow(clippy::expect_used)]
-                &mut self.state_manager.lock().expect("Broadcast StateManager lock poisoned"),
-            )?
+            #[allow(clippy::expect_used)]
+            let mut state_manager =
+                self.state_manager.lock().expect("Broadcast StateManager lock poisoned");
+            f(&mut state_manager)?
         };
         if let Some(action) = action {
             self.execute_action(action).await
@@ -309,7 +363,10 @@ impl<SM: BroadcastEngineStateManager + 'static> EngineInnerV2<SM> {
         }
     }
 
-    async fn execute_action(self: &Arc<Self>, action: EngineActionV2) -> broadcast::Result<()> {
+    async fn execute_action(
+        self: &Arc<Self>,
+        action: EngineActionV2,
+    ) -> service_registration::Result<()> {
         info!("BroadcastEngineV2: execute_action called with action: {action:?}");
         let _lock = self.medium_lock.lock().await;
         match action {
@@ -327,7 +384,7 @@ impl<SM: BroadcastEngineStateManager + 'static> EngineInnerV2<SM> {
         priority: BroadcastPriority,
         requests: Vec<BroadcastMediumRequest>,
         instant_on_lost_seq_num: Option<u64>,
-    ) -> broadcast::Result<()> {
+    ) -> service_registration::Result<()> {
         if let Some(seq_num) = instant_on_lost_seq_num {
             if self.instant_on_lost_start_sender.send(seq_num).await.is_err() {
                 warn!("Instant-on-lost-start receiver dropped, cannot start timer.");
@@ -337,24 +394,25 @@ impl<SM: BroadcastEngineStateManager + 'static> EngineInnerV2<SM> {
         self.medium_manager
             .update_broadcast(priority, requests)
             .await
-            .map_err(broadcast::BroadcastError::BroadcastMediumUpdateFailure)
+            .map_err(service_registration::ServiceRegistrationError::BroadcastMediumUpdateFailure)
     }
 
     async fn update_connection_servers(
         self: &Arc<Self>,
         server_config: HashMap<ConnectionServerId, ConnectionServerType>,
-    ) -> broadcast::Result<()> {
+    ) -> service_registration::Result<()> {
         let server_info = self
             .medium_manager
             .update_connection_server(server_config)
             .await
-            .map_err(broadcast::BroadcastError::ServerConfigFailure)?;
+            .map_err(service_registration::ServiceRegistrationError::ServerConfigFailure)?;
 
         if let Some(action) = {
             #[allow(clippy::expect_used)]
             let mut state_manager = self.state_manager.lock().expect("StateManager lock poisoned");
             state_manager.on_server_info_changed(server_info)
         }? {
+            info!("BroadcastEngineV2: executing action from on_server_info_changed: {action:?}");
             match action {
                 EngineActionV2::UpdateBroadcast { priority, requests, instant_on_lost_seq_num } => {
                     self.update_broadcast(priority, requests, instant_on_lost_seq_num).await?;

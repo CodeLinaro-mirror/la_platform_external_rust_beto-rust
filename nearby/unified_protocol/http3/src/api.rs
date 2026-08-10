@@ -20,8 +20,13 @@
 //
 //
 
-pub mod v1;
 pub mod v2;
+
+pub use unified_protocol_common::{
+    AuthError, AuthMode, AuthStatus, ClientAuthDelegate, ClientAuthOffers,
+    ClientConnectionAuthSession, PreSharedKey, PskIdentity, PublicKeyIdentities,
+    ServerAuthDecision, ServerAuthDelegate, ServerConnectionAuthSession, SubjectPublicKeyInfo,
+};
 
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -46,6 +51,11 @@ pub trait PacketSender: Send + Sync {
 pub trait PacketReceiver: Send + Sync {
     /// Receives data from the socket.
     async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)>;
+
+    /// Non-blocking receive from the socket, if supported.
+    fn try_recv_from(&self, _buf: &mut [u8]) -> std::io::Result<Option<(usize, SocketAddr)>> {
+        Ok(None)
+    }
 }
 
 #[async_trait]
@@ -59,6 +69,9 @@ impl PacketSender for Arc<dyn UdpSocket> {
 impl PacketReceiver for Arc<dyn UdpSocket> {
     async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
         self.as_ref().recv_from(buf).await
+    }
+    fn try_recv_from(&self, buf: &mut [u8]) -> std::io::Result<Option<(usize, SocketAddr)>> {
+        self.as_ref().try_recv_from(buf)
     }
 }
 
@@ -114,67 +127,6 @@ impl<R: AsyncRead + Unpin, F: FnMut(u64) + Unpin> AsyncRead for ProgressReader<R
         }
         poll
     }
-}
-
-/// The authentication mode for the HTTP/3 connection.
-pub use unified_protocol_common::AuthMode;
-
-/// Events reported from HTTP/3 server and client.
-#[derive(Debug)]
-pub enum Http3ConnectionEvent {
-    /// The QUIC connection is established.
-    OnConnected {
-        /// Information about the peer.
-        peer_info: PeerInfo,
-    },
-    /// A HTTP3 request is received.
-    ///
-    /// This is reported when the HTTP headers are received. If the request contains a body,
-    /// the `body_reader` field will be `Some`, and the caller should read from it to receive the data.
-    OnRequestReceived {
-        /// Information about the peer.
-        peer_info: PeerInfo,
-        /// The QUIC stream of the HTTP request sent from.
-        stream_id: u64,
-        /// The HTTP method.
-        method: Method,
-        /// The request URI.
-        uri: String,
-        /// The request headers.
-        headers: Headers,
-        /// The request body reader.
-        body_reader: Option<BodyReader>,
-    },
-    /// A HTTP3 response is received.
-    ///
-    /// This is reported when the HTTP headers are received. If the response contains a body,
-    /// the `body_reader` field will be `Some`, and the caller should read from it to receive the data.
-    OnResponseReceived {
-        /// Information about the peer.
-        peer_info: PeerInfo,
-        /// The QUIC stream of the HTTP response sent from.
-        stream_id: u64,
-        /// The HTTP status code.
-        status: u16,
-        /// The response headers.
-        headers: Headers,
-        /// The response body reader.
-        body_reader: Option<BodyReader>,
-    },
-    /// A control message is received.
-    OnControlMessageReceived {
-        /// Information about the peer.
-        peer_info: PeerInfo,
-        /// The message received.
-        message: Vec<u8>,
-    },
-    /// The QUIC connection is closed.
-    OnDisconnected {
-        /// Information about the peer.
-        peer_info: PeerInfo,
-        /// The reason for the disconnection, if available.
-        reason: Option<Vec<u8>>,
-    },
 }
 
 /// Information about the peer.
@@ -289,9 +241,6 @@ pub enum Http3Error {
     /// An I/O error occurred.
     #[error("IO Error")]
     IoError(#[from] std::io::Error),
-    /// An error occurred while sending an HTTP/3 event.
-    #[error("HTTP/3 event send error")]
-    Http3EventSendError(#[source] Box<tokio::sync::mpsc::error::SendError<Http3ConnectionEvent>>),
     /// The destination connection ID is invalid or missing.
     #[error("Invalid or missing Destination Connection ID")]
     InvalidConnectionID,
@@ -304,13 +253,13 @@ pub enum Http3Error {
     /// The connection failed.
     #[error("Connect error: {0}")]
     ConnectError(String),
+    /// Authentication failed during handshake.
+    #[error("Authentication failed: {0:?}")]
+    AuthenticationFailed(AuthError),
+    /// Path migration failed or timed out.
+    #[error("Path migration failed: {0}")]
+    PathMigrationFailed(String),
 }
 
 /// Connection ID type.
 pub type ConnectionID = Vec<u8>;
-
-impl From<tokio::sync::mpsc::error::SendError<Http3ConnectionEvent>> for Http3Error {
-    fn from(e: tokio::sync::mpsc::error::SendError<Http3ConnectionEvent>) -> Self {
-        Http3Error::Http3EventSendError(Box::new(e))
-    }
-}

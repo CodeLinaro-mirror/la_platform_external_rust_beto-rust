@@ -20,6 +20,7 @@
 //
 //
 
+mod cache_tests;
 mod engine_tests;
 mod instant_on_lost_tests;
 mod manager_tests;

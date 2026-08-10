@@ -13,9 +13,10 @@ async-trait.workspace = true
 credential_proto.workspace = true
 mockall.workspace = true
 unified_protocol_common.workspace = true
+log = { workspace = true, optional = true }
 
 [lints]
 workspace = true
 
 [features]
-test-utils = []
+test-utils = ["dep:log"]

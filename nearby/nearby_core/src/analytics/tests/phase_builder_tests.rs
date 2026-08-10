@@ -13,23 +13,14 @@
 // limitations under the License.
 
 use crate::analytics::phase_builder::{
-    AnalyticsPhaseBuilder, CommonPhaseAttributes, ConnectionErrorCode, PhaseId, ProtocolKey,
-    TransferDirection,
+    AnalyticsPhaseBuilder, CommonPhaseAttributes, ConnectionErrorCode, PhaseId, TransferDirection,
 };
 use crate::analytics::{ConnectionDirection, ConnectionKey, PayloadType};
+use crate::analytics::{PayloadId, ServiceId};
 use crate::discovery::DeviceUniqueId;
-use crate::{DeviceInfo, DiscoveryProtocol, PayloadId, ServiceId};
-use core_analytics_proto::{
-    AnalyticsVisibilityScope, BroadcastSession, DeviceInfo as DeviceInfoProto,
-    DeviceType as DeviceTypeProto, DiscoverySession, PresenceClientLog, PresenceSession,
-    PresenceSessionType, RangingProcess,
-};
 use identity_manager::types::StableDeviceId;
 use log::error;
-use protobuf::Serialize;
-use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
-use unified_protocol_common::{FormFactor, VisibilityScope};
+use unified_protocol_common::VisibilityScope;
 
 #[test]
 fn test_connection_key_to_phase_id() -> Result<(), Box<dyn std::error::Error>> {
@@ -37,7 +28,7 @@ fn test_connection_key_to_phase_id() -> Result<(), Box<dyn std::error::Error>> {
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let service_id = ServiceId::from(123);
     let connection_key = ConnectionKey {
-        protocol: DiscoveryProtocol::Presence { service_id },
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id.clone(),
     };
@@ -47,7 +38,7 @@ fn test_connection_key_to_phase_id() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(
         phase_id,
         PhaseId::Connection {
-            key: ProtocolKey::Presence(service_id),
+            service_id,
             direction: ConnectionDirection::Incoming,
             device_unique_id: device_id
         }
@@ -57,89 +48,32 @@ fn test_connection_key_to_phase_id() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_new_discovery_phase() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let phase_id = PhaseId::Discovery { key: ProtocolKey::Presence(ServiceId::from(1)) };
+    let start_time = chrono::Utc::now();
+    let phase_id = PhaseId::Discovery { service_id: ServiceId::from(1) };
     let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
-    let expected_visibility_scope = AnalyticsVisibilityScope::VisibilityScopeEveryone;
+    let session_id = 11111;
+    let expect_common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: session_id,
+    };
+    let expected_visibility_scope = VisibilityScope::Everyone;
 
     let result = AnalyticsPhaseBuilder::new_discovery_phase(
         phase_id,
         start_time,
         flow_id,
         expected_visibility_scope,
+        session_id,
     );
 
     match result {
-        AnalyticsPhaseBuilder::Discovery { common, ranging_process, visibility_scope } => {
+        AnalyticsPhaseBuilder::Discovery { common, visibility_scope, .. } => {
             assert_eq!(common, expect_common, "common attr mismatch");
-            assert_eq!(ranging_process.len(), 0, "RangingProcess mismatch");
             assert_eq!(visibility_scope, expected_visibility_scope, "visibility_scope mismatch");
-        }
-        _ => {
-            error!("AnalyticsPhaseBuilder type didn't match, expect a Discovery phase builder but got non discovery phase builder.");
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn test_add_device_info() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let phase_id = PhaseId::Discovery { key: ProtocolKey::Presence(ServiceId::from(1)) };
-    let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
-    let mut builder = AnalyticsPhaseBuilder::Discovery {
-        common: expect_common.clone(),
-        ranging_process: HashMap::new(),
-        visibility_scope: AnalyticsVisibilityScope::VisibilityScopeEveryone,
-    };
-
-    builder.add_device_info(
-        123,
-        DeviceInfo::Presence {
-            name: "test".to_string(),
-            is_name_truncated: false,
-            image_url: None,
-            device_type: FormFactor::Phone,
-            data_elements: HashSet::new(),
-            visibility_scope: VisibilityScope::Everyone,
-        },
-        #[allow(clippy::expect_used)]
-        start_time
-            .checked_add(Duration::from_millis(5678))
-            .expect("time exceeded the Instant bound"),
-    );
-
-    match builder {
-        AnalyticsPhaseBuilder::Discovery { common, ranging_process, visibility_scope } => {
-            assert_eq!(common, expect_common, "common attr mismatch");
-            assert_eq!(ranging_process.len(), 1, "RangingProcess mismatch");
-            let process_proto = ranging_process.get(&123);
-            assert!(process_proto.is_some(), "Not found the device id in the map");
-            let process_proto = process_proto.ok_or("device id doesn't match")?;
-            assert_eq!(
-                process_proto.device_info().device_name_length(),
-                4,
-                "device name length mismatch"
-            );
-            assert_eq!(
-                process_proto.device_info().device_type(),
-                DeviceTypeProto::Phone,
-                "device type mismatch"
-            );
-            assert_eq!(
-                process_proto.device_info().latency_millis(),
-                5678,
-                "latency millis mismatch"
-            );
-            assert_eq!(
-                visibility_scope,
-                AnalyticsVisibilityScope::VisibilityScopeEveryone,
-                "visibility_scope mismatch"
-            );
+            assert_eq!(common.phase_id_int, session_id);
         }
         _ => {
             error!("AnalyticsPhaseBuilder type didn't match, expect a Discovery phase builder but got non discovery phase builder.");
@@ -150,49 +84,36 @@ fn test_add_device_info() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_finish_discovery_phase() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let end_time = Instant::now();
-    let phase_id = PhaseId::Discovery { key: ProtocolKey::Presence(ServiceId::from(1)) };
+    let start_time = chrono::Utc::now();
+    let end_time = chrono::Utc::now();
+    let phase_id = PhaseId::Discovery { service_id: ServiceId::from(1) };
     let flow_id = 12345;
-    let mut ranging_process_proto = RangingProcess::new();
-    let mut device_info_proto = DeviceInfoProto::new();
-    device_info_proto.set_device_name_length(345);
-    ranging_process_proto.set_device_info(device_info_proto);
+    let session_id = 11111;
     let mut builder = AnalyticsPhaseBuilder::Discovery {
         common: CommonPhaseAttributes {
             phase_id: phase_id.clone(),
             start_time,
             end_time: None,
             flow_id,
+            phase_id_int: session_id,
         },
-        ranging_process: HashMap::from([(123, ranging_process_proto)]),
-        visibility_scope: AnalyticsVisibilityScope::VisibilityScopeEveryone,
+        visibility_scope: VisibilityScope::Everyone,
+        first_device_found_reported: false,
+        discovered_devices: std::collections::HashSet::new(),
     };
     let expect_common = CommonPhaseAttributes {
         phase_id: phase_id.clone(),
         start_time,
         end_time: Some(end_time),
         flow_id,
+        phase_id_int: session_id,
     };
 
     builder.finish_discovery_phase(end_time);
     match builder {
-        AnalyticsPhaseBuilder::Discovery { common, ranging_process, visibility_scope } => {
+        AnalyticsPhaseBuilder::Discovery { common, visibility_scope, .. } => {
             assert_eq!(common, expect_common, "common attr mismatch");
-            assert_eq!(ranging_process.len(), 1, "RangingProcess mismatch");
-            let process_proto = ranging_process.get(&123);
-            assert!(process_proto.is_some(), "Not found the device id in the map");
-            let process_proto = process_proto.ok_or("device id doesn't match")?;
-            assert_eq!(
-                process_proto.device_info().device_name_length(),
-                345,
-                "device name length mismatch"
-            );
-            assert_eq!(
-                visibility_scope,
-                AnalyticsVisibilityScope::VisibilityScopeEveryone,
-                "visibility_scope mismatch"
-            );
+            assert_eq!(visibility_scope, VisibilityScope::Everyone, "visibility_scope mismatch");
         }
         _ => {
             error!("AnalyticsPhaseBuilder type didn't match, expect a Discovery phase builder but got non discovery phase builder.");
@@ -202,19 +123,50 @@ fn test_finish_discovery_phase() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn test_new_broadcast_phase() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let phase_id = PhaseId::Broadcast { key: ProtocolKey::Presence(ServiceId::from(1)) };
+fn test_add_discovered_device() -> Result<(), Box<dyn std::error::Error>> {
+    let start_time = chrono::Utc::now();
+    let phase_id = PhaseId::Discovery { service_id: ServiceId::from(1) };
     let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
-    let expected_visibility_scope = AnalyticsVisibilityScope::VisibilityScopeEveryone;
+    let session_id = 11111;
+    let mut builder = AnalyticsPhaseBuilder::new_discovery_phase(
+        phase_id,
+        start_time,
+        flow_id,
+        VisibilityScope::Everyone,
+        session_id,
+    );
+
+    assert_eq!(builder.total_discovered_devices(), 0);
+    builder.add_discovered_device(100);
+    assert_eq!(builder.total_discovered_devices(), 1);
+    builder.add_discovered_device(100);
+    assert_eq!(builder.total_discovered_devices(), 1);
+    builder.add_discovered_device(200);
+    assert_eq!(builder.total_discovered_devices(), 2);
+    Ok(())
+}
+
+#[test]
+fn test_new_broadcast_phase() -> Result<(), Box<dyn std::error::Error>> {
+    let start_time = chrono::Utc::now();
+    let phase_id = PhaseId::Broadcast { service_id: ServiceId::from(1) };
+    let flow_id = 12345;
+    let session_id = 11111;
+    let expect_common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: session_id,
+    };
+    let expected_visibility_scope = VisibilityScope::Everyone;
 
     let result = AnalyticsPhaseBuilder::new_broadcast_phase(
         phase_id,
         start_time,
         flow_id,
         expected_visibility_scope,
+        session_id,
     );
 
     match result {
@@ -231,35 +183,34 @@ fn test_new_broadcast_phase() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_finish_broadcast_phase() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let end_time = Instant::now();
-    let phase_id = PhaseId::Broadcast { key: ProtocolKey::Presence(ServiceId::from(1)) };
+    let start_time = chrono::Utc::now();
+    let end_time = chrono::Utc::now();
+    let phase_id = PhaseId::Broadcast { service_id: ServiceId::from(1) };
     let flow_id = 12345;
+    let session_id = 11111;
     let mut builder = AnalyticsPhaseBuilder::Broadcast {
         common: CommonPhaseAttributes {
             phase_id: phase_id.clone(),
             start_time,
             end_time: None,
             flow_id,
+            phase_id_int: session_id,
         },
-        visibility_scope: AnalyticsVisibilityScope::VisibilityScopeEveryone,
+        visibility_scope: VisibilityScope::Everyone,
     };
     let expect_common = CommonPhaseAttributes {
         phase_id: phase_id.clone(),
         start_time,
         end_time: Some(end_time),
         flow_id,
+        phase_id_int: session_id,
     };
 
     builder.finish_broadcast_phase(end_time);
     match builder {
         AnalyticsPhaseBuilder::Broadcast { common, visibility_scope } => {
             assert_eq!(common, expect_common, "common attr mismatch");
-            assert_eq!(
-                visibility_scope,
-                AnalyticsVisibilityScope::VisibilityScopeEveryone,
-                "visibility_scope mismatch"
-            );
+            assert_eq!(visibility_scope, VisibilityScope::Everyone, "visibility_scope mismatch");
         }
         _ => {
             error!("AnalyticsPhaseBuilder type didn't match, expect a Broadcast phase builder but got non broadcast phase builder.");
@@ -270,19 +221,24 @@ fn test_finish_broadcast_phase() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_new_connection_phase() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
+    let start_time = chrono::Utc::now();
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let phase_id = PhaseId::Connection {
-        key: ProtocolKey::Presence(ServiceId::from(1)),
+        service_id: ServiceId::from(1),
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id.clone(),
     };
     let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
+    let expect_common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: 11111,
+    };
 
-    let result = AnalyticsPhaseBuilder::new_connection_phase(phase_id, start_time, flow_id);
+    let result = AnalyticsPhaseBuilder::new_connection_phase(phase_id, start_time, flow_id, 11111);
 
     match result {
         AnalyticsPhaseBuilder::Connection { common, connected_time, result, error_code } => {
@@ -300,17 +256,22 @@ fn test_new_connection_phase() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_set_connected_time() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
+    let start_time = chrono::Utc::now();
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let phase_id = PhaseId::Connection {
-        key: ProtocolKey::Presence(ServiceId::from(1)),
+        service_id: ServiceId::from(1),
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id.clone(),
     };
     let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
+    let expect_common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: 11111,
+    };
     let mut builder = AnalyticsPhaseBuilder::Connection {
         common: expect_common.clone(),
         connected_time: None,
@@ -318,7 +279,7 @@ fn test_set_connected_time() -> Result<(), Box<dyn std::error::Error>> {
         error_code: None,
     };
 
-    let expect_connected_time = Instant::now();
+    let expect_connected_time = chrono::Utc::now();
     builder.set_connected_time(expect_connected_time);
 
     match builder {
@@ -337,17 +298,22 @@ fn test_set_connected_time() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_finish_connection_phase_with_error() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
+    let start_time = chrono::Utc::now();
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let phase_id = PhaseId::Connection {
-        key: ProtocolKey::Presence(ServiceId::from(1)),
+        service_id: ServiceId::from(1),
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id.clone(),
     };
     let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
+    let expect_common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: 11111,
+    };
     let mut builder = AnalyticsPhaseBuilder::Connection {
         common: expect_common.clone(),
         connected_time: None,
@@ -373,19 +339,24 @@ fn test_finish_connection_phase_with_error() -> Result<(), Box<dyn std::error::E
 
 #[test]
 fn test_finish_connection_phase() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
+    let start_time = chrono::Utc::now();
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let phase_id = PhaseId::Connection {
-        key: ProtocolKey::Presence(ServiceId::from(1)),
+        service_id: ServiceId::from(1),
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id.clone(),
     };
     let flow_id = 12345;
-    let common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
+    let common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: 11111,
+    };
     let mut expect_common = common.clone();
-    let end_time = Instant::now();
+    let end_time = chrono::Utc::now();
     expect_common.end_time = Some(end_time);
     let mut builder = AnalyticsPhaseBuilder::Connection {
         common: expect_common.clone(),
@@ -412,19 +383,24 @@ fn test_finish_connection_phase() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_new_transfer_phase() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let start_time = chrono::Utc::now();
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let expect_connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
     let phase_id = PhaseId::Transfer { payload_id: PayloadId(123) };
     let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
+    let expect_common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: 11111,
+    };
 
     let result = AnalyticsPhaseBuilder::new_transfer_phase(
         phase_id,
@@ -433,6 +409,7 @@ fn test_new_transfer_phase() -> Result<(), Box<dyn std::error::Error>> {
         expect_connection_key.clone(),
         TransferDirection::Incoming,
         PayloadType::Bytes,
+        11111,
     );
 
     match result {
@@ -462,19 +439,24 @@ fn test_new_transfer_phase() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_set_queue_end_time_on_outgoing_and_success() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let start_time = chrono::Utc::now();
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let expect_connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
     let phase_id = PhaseId::Transfer { payload_id: PayloadId(123) };
     let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
+    let expect_common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: 11111,
+    };
     let mut builder = AnalyticsPhaseBuilder::Transfer {
         common: expect_common.clone(),
         connection_key: expect_connection_key.clone(),
@@ -485,7 +467,7 @@ fn test_set_queue_end_time_on_outgoing_and_success() -> Result<(), Box<dyn std::
         result: None,
     };
 
-    let expect_queue_end_time = Instant::now();
+    let expect_queue_end_time = chrono::Utc::now();
     builder.set_queue_end_time(expect_queue_end_time);
 
     match builder {
@@ -516,19 +498,24 @@ fn test_set_queue_end_time_on_outgoing_and_success() -> Result<(), Box<dyn std::
 #[test]
 fn test_set_queue_end_time_on_outgoing_twice_and_skip_second(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let start_time = chrono::Utc::now();
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let expect_connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
     let phase_id = PhaseId::Transfer { payload_id: PayloadId(123) };
     let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
+    let expect_common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: 11111,
+    };
     let mut builder = AnalyticsPhaseBuilder::Transfer {
         common: expect_common.clone(),
         connection_key: expect_connection_key.clone(),
@@ -539,9 +526,9 @@ fn test_set_queue_end_time_on_outgoing_twice_and_skip_second(
         result: None,
     };
 
-    let expect_queue_end_time = Instant::now();
+    let expect_queue_end_time = chrono::Utc::now();
     builder.set_queue_end_time(expect_queue_end_time);
-    builder.set_queue_end_time(expect_queue_end_time + Duration::from_millis(1000));
+    builder.set_queue_end_time(expect_queue_end_time + chrono::Duration::milliseconds(1000));
 
     match builder {
         AnalyticsPhaseBuilder::Transfer { queue_end_time, .. } => {
@@ -556,19 +543,24 @@ fn test_set_queue_end_time_on_outgoing_twice_and_skip_second(
 
 #[test]
 fn test_set_queue_end_time_on_incoming_and_skip() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let start_time = chrono::Utc::now();
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let expect_connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
     let phase_id = PhaseId::Transfer { payload_id: PayloadId(123) };
     let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
+    let expect_common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: 11111,
+    };
     let mut builder = AnalyticsPhaseBuilder::Transfer {
         common: expect_common.clone(),
         connection_key: expect_connection_key.clone(),
@@ -579,7 +571,7 @@ fn test_set_queue_end_time_on_incoming_and_skip() -> Result<(), Box<dyn std::err
         result: None,
     };
 
-    let expect_queue_end_time = Instant::now();
+    let expect_queue_end_time = chrono::Utc::now();
     builder.set_queue_end_time(expect_queue_end_time);
 
     match builder {
@@ -595,19 +587,24 @@ fn test_set_queue_end_time_on_incoming_and_skip() -> Result<(), Box<dyn std::err
 
 #[test]
 fn test_set_size() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let start_time = chrono::Utc::now();
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let expect_connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
     let phase_id = PhaseId::Transfer { payload_id: PayloadId(123) };
     let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
+    let expect_common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: 11111,
+    };
     let mut builder = AnalyticsPhaseBuilder::Transfer {
         common: expect_common.clone(),
         connection_key: expect_connection_key.clone(),
@@ -647,19 +644,24 @@ fn test_set_size() -> Result<(), Box<dyn std::error::Error>> {
 
 #[test]
 fn test_finish_transfer_phase_with_error() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let start_time = chrono::Utc::now();
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let expect_connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
     let phase_id = PhaseId::Transfer { payload_id: PayloadId(123) };
     let flow_id = 12345;
-    let expect_common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
+    let expect_common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: 11111,
+    };
     let mut builder = AnalyticsPhaseBuilder::Transfer {
         common: expect_common.clone(),
         connection_key: expect_connection_key.clone(),
@@ -699,20 +701,25 @@ fn test_finish_transfer_phase_with_error() -> Result<(), Box<dyn std::error::Err
 
 #[test]
 fn test_finish_transfer_phase() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let start_time = chrono::Utc::now();
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let expect_connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
     let phase_id = PhaseId::Transfer { payload_id: PayloadId(123) };
     let flow_id = 12345;
-    let common =
-        CommonPhaseAttributes { phase_id: phase_id.clone(), start_time, end_time: None, flow_id };
-    let expect_end_time = Instant::now();
+    let common = CommonPhaseAttributes {
+        phase_id: phase_id.clone(),
+        start_time,
+        end_time: None,
+        flow_id,
+        phase_id_int: 11111,
+    };
+    let expect_end_time = chrono::Utc::now();
     let mut expect_common = common.clone();
     expect_common.end_time = Some(expect_end_time);
     let mut builder = AnalyticsPhaseBuilder::Transfer {
@@ -749,71 +756,5 @@ fn test_finish_transfer_phase() -> Result<(), Box<dyn std::error::Error>> {
             error!("AnalyticsPhaseBuilder type didn't match, expect a Transfer phase builder but got non transfer phase builder.");
         }
     }
-    Ok(())
-}
-
-#[test]
-fn test_into_clearcut_event_discovery() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let end_time = start_time + Duration::from_millis(100);
-    let phase_id = PhaseId::Broadcast { key: ProtocolKey::Presence(ServiceId::from(1)) };
-    let flow_id = 12345;
-    let builder = AnalyticsPhaseBuilder::Discovery {
-        common: CommonPhaseAttributes { phase_id, start_time, end_time: Some(end_time), flow_id },
-        ranging_process: HashMap::new(),
-        visibility_scope: AnalyticsVisibilityScope::VisibilityScopeEveryone,
-    };
-
-    let result_log: PresenceClientLog = builder.into();
-
-    let mut expect_log_proto = PresenceClientLog::new();
-    expect_log_proto.set_session_type(PresenceSessionType::DiscoverySession);
-    let mut expect_discovery_session = DiscoverySession::new();
-    expect_discovery_session.set_duration_millis(100);
-    expect_discovery_session
-        .visibility_scope_mut()
-        .push(AnalyticsVisibilityScope::VisibilityScopeEveryone);
-    let mut expect_session = PresenceSession::new();
-    expect_session.set_discovery_session(expect_discovery_session);
-    expect_log_proto.set_session(expect_session);
-
-    assert_eq!(
-        result_log.serialize().unwrap_or_default(),
-        expect_log_proto.serialize().unwrap_or_default()
-    );
-    Ok(())
-}
-
-#[test]
-fn test_into_clearcut_event_broadcast() -> Result<(), Box<dyn std::error::Error>> {
-    let start_time = Instant::now();
-    let end_time = start_time + Duration::from_millis(100);
-    let flow_id = 12345;
-    let builder = AnalyticsPhaseBuilder::Broadcast {
-        common: CommonPhaseAttributes {
-            phase_id: PhaseId::Broadcast { key: ProtocolKey::Presence(ServiceId::from(1)) },
-            start_time,
-            end_time: Some(end_time),
-            flow_id,
-        },
-        visibility_scope: AnalyticsVisibilityScope::VisibilityScopeEveryone,
-    };
-
-    let result_log: PresenceClientLog = builder.into();
-
-    let mut expect_log_proto = PresenceClientLog::new();
-    expect_log_proto.set_session_type(PresenceSessionType::BroadcastSession);
-    let mut expect_broadcast_session = BroadcastSession::new();
-    expect_broadcast_session.set_duration_millis(100);
-    expect_broadcast_session
-        .set_visibility_scope(AnalyticsVisibilityScope::VisibilityScopeEveryone);
-    let mut expect_session = PresenceSession::new();
-    expect_session.set_broadcast_session(expect_broadcast_session);
-    expect_log_proto.set_session(expect_session);
-
-    assert_eq!(
-        result_log.serialize().unwrap_or_default(),
-        expect_log_proto.serialize().unwrap_or_default()
-    );
     Ok(())
 }

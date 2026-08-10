@@ -67,6 +67,7 @@ async fn on_discovery() {
     let scan_filter = ScanFilter {
         uuid: TypedBleUuid { uuid: PRESENCE_UUID, uuid_type: BleUuidType::ServiceDataUuid },
         allow_extended_adv: true,
+        ..ScanFilter::default()
     };
     let request = ScanRequest { scan_filter, scan_priority: ScanPriority::Passive };
     fake_ble.set_expected_request(request);

@@ -25,4 +25,3 @@ pub mod android;
 
 #[cfg(all(target_os = "android", feature = "jni"))]
 pub mod android_jni;
-

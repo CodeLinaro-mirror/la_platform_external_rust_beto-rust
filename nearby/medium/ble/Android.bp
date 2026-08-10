@@ -40,6 +40,7 @@ rust_library_rlib {
     features: [
         "std",
         "jni",
+        "soong",
     ],
     rustlibs: [
         "libcfg_if",
@@ -49,6 +50,7 @@ rust_library_rlib {
         "libtokio_stream",
         "libuuid",
         "libbitflags",
+        "libbase64_rust",
         "libjni_legacy",
         "libprotobuf_google",
         "libnearby_ble_ffi_rust_proto",

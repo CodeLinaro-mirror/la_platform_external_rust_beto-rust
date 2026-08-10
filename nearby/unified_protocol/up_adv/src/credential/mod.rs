@@ -23,10 +23,10 @@ use core::fmt::Debug;
 use crypto_provider::{aead::Aead, aes, CryptoProvider, FromCryptoRng};
 
 pub mod book;
+pub mod fixed;
 pub mod matched;
 pub mod source;
-pub mod v0;
-pub mod v1;
+pub mod standard;
 
 #[cfg(any(test, feature = "alloc"))]
 pub mod metadata;
@@ -66,7 +66,7 @@ pub(crate) mod protocol_version_seal {
     pub trait ProtocolVersionSeal: Clone {}
 }
 
-/// Marker trait for protocol versions (V0/V1)
+/// Marker trait for protocol versions (Fixed/Standard)
 /// and associated data about them.
 pub trait ProtocolVersion: protocol_version_seal::ProtocolVersionSeal {
     /// The discovery credential type for this protocol version, which
@@ -76,7 +76,7 @@ pub trait ProtocolVersion: protocol_version_seal::ProtocolVersionSeal {
     type DiscoveryCredential: DiscoveryMetadataCryptoMaterial<Self> + Clone;
 
     /// The native-length identity token for this protocol version
-    /// [i.e: if V0, a 14-byte identity token, or if V1, a 16-byte
+    /// [i.e: if Fixed, a 14-byte identity token, or if Standard, a 16-byte
     /// identity token.]
     type IdentityToken: Clone + AsRef<[u8]> + FromCryptoRng;
 
@@ -95,9 +95,9 @@ pub trait ProtocolVersion: protocol_version_seal::ProtocolVersionSeal {
 
 /// Trait for structures which provide cryptographic
 /// materials for discovery in a particular protocol version.
-/// See [`crate::credential::v0::V0DiscoveryCryptoMaterial`]
-/// and [`crate::credential::v1::V1DiscoveryCryptoMaterial`]
-/// for V0 and V1 specializations.
+/// See [`crate::credential::fixed::FixedDiscoveryCryptoMaterial`]
+/// and [`crate::credential::standard::DiscoveryCryptoMaterial`]
+/// for Fixed and Standard specializations.
 pub trait DiscoveryMetadataCryptoMaterial<V: ProtocolVersion> {
     /// Constructs or copies the metadata nonce used for decryption of associated credential
     /// metadata for the identity represented via this crypto material.

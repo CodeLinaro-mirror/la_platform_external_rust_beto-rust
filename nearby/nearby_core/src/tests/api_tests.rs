@@ -22,34 +22,39 @@
 
 use crate::api::{
     AttestationProfile, AuthenticationPolicy, DeviceInfo, DiscoveryConfig, HttpMethod, HttpRequest,
-    HttpResponse, LengthEncoding, PinComparison, RecvStream, SendStream, ServiceConfig, ServiceId,
-    SessionConfig, StatusCode, VisibilityScope,
+    HttpResponse, LengthEncoding, RecvStream, SendStream, ServiceConfig, ServiceId, SessionConfig,
+    StatusCode, VisibilityScope,
 };
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
-use crate::api::{CoapCode, CoapRequest, CoapResponse, CoapResponseCode};
+
 use tokio::io::{AsyncRead, AsyncWrite};
-use unified_protocol_common::FormFactor;
+use unified_protocol_common::DeviceType;
 
 #[test]
 fn test_authorization_policy_constructor() {
     let policy = AuthenticationPolicy::new(
+        true,
+        false,
         AttestationProfile::Secure,
-        PinComparison::FallbackAllowed { single_confirm_allowed: true },
+        vec!["app1".to_string()],
     );
 
+    assert!(policy.pin_compare_fallback_allowed());
+    assert!(!policy.one_way_credential_allowed());
     assert_eq!(policy.required_attestation_profile(), AttestationProfile::Secure);
-    assert_eq!(
-        policy.pin_comparison(),
-        PinComparison::FallbackAllowed { single_confirm_allowed: true }
-    );
+    assert_eq!(policy.required_attested_app_ids(), &["app1".to_string()]);
 }
 
 #[test]
 fn test_service_config() {
     let service_id = ServiceId::new(12345);
-    let policy = AuthenticationPolicy::new(AttestationProfile::Basic, PinComparison::NotAllowed);
-    let config =
-        ServiceConfig::new(service_id, VisibilityScope::Contacts, policy, true, Some(vec![1, 2]));
+    let policy = AuthenticationPolicy::default();
+    let config = ServiceConfig::new(
+        service_id,
+        VisibilityScope::Contacts,
+        policy.clone(),
+        true,
+        Some(vec![1, 2]),
+    );
 
     assert_eq!(config.service_id(), service_id);
     assert_eq!(config.visibility_scope(), VisibilityScope::Contacts);
@@ -65,21 +70,23 @@ fn test_device_getters() {
         "Test Device".to_string(),
         false,
         Some("https://example.com/image.png".to_string()),
-        FormFactor::Phone,
+        DeviceType::Phone,
+        VisibilityScope::Everyone,
     );
 
     assert_eq!(device.id(), 123);
     assert_eq!(device.name().raw_device_name(), "Test Device");
     assert!(!device.name().is_truncated());
     assert_eq!(device.profile_image_url(), Some("https://example.com/image.png"));
-    assert_eq!(device.form_factor(), FormFactor::Phone);
+    assert_eq!(device.form_factor(), DeviceType::Phone);
+    assert_eq!(device.visibility_scope(), VisibilityScope::Everyone);
 }
 
 #[test]
 fn test_session_config_new() {
     let metadata = vec![1, 2, 3];
-    let policy = AuthenticationPolicy::new(AttestationProfile::None, PinComparison::NotAllowed);
-    let config = SessionConfig::new(true, Some(metadata.clone()), Some(policy));
+    let policy = AuthenticationPolicy::default();
+    let config = SessionConfig::new(true, Some(metadata.clone()), Some(policy.clone()));
 
     assert!(config.expect_concurrent_sessions());
     assert_eq!(config.unsecured_metadata(), Some(metadata.as_slice()));
@@ -167,52 +174,6 @@ fn test_http_response_builder_defaults() {
 
     assert_eq!(response.status_code(), StatusCode::ok());
     assert!(response.body().is_none());
-}
-
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
-#[test]
-fn test_coap_code() {
-    assert_eq!(CoapCode::Get as i32, 1);
-    assert_eq!(CoapCode::Post as i32, 2);
-    assert_eq!(CoapCode::Put as i32, 3);
-    assert_eq!(CoapCode::Delete as i32, 4);
-}
-
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
-#[test]
-fn test_coap_response_code() {
-    assert_eq!(CoapResponseCode::Success as i32, 69);
-    assert_eq!(CoapResponseCode::BadRequest as i32, 128);
-    assert_eq!(CoapResponseCode::NotFound as i32, 132);
-}
-
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
-#[test]
-fn test_coap_request() {
-    let payload = vec![1, 2, 3];
-    let request = CoapRequest::new(CoapCode::Post, "/test", Some(payload.clone()));
-
-    assert_eq!(request.code(), CoapCode::Post);
-    assert_eq!(request.path(), "/test");
-    assert_eq!(request.payload(), Some(payload.as_slice()));
-}
-
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
-#[test]
-fn test_coap_response() {
-    let payload = vec![4, 5, 6];
-    let response = CoapResponse::new(CoapResponseCode::Success, Some(payload.clone()));
-
-    assert_eq!(response.code(), CoapResponseCode::Success);
-    assert_eq!(response.payload(), Some(payload.as_slice()));
-}
-
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
-#[test]
-fn test_coap_response_default() {
-    let response = CoapResponse::default();
-    assert_eq!(response.code(), CoapResponseCode::Success);
-    assert!(response.payload().is_none());
 }
 
 #[test]

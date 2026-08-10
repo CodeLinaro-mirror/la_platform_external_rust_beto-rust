@@ -17,14 +17,14 @@
 //
 
 use crate::api::VisibilityScope;
-use crate::broadcast::wakeup_scan::WakeupScanState;
 use crate::medium::MockMediumManager;
 use crate::service_registration::engine::{
     BroadcastEngineV2Impl, EngineActionV2, MockBroadcastEngineStateManager,
 };
-use crate::service_registration::{BroadcastEngineV2, ServiceInfo};
+use crate::service_registration::wakeup_scan::WakeupScanState;
+use crate::service_registration::{BroadcastEngine, ServiceInfo};
 use crate::system_state::{MockSystemStateProvider, ScreenState};
-use identity_codec::api_v2::MockCodecV2;
+use identity_codec::api::MockCodec;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -35,17 +35,13 @@ async fn test_set_requests() {
     let mut mock_sm = MockBroadcastEngineStateManager::new();
     let mock_medium = MockMediumManager::new();
     let mut mock_system_state = MockSystemStateProvider::new();
-    let mut mock_codec = MockCodecV2::new();
+    let mut mock_codec = MockCodec::new();
 
     let (_tx, rx) = watch::channel(ScreenState::Off);
     mock_system_state.expect_observe_screen_state().return_const(rx);
-    mock_codec.expect_broadcast_credentials_changed().returning(|| {
-        let (_tx, rx) = tokio::sync::oneshot::channel::<()>();
-        Box::pin(async move {
-            let _ = rx.await;
-            unreachable!()
-        })
-    });
+    mock_codec
+        .expect_broadcast_credentials_changed()
+        .returning(|| Box::pin(std::future::pending()));
 
     // Expect initial screen state call from spawn_screen_state_subscriber
     mock_sm
@@ -56,9 +52,9 @@ async fn test_set_requests() {
     let requests: HashMap<VisibilityScope, Vec<ServiceInfo>> = HashMap::new();
     let requests_clone = requests.clone();
     mock_sm
-        .expect_update_requests()
-        .with(mockall::predicate::eq(requests_clone))
-        .returning(|_| Ok(None))
+        .expect_update_broadcast_requests()
+        .with(mockall::predicate::eq(requests_clone), mockall::predicate::eq(HashMap::new()))
+        .returning(|_, _| Ok(None))
         .times(1);
 
     let engine = BroadcastEngineV2Impl::new(
@@ -68,7 +64,7 @@ async fn test_set_requests() {
         Arc::new(mock_codec),
     );
 
-    assert!(engine.set_requests(requests).await.is_ok());
+    assert!(engine.set_requests(requests, HashMap::new()).await.is_ok());
 }
 
 #[tokio::test(start_paused = true)]
@@ -76,17 +72,13 @@ async fn test_on_wake_up_state_changed() {
     let mut mock_sm = MockBroadcastEngineStateManager::new();
     let mock_medium = MockMediumManager::new();
     let mut mock_system_state = MockSystemStateProvider::new();
-    let mut mock_codec = MockCodecV2::new();
+    let mut mock_codec = MockCodec::new();
 
     let (_tx, rx) = watch::channel(ScreenState::Off);
     mock_system_state.expect_observe_screen_state().return_const(rx);
-    mock_codec.expect_broadcast_credentials_changed().returning(|| {
-        let (_tx, rx) = tokio::sync::oneshot::channel::<()>();
-        Box::pin(async move {
-            let _ = rx.await;
-            unreachable!()
-        })
-    });
+    mock_codec
+        .expect_broadcast_credentials_changed()
+        .returning(|| Box::pin(std::future::pending()));
 
     mock_sm.expect_on_screen_state_changed().returning(|_| Ok(None));
 
@@ -113,17 +105,13 @@ async fn test_screen_state_change_triggers_sm() {
     let mut mock_sm = MockBroadcastEngineStateManager::new();
     let mock_medium = MockMediumManager::new();
     let mut mock_system_state = MockSystemStateProvider::new();
-    let mut mock_codec = MockCodecV2::new();
+    let mut mock_codec = MockCodec::new();
 
     let (tx, rx) = watch::channel(ScreenState::Off);
     mock_system_state.expect_observe_screen_state().return_const(rx);
-    mock_codec.expect_broadcast_credentials_changed().returning(|| {
-        let (_tx, rx) = tokio::sync::oneshot::channel::<()>();
-        Box::pin(async move {
-            let _ = rx.await;
-            unreachable!()
-        })
-    });
+    mock_codec
+        .expect_broadcast_credentials_changed()
+        .returning(|| Box::pin(std::future::pending()));
 
     // Initial call
     mock_sm
@@ -154,4 +142,113 @@ async fn test_screen_state_change_triggers_sm() {
 
     // Verify SM was called
     assert!(timeout(Duration::from_secs(1), notif_rx.recv()).await.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_broadcast_migration_session_id() {
+    let mut mock_sm = MockBroadcastEngineStateManager::new();
+    let mock_medium = MockMediumManager::new();
+    let mut mock_system_state = MockSystemStateProvider::new();
+    let mut mock_codec = MockCodec::new();
+
+    let (_tx, rx) = watch::channel(ScreenState::Off);
+    mock_system_state.expect_observe_screen_state().return_const(rx);
+    mock_codec
+        .expect_broadcast_credentials_changed()
+        .returning(|| Box::pin(std::future::pending()));
+
+    mock_sm.expect_on_screen_state_changed().returning(|_| Ok(None));
+
+    let session_id = [1, 2, 3, 4, 5, 6, 7];
+    mock_sm
+        .expect_broadcast_migration_session_id()
+        .with(mockall::predicate::eq(session_id))
+        .returning(|_| Ok((None, None)))
+        .times(1);
+
+    mock_sm
+        .expect_stop_migration_session_id_broadcast()
+        .with(mockall::predicate::eq(session_id))
+        .returning(|_| Ok(None))
+        .times(1);
+
+    let engine = BroadcastEngineV2Impl::new(
+        mock_sm,
+        Arc::new(mock_medium),
+        Arc::new(mock_system_state),
+        Arc::new(mock_codec),
+    );
+
+    assert!(engine
+        .broadcast_migration_session_id(session_id, Duration::from_secs(5))
+        .await
+        .is_ok());
+
+    tokio::time::sleep(Duration::from_secs(6)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_broadcast_multiple_migration_session_ids() {
+    let mut mock_sm = MockBroadcastEngineStateManager::new();
+    let mock_medium = MockMediumManager::new();
+    let mut mock_system_state = MockSystemStateProvider::new();
+    let mut mock_codec = MockCodec::new();
+
+    let (_tx, rx) = watch::channel(ScreenState::Off);
+    mock_system_state.expect_observe_screen_state().return_const(rx);
+    mock_codec
+        .expect_broadcast_credentials_changed()
+        .returning(|| Box::pin(std::future::pending()));
+
+    mock_sm.expect_on_screen_state_changed().returning(|_| Ok(None));
+
+    let session_id_1 = [1, 2, 3, 4, 5, 6, 7];
+    let session_id_2 = [7, 6, 5, 4, 3, 2, 1];
+
+    mock_sm
+        .expect_broadcast_migration_session_id()
+        .with(mockall::predicate::eq(session_id_1))
+        .returning(|_| Ok((None, None)))
+        .times(1);
+
+    mock_sm
+        .expect_broadcast_migration_session_id()
+        .with(mockall::predicate::eq(session_id_2))
+        .returning(|_| Ok((None, None)))
+        .times(1);
+
+    mock_sm
+        .expect_stop_migration_session_id_broadcast()
+        .with(mockall::predicate::eq(session_id_1))
+        .returning(|_| Ok(None))
+        .times(1);
+
+    mock_sm
+        .expect_stop_migration_session_id_broadcast()
+        .with(mockall::predicate::eq(session_id_2))
+        .returning(|_| Ok(None))
+        .times(1);
+
+    let engine = BroadcastEngineV2Impl::new(
+        mock_sm,
+        Arc::new(mock_medium),
+        Arc::new(mock_system_state),
+        Arc::new(mock_codec),
+    );
+
+    assert!(engine
+        .broadcast_migration_session_id(session_id_1, Duration::from_secs(5))
+        .await
+        .is_ok());
+
+    assert!(engine
+        .broadcast_migration_session_id(session_id_2, Duration::from_secs(10))
+        .await
+        .is_ok());
+
+    // Advance past session_id_1 timeout (5s) but before session_id_2 timeout (10s)
+    tokio::time::sleep(Duration::from_secs(6)).await;
+
+    // Advance past session_id_2 timeout
+    tokio::time::sleep(Duration::from_secs(5)).await;
 }

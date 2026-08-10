@@ -23,6 +23,10 @@
 /// Module to provide Wi-Fi Direct implementation.
 pub mod platform;
 
+/// Virtual Wi-Fi Direct simulation module.
+#[cfg(feature = "test-utils")]
+pub mod virtual_wfd;
+
 use async_trait::async_trait;
 use std::fmt::Debug;
 use std::net::IpAddr;
@@ -121,8 +125,14 @@ pub struct WifiDirectGroupCreateResult {
     /// The IP address of the group owner.
     pub owner_ip_addr: IpAddr,
 
+    /// The scope ID of the network interface.
+    pub scope_id: u16,
+
     /// Token identifying the group that was created.
     pub group_token: WifiDirectGroupToken,
+
+    /// The local device's technical name (used for name-based discovery), e.g., "DIRECT-ab-YourDeviceName".
+    pub local_device_name: Option<String>,
 }
 
 /// Information about an existing Wi-Fi Direct group
@@ -137,6 +147,9 @@ pub struct WifiDirectGroupJoinRequest {
 
     /// The frequency in MHz the group is operating on.
     pub frequency_mhz: u16,
+
+    /// The target device's advertised name (used when SSID/passphrase are empty)
+    pub target_device_name: Option<String>,
 }
 
 /// Network information retrieved on the client side.
@@ -145,8 +158,11 @@ pub struct WifiDirectClientNetworkInfo {
     /// Interface on which the P2P group is operating.
     pub interface_name: String,
 
-    /// IPv4 address of the P2P network interface.
+    /// IPv6 address of the P2P network interface.
     pub interface_ip_addr: IpAddr,
+
+    /// The scope ID of the network interface.
+    pub scope_id: u16,
 
     /// Token identifying the group that was joined.
     pub group_token: WifiDirectGroupToken,
@@ -186,8 +202,17 @@ pub fn get() -> Result<Arc<AsyncMutex<dyn WifiDirectMedium>>, WifiDirectError> {
                 .get()
                 .expect("W-Fi Direct FFI must be initialized on Android")
                 .clone())
+        } else if #[cfg(target_os = "windows")] {
+            // Gets the Wi-Fi Direct medium on Windows.
+            let medium = platform::windows::WIFI_DIRECT.get_or_init(|| {
+                Arc::new(AsyncMutex::new(platform::windows::WindowsWifiDirectMedium::new()))
+            });
+            Ok(medium.clone())
         } else {
             Err(WifiDirectError::NotAvailable)
         }
     }
 }
+
+/// The simulated scope ID for the Wi-Fi Direct network interface (`p2p0`).
+pub const VIRTUAL_WFD_SCOPE_ID: u16 = 32;

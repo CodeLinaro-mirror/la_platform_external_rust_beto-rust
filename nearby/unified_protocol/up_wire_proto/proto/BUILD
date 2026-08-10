@@ -24,7 +24,6 @@ proto_library(
     name = "up_wire_proto",
     srcs = [
         "control_frame.proto",
-        "up_signaling.proto",
     ],
     compatible_with = ["//buildenv/target:non_prod"],
     deps = [],
@@ -34,4 +33,19 @@ rust_proto_library(
     name = "up_wire_rust_proto",
     compatible_with = ["//buildenv/target:non_prod"],
     deps = [":up_wire_proto"],
+)
+
+proto_library(
+    name = "up_wire_v0_3_proto",
+    srcs = [
+        "control_frame_v0_3.proto",
+    ],
+    compatible_with = ["//buildenv/target:non_prod"],
+    deps = [],
+)
+
+rust_proto_library(
+    name = "up_wire_v0_3_rust_proto",
+    compatible_with = ["//buildenv/target:non_prod"],
+    deps = [":up_wire_v0_3_proto"],
 )

@@ -6,6 +6,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+unified_protocol_common = { workspace = true, optional = true }
+unified_protocol_common_virtual_network = { path = "../../unified_protocol/common/virtual_network", optional = true }
 thiserror.workspace = true
 tokio = {workspace = true}
 tokio-util.workspace = true
@@ -20,6 +22,7 @@ std = ["tokio/full", "uniffi"]
 blaze = ["tokio/full", "uniffi"]
 jni = ["dep:jni"]
 uniffi = ["dep:uniffi"]
+"test-utils" = ["unified_protocol_common", "dep:unified_protocol_common_virtual_network"]
 
 [lints]
 workspace = true

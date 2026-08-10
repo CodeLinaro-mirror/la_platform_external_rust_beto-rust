@@ -11,20 +11,21 @@ anyhow.workspace = true
 common.workspace = true
 unified_protocol_common.workspace = true
 identity_provider.workspace = true
-identity_manager.workspace = true
+identity_manager = { workspace = true, default-features = false }
 storage.workspace = true
+keystore = { workspace = true }
 http3 = { path = "../unified_protocol/http3" }
-identity_codec.workspace = true
+identity_codec = { workspace = true, default-features = false }
 tokio = {workspace = true, features = ["full"]}
 tokio-util.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
 ble.workspace = true
 mdns.workspace = true
-ip_network.workspace = true
 wifi_direct.workspace = true
 wifi_aware.workspace = true
 wifi_utilities.workspace = true
+nearby_nfc.workspace = true
 log.workspace = true
 crypto_provider = { workspace = true, features = ["std", "alloc"] }
 crypto_provider_default = { workspace = true, default-features = false, features = ["std"] }
@@ -39,50 +40,45 @@ chrono = { workspace = true, features = ["std"] }
 tempfile = "3.10.1"
 rand.workspace = true
 hex.workspace = true
-up_coap = { version = "0.1.0", path = "../unified_protocol/up_coap" }
+up_adv.workspace = true
+serde_json = { workspace = true }
 
 [dev-dependencies]
+nearby_core_test_utils = { path = "test_utils" }
 futures.workspace = true
 mockall.workspace = true
 mockito = "1.7.0"
 env_logger.workspace = true
-identity_manager ={workspace = true, features = ["test-utils"]}
-identity_codec = { workspace = true, features = ["test-utils"] }
+identity_manager = { workspace = true, default-features = false, features = ["test-utils", "test-fake"] }
+identity_codec = { workspace = true, default-features = false, features = ["test-utils"] }
 identity_provider = { workspace = true, features = ["test-utils"] }
-
+storage = { workspace = true, features = ["test-fake"] }
 
 ble = {workspace = true, features = ["testing"]}
 crypto_provider_rustcrypto = { workspace = true, features = ["std"] }
 serial_test.workspace = true
 tokio = {workspace = true, features = ["full", "test-util"]}
-system_features = { path = "../unified_protocol/system_features" }
+up_adv.workspace = true
 
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 uuid = { version = "1.11.0", features = ["v4"] }
 
 [features]
-default = ["encrypted_identity", "session_v1", "rustcrypto"]
+default = ["rustcrypto"]
 clearcut_analytics = ["dep:clearcut_logger", "dep:analytics_logger"]
 apple = []
-encrypted_identity = ["identity_codec/encrypted_identity"]
 blaze = []
 soong = []
-testing = ["test-util"]
-test-util = ["mockall", "identity_codec/test-utils", "identity_manager/test-utils", "testing"]
-session_v1 = []
-session_v2 = []
+test-utils = ["mockall", "identity_codec/test-utils", "identity_manager/test-utils", "identity_manager/test-fake", "identity_provider/test-utils", "storage/test-fake"]
 rustcrypto = ["crypto_provider_default/rustcrypto"]
 boringssl = ["crypto_provider_default/boringssl"]
+v0_3 = []
+
 
 [lints]
 workspace = true
 
 [[test]]
-name = "one_to_many_tests"
-required-features = ["test-util"]
-
-[[test]]
-name = "v2_integration_test"
-path = "tests/v2_integration_tests.rs"
-required-features = ["testing"]
+name = "integration_tests"
+path = "tests/integration_tests.rs"

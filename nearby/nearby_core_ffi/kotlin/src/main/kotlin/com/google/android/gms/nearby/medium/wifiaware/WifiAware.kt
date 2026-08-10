@@ -16,49 +16,65 @@
 package com.google.android.gms.nearby.medium.wifiaware
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
-import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwareConfigFfi
+import androidx.annotation.RequiresApi
+import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwareConnectionConfigFfi
+import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwareDiscoveredPeersCallback
 import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwareErrorFfi
 import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwareFfi
+import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwareIncomingConnectionsCallback
 import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwareNetworkInfoFfi
+import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwarePairingConfigFfi
 import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwarePeerFfi
+import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwarePublishConfigFfi
+import com.google.android.gms.nearby.medium.wifiaware.ffi.WifiAwareSubscribeConfigFfi
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** Core implementation of the Wi-Fi Aware FFI interface. */
 class CoreWifiAware(private val platformWifiAware: PlatformWifiAware) : WifiAwareFfi {
 
-  override suspend fun `startPublishing`(config: WifiAwareConfigFfi) {
-    Log.i(TAG, "Request: startPublishing service: ${config.serviceId}")
+  private val scope = CoroutineScope(Dispatchers.Default)
+  private val publishJobs = ConcurrentHashMap<String, Job>()
+  private val subscribeJobs = ConcurrentHashMap<String, Job>()
+
+  override suspend fun `startPublishing`(
+    config: WifiAwarePublishConfigFfi,
+    callback: WifiAwareIncomingConnectionsCallback,
+  ) {
+    Log.i(TAG, "Request: startPublishing service: ${config.serviceName}")
     try {
+      publishJobs.remove(config.serviceName)?.cancel()
       platformWifiAware.startPublishing(config.toDomain())
+      val job = scope.launch {
+        platformWifiAware.incomingConnections().collect { phId ->
+          callback.onIncomingConnection(phId)
+        }
+      }
+      publishJobs[config.serviceName] = job
     } catch (e: Exception) {
       throw WifiAwareErrorFfi.OperationFailed()
     }
   }
 
-  override suspend fun `stopPublishing`() {
-    Log.i(TAG, "Request: stopPublishing")
+  override suspend fun `stopPublishing`(serviceName: String) {
+    Log.i(TAG, "Request: stopPublishing for $serviceName")
     try {
-      platformWifiAware.stopPublishing()
+      publishJobs.remove(serviceName)?.cancel()
+      platformWifiAware.stopPublishing(serviceName)
     } catch (e: Exception) {
       throw WifiAwareErrorFfi.OperationFailed()
     }
   }
 
-  override suspend fun `startAcceptingConnections`(
-    config: WifiAwareConfigFfi
-  ): WifiAwareNetworkInfoFfi {
-    Log.i(TAG, "Request: startAcceptingConnections")
+  override suspend fun `acceptConnection`(peerHandleId: Long): WifiAwareNetworkInfoFfi {
+    Log.i(TAG, "Request: acceptConnection for $peerHandleId")
     try {
-      return platformWifiAware.startAcceptingConnections(config.toDomain()).toFfi()
-    } catch (e: Exception) {
-      throw WifiAwareErrorFfi.OperationFailed()
-    }
-  }
-
-  override suspend fun `establishNanDataPath`(config: WifiAwareConfigFfi): WifiAwareNetworkInfoFfi {
-    Log.i(TAG, "Request: establishNanDataPath")
-    try {
-      return platformWifiAware.establishNanDataPath(config.toDomain()).toFfi()
+      return platformWifiAware.establishNanDataPath(peerHandleId).toFfi()
     } catch (e: Exception) {
       throw WifiAwareErrorFfi.OperationFailed()
     }
@@ -66,26 +82,31 @@ class CoreWifiAware(private val platformWifiAware: PlatformWifiAware) : WifiAwar
 
   override suspend fun `stopAcceptingConnections`() {
     Log.i(TAG, "Request: stopAcceptingConnections")
+  }
+
+  override suspend fun `startSubscribing`(
+    config: WifiAwareSubscribeConfigFfi,
+    callback: WifiAwareDiscoveredPeersCallback,
+  ) {
+    Log.i(TAG, "Request: startSubscribing service: ${config.serviceName}")
     try {
-      platformWifiAware.stopAcceptingConnections()
+      subscribeJobs.remove(config.serviceName)?.cancel()
+      val job = scope.launch {
+        platformWifiAware.discoverPeers(config.toDomain()).collect { peer ->
+          callback.onPeerDiscovered(peer.toFfi())
+        }
+      }
+      subscribeJobs[config.serviceName] = job
     } catch (e: Exception) {
       throw WifiAwareErrorFfi.OperationFailed()
     }
   }
 
-  override suspend fun `startSubscribing`(config: WifiAwareConfigFfi): WifiAwarePeerFfi {
-    Log.i(TAG, "Request: startSubscribing service: ${config.serviceId}")
+  override suspend fun `stopSubscribing`(serviceName: String) {
+    Log.i(TAG, "Request: stopSubscribing for $serviceName")
     try {
-      return platformWifiAware.startSubscribing(config.toDomain()).toFfi()
-    } catch (e: Exception) {
-      throw WifiAwareErrorFfi.OperationFailed()
-    }
-  }
-
-  override suspend fun `stopSubscribing`() {
-    Log.i(TAG, "Request: stopSubscribing")
-    try {
-      platformWifiAware.stopSubscribing()
+      subscribeJobs.remove(serviceName)?.cancel()
+      platformWifiAware.stopSubscribing(serviceName)
     } catch (e: Exception) {
       throw WifiAwareErrorFfi.OperationFailed()
     }
@@ -93,7 +114,7 @@ class CoreWifiAware(private val platformWifiAware: PlatformWifiAware) : WifiAwar
 
   override suspend fun `initiateConnection`(
     peer: WifiAwarePeerFfi,
-    config: WifiAwareConfigFfi,
+    config: WifiAwareConnectionConfigFfi,
   ): WifiAwareNetworkInfoFfi {
     Log.i(TAG, "Request: initiateConnection")
     try {
@@ -103,10 +124,10 @@ class CoreWifiAware(private val platformWifiAware: PlatformWifiAware) : WifiAwar
     }
   }
 
-  override suspend fun `stopConnection`() {
-    Log.i(TAG, "Request: stopConnection")
+  override suspend fun `stopConnection`(peerHandleId: Long) {
+    Log.i(TAG, "Request: stopConnection for peerHandleId=$peerHandleId")
     try {
-      platformWifiAware.stopConnection()
+      platformWifiAware.disconnectPeer(peerHandleId)
     } catch (e: Exception) {
       throw WifiAwareErrorFfi.OperationFailed()
     }
@@ -124,27 +145,50 @@ class CoreWifiAware(private val platformWifiAware: PlatformWifiAware) : WifiAwar
   companion object {
     internal const val TAG = "MEDIUM_WIFI_AWARE"
 
+    @RequiresApi(Build.VERSION_CODES.O)
     fun create(context: Context): CoreWifiAware? {
-      val platform = AndroidPlatformWifiAware.create(context) ?: return null
-      return CoreWifiAware(platform)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        val platform = AndroidPlatformWifiAware.create(context) ?: return null
+        return CoreWifiAware(platform)
+      }
+      return null
     }
   }
 }
 
 // Extension functions for mapping
-fun WifiAwareConfigFfi.toDomain(): WifiAwareConfig {
-  return WifiAwareConfig(
-    serviceId = this.serviceId,
+fun WifiAwarePairingConfigFfi.toDomain(): WifiAwarePairingConfig {
+  return WifiAwarePairingConfig(
+    isPairingEnabled = this.isPairingEnabled,
+    isPairingMatchFilterSupported = this.isPairingMatchFilterSupported,
+    peerDeviceAlias = this.peerDeviceAlias,
+  )
+}
+
+fun WifiAwarePublishConfigFfi.toDomain(): WifiAwarePublishConfig {
+  return WifiAwarePublishConfig(
     serviceName = this.serviceName,
     serviceInfo = this.serviceInfo,
+    port = this.port?.toInt(),
+    password = this.password,
+    pairingConfig = this.pairingConfig?.toDomain(),
+  )
+}
+
+fun WifiAwareSubscribeConfigFfi.toDomain(): WifiAwareSubscribeConfig {
+  return WifiAwareSubscribeConfig(serviceName = this.serviceName, serviceInfo = this.serviceInfo)
+}
+
+fun WifiAwareConnectionConfigFfi.toDomain(): WifiAwareConnectionConfig {
+  return WifiAwareConnectionConfig(
     password = this.password,
     port = this.port.toInt(),
+    pairingConfig = this.pairingConfig?.toDomain(),
   )
 }
 
 fun WifiAwarePeerFfi.toDomain(): WifiAwarePeer {
   return WifiAwarePeer(
-    serviceId = this.serviceId,
     serviceInfo = this.serviceInfo,
     port = this.port.toInt(),
     discoverySessionId = this.discoverySessionId,
@@ -155,7 +199,6 @@ fun WifiAwarePeerFfi.toDomain(): WifiAwarePeer {
 
 fun WifiAwarePeer.toFfi(): WifiAwarePeerFfi {
   return WifiAwarePeerFfi(
-    serviceId = this.serviceId,
     serviceInfo = this.serviceInfo,
     port = this.port.toUShort(),
     discoverySessionId = this.discoverySessionId,
@@ -170,5 +213,6 @@ fun WifiAwareNetworkInfo.toFfi(): WifiAwareNetworkInfoFfi {
     peerIpAddress = this.peerIpAddress,
     interfaceName = this.interfaceName,
     interfaceIndex = this.interfaceIndex.toUInt(),
+    port = this.port,
   )
 }

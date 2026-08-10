@@ -21,5 +21,4 @@
 //
 mod analytics_tests;
 mod api_tests;
-mod service_tests;
 mod service_v2_tests;

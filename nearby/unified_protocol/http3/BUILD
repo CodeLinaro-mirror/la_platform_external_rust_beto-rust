@@ -13,7 +13,7 @@
 # limitations under the License.
 
 load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
-load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test")
+load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 package(
     default_applicable_licenses = ["//third_party/beto_core:license"],
@@ -35,8 +35,13 @@ rust_library(
     ],
     deps = [
         "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
+        "//third_party/openssl:bssl_crypto",
         "//third_party/openssl:bssl_sys",
+        "//third_party/openssl:bssl_tls",
+        "//third_party/openssl:bssl_x509",
+        "//third_party/rust/base64/v0_22:base64",
         "//third_party/rust/log/v0_4:log",
+        "//third_party/rust/octets/v0_3:octets",
         "//third_party/rust/quiche/v0_24:quiche",
         "//third_party/rust/rand/v0_8:rand",
         "//third_party/rust/tempfile/v3:tempfile",
@@ -59,8 +64,14 @@ rust_test(
     ],
     deps = [
         "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
+        "//third_party/openssl:bssl_crypto",
         "//third_party/openssl:bssl_sys",
+        "//third_party/openssl:bssl_tls",
+        "//third_party/openssl:bssl_x509",
+        "//third_party/rust/base64/v0_22:base64",
+        "//third_party/rust/env_logger/v0_11:env_logger",
         "//third_party/rust/log/v0_4:log",
+        "//third_party/rust/octets/v0_3:octets",
         "//third_party/rust/quiche/v0_24:quiche",
         "//third_party/rust/rand/v0_8:rand",
         "//third_party/rust/tempfile/v3:tempfile",
@@ -77,5 +88,22 @@ check_dependencies(
         "manual",
         "noandroid",
         "notap",
+    ],
+)
+
+rust_binary(
+    name = "perf_harness",
+    srcs = ["src/perf_harness.rs"],
+    crate_features = [
+        "use_quiche_impl",
+        "blaze",
+    ],
+    edition = "2021",
+    proc_macro_deps = [
+        "//third_party/rust/async_trait/v0_1:async_trait",
+    ],
+    deps = [
+        ":http3",
+        "//third_party/rust/tokio/v1:tokio",
     ],
 )

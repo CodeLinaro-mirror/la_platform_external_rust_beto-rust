@@ -83,7 +83,7 @@ pub use value_variant::*;
 
 #[cfg(feature = "test-fake")]
 pub use database_storage::fake::FakeDatabaseStorage as PlatformDatabaseImpl;
-#[cfg(not(feature = "test-fake"))]
+#[cfg(all(not(feature = "test-fake"), feature = "sqlite"))]
 pub use database_storage::sqlite::SqliteStorage as PlatformDatabaseImpl;
 
 /// A platform agnostic representation of things that may have gone wrong while setting or getting a key.
@@ -180,13 +180,14 @@ pub fn get_store(path: PathBuf) -> impl PreferenceKeyValueStorage {
 }
 
 /// Retrieves an instance of the sqlite database storage.
+#[cfg(any(feature = "sqlite", feature = "test-fake"))]
 pub fn get_sqlite_database(path: PathBuf) -> Result<impl DatabaseStorage, StorageError> {
     #[cfg(feature = "test-fake")]
     {
         return Ok(fake_registry::get_fake_db_store(path));
     }
 
-    #[cfg(not(feature = "test-fake"))]
+    #[cfg(all(not(feature = "test-fake"), feature = "sqlite"))]
     {
         PlatformDatabaseImpl::new(path)
     }

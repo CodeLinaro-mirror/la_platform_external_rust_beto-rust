@@ -106,14 +106,20 @@ rust_library(
         "src/platform/fake.rs",
         "src/platform/mock.rs",
         "src/platform/tests.rs",
+        "src/platform/tests/virtual_ble_tests.rs",
+        "src/virtual_ble.rs",
     ] + glob([
         "src/api/*.rs",
+        "src/virtual_ble/*.rs",
         "tests/*.rs",
     ]) + select({
-        "//third_party/bazel_platforms/os:android": ["src/platform/android.rs"] + glob([
-            "src/platform/android/*.rs",
-            "src/platform/tests/*.rs",
-        ]),
+        "//third_party/bazel_platforms/os:android": ["src/platform/android.rs"] + glob(
+            [
+                "src/platform/android/*.rs",
+                "src/platform/tests/*.rs",
+            ],
+            exclude = ["src/platform/tests/virtual_ble_tests.rs"],
+        ),
         "//third_party/bazel_platforms/os:ios": ["src/platform/macos.rs"] + glob([
             "src/platform/macos/*.rs",
         ]),
@@ -128,7 +134,10 @@ rust_library(
     compile_data = [
         "Cargo.toml",
     ],
-    crate_features = ["testing"],
+    crate_features = [
+        "testing",
+        "test-utils",
+    ],
     proc_macro_deps = [
         "//third_party/rust/async_trait/v0_1:async_trait",
     ],
@@ -139,6 +148,7 @@ rust_library(
         "//third_party/beto_core/nearby/nearby_core_ffi:uniffi",
         "//third_party/rust/bitflags/v2:bitflags",
         "//third_party/rust/cfg_if/v1:cfg_if",
+        "//third_party/rust/crossbeam/v0_8:crossbeam",
         "//third_party/rust/log/v0_4:log",
         "//third_party/rust/mockall/v0_13:mockall",
         "//third_party/rust/rand/v0_8:rand",
@@ -187,14 +197,20 @@ rust_test(
         "src/platform/fake.rs",
         "src/platform/mock.rs",
         "src/platform/tests.rs",
+        "src/platform/tests/virtual_ble_tests.rs",
+        "src/virtual_ble.rs",
     ] + glob([
         "src/api/*.rs",
+        "src/virtual_ble/*.rs",
         "tests/*.rs",
     ]) + select({
-        "//third_party/bazel_platforms/os:android": ["src/platform/android.rs"] + glob([
-            "src/platform/android/*.rs",
-            "src/platform/tests/*.rs",
-        ]),
+        "//third_party/bazel_platforms/os:android": ["src/platform/android.rs"] + glob(
+            [
+                "src/platform/android/*.rs",
+                "src/platform/tests/*.rs",
+            ],
+            exclude = ["src/platform/tests/virtual_ble_tests.rs"],
+        ),
         "//third_party/bazel_platforms/os:ios": ["src/platform/macos.rs"] + glob([
             "src/platform/macos/*.rs",
         ]),
@@ -209,7 +225,10 @@ rust_test(
     compile_data = [
         "Cargo.toml",
     ],
-    crate_features = ["testing"],
+    crate_features = [
+        "testing",
+        "test-utils",
+    ],
     proc_macro_deps = [
         "//third_party/rust/async_trait/v0_1:async_trait",
     ],
@@ -217,6 +236,7 @@ rust_test(
         "//third_party/beto_core/nearby/nearby_core_ffi:uniffi",
         "//third_party/rust/bitflags/v2:bitflags",
         "//third_party/rust/cfg_if/v1:cfg_if",
+        "//third_party/rust/crossbeam/v0_8:crossbeam",
         "//third_party/rust/log/v0_4:log",
         "//third_party/rust/mockall/v0_13:mockall",
         "//third_party/rust/rand/v0_8:rand",

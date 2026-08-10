@@ -13,24 +13,24 @@
 // limitations under the License.
 
 use crate::analytics::flow_manager::{AnalyticsFlowManager, FlowKey};
-use crate::analytics::phase_builder::{PhaseId, ProtocolKey};
+use crate::analytics::phase_builder::PhaseId;
 use crate::analytics::ConnectionDirection;
+use crate::analytics::{PayloadId, ServiceId};
 use crate::discovery::DeviceUniqueId;
-use crate::{PayloadId, ServiceId};
 use identity_manager::types::StableDeviceId;
 
 #[test]
 fn test_phase_id_to_flow_key() -> Result<(), Box<dyn std::error::Error>> {
-    let phase_id_a = PhaseId::Broadcast { key: ProtocolKey::Presence(ServiceId::from(1)) };
-    let phase_id_b = PhaseId::Broadcast { key: ProtocolKey::Presence(ServiceId::from(9)) };
-    let phase_id_c = PhaseId::Discovery { key: ProtocolKey::Presence(ServiceId::from(1)) };
+    let phase_id_a = PhaseId::Broadcast { service_id: ServiceId::from(1) };
+    let phase_id_b = PhaseId::Broadcast { service_id: ServiceId::from(9) };
+    let phase_id_c = PhaseId::Discovery { service_id: ServiceId::from(1) };
     let phase_id_d = PhaseId::Connection {
-        key: ProtocolKey::Presence(ServiceId::from(1)),
+        service_id: ServiceId::from(1),
         direction: ConnectionDirection::Outgoing,
         device_unique_id: DeviceUniqueId::Stable(StableDeviceId::new(123u128.to_be_bytes())),
     };
     let phase_id_e = PhaseId::Connection {
-        key: ProtocolKey::Presence(ServiceId::from(1)),
+        service_id: ServiceId::from(1),
         direction: ConnectionDirection::Incoming,
         device_unique_id: DeviceUniqueId::Stable(StableDeviceId::new(123u128.to_be_bytes())),
     };
@@ -41,26 +41,11 @@ fn test_phase_id_to_flow_key() -> Result<(), Box<dyn std::error::Error>> {
     let flow_key_d: FlowKey = phase_id_d.into();
     let flow_key_e: FlowKey = phase_id_e.into();
 
-    assert_eq!(
-        flow_key_a,
-        FlowKey::BroadcastRole { key: ProtocolKey::Presence(ServiceId::from(1)) }
-    );
-    assert_eq!(
-        flow_key_b,
-        FlowKey::BroadcastRole { key: ProtocolKey::Presence(ServiceId::from(9)) }
-    );
-    assert_eq!(
-        flow_key_c,
-        FlowKey::DiscoveryRole { key: ProtocolKey::Presence(ServiceId::from(1)) }
-    );
-    assert_eq!(
-        flow_key_d,
-        FlowKey::DiscoveryRole { key: ProtocolKey::Presence(ServiceId::from(1)) }
-    );
-    assert_eq!(
-        flow_key_e,
-        FlowKey::BroadcastRole { key: ProtocolKey::Presence(ServiceId::from(1)) }
-    );
+    assert_eq!(flow_key_a, FlowKey::BroadcastRole { service_id: ServiceId::from(1) });
+    assert_eq!(flow_key_b, FlowKey::BroadcastRole { service_id: ServiceId::from(9) });
+    assert_eq!(flow_key_c, FlowKey::DiscoveryRole { service_id: ServiceId::from(1) });
+    assert_eq!(flow_key_d, FlowKey::DiscoveryRole { service_id: ServiceId::from(1) });
+    assert_eq!(flow_key_e, FlowKey::BroadcastRole { service_id: ServiceId::from(1) });
     Ok(())
 }
 
@@ -74,7 +59,7 @@ fn test_phase_transfer_to_flow_key_should_panic() {
 #[test]
 fn test_return_new_flow_id_for_same_broadcast_phase() -> Result<(), Box<dyn std::error::Error>> {
     let mut flow_manager = AnalyticsFlowManager::new();
-    let phase_id = PhaseId::Broadcast { key: ProtocolKey::Presence(ServiceId::from(1)) };
+    let phase_id = PhaseId::Broadcast { service_id: ServiceId::from(1) };
 
     let flow_id_a = flow_manager.get_flow_id(phase_id.clone());
     let flow_id_b = flow_manager.get_flow_id(phase_id);
@@ -86,7 +71,7 @@ fn test_return_new_flow_id_for_same_broadcast_phase() -> Result<(), Box<dyn std:
 #[test]
 fn test_return_new_flow_id_for_same_discovery_phase() -> Result<(), Box<dyn std::error::Error>> {
     let mut flow_manager = AnalyticsFlowManager::new();
-    let phase_id = PhaseId::Discovery { key: ProtocolKey::Presence(ServiceId::from(1)) };
+    let phase_id = PhaseId::Discovery { service_id: ServiceId::from(1) };
 
     let flow_id_a = flow_manager.get_flow_id(phase_id.clone());
     let flow_id_b = flow_manager.get_flow_id(phase_id);
@@ -99,8 +84,8 @@ fn test_return_new_flow_id_for_same_discovery_phase() -> Result<(), Box<dyn std:
 fn test_return_new_flow_id_for_broadcast_and_discovery_phase(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut flow_manager = AnalyticsFlowManager::new();
-    let phase_id_a = PhaseId::Broadcast { key: ProtocolKey::Presence(ServiceId::from(1)) };
-    let phase_id_b = PhaseId::Discovery { key: ProtocolKey::Presence(ServiceId::from(1)) };
+    let phase_id_a = PhaseId::Broadcast { service_id: ServiceId::from(1) };
+    let phase_id_b = PhaseId::Discovery { service_id: ServiceId::from(1) };
 
     let flow_id_a = flow_manager.get_flow_id(phase_id_a);
     let flow_id_b = flow_manager.get_flow_id(phase_id_b);
@@ -113,15 +98,15 @@ fn test_return_new_flow_id_for_broadcast_and_discovery_phase(
 fn test_return_same_flow_id_for_connection_phase_with_existing_flow(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut flow_manager = AnalyticsFlowManager::new();
-    let phase_id_a = PhaseId::Broadcast { key: ProtocolKey::Presence(ServiceId::from(1)) };
-    let phase_id_b = PhaseId::Discovery { key: ProtocolKey::Presence(ServiceId::from(1)) };
+    let phase_id_a = PhaseId::Broadcast { service_id: ServiceId::from(1) };
+    let phase_id_b = PhaseId::Discovery { service_id: ServiceId::from(1) };
     let phase_id_c = PhaseId::Connection {
-        key: ProtocolKey::Presence(ServiceId::from(1)),
+        service_id: ServiceId::from(1),
         direction: ConnectionDirection::Incoming,
         device_unique_id: DeviceUniqueId::Stable(StableDeviceId::new(123u128.to_be_bytes())),
     };
     let phase_id_d = PhaseId::Connection {
-        key: ProtocolKey::Presence(ServiceId::from(1)),
+        service_id: ServiceId::from(1),
         direction: ConnectionDirection::Outgoing,
         device_unique_id: DeviceUniqueId::Stable(StableDeviceId::new(123u128.to_be_bytes())),
     };
@@ -141,12 +126,12 @@ fn test_retrun_new_flow_id_for_connection_phase_wo_existing_flow(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut flow_manager = AnalyticsFlowManager::new();
     let phase_id_a = PhaseId::Connection {
-        key: ProtocolKey::Presence(ServiceId::from(1)),
+        service_id: ServiceId::from(1),
         direction: ConnectionDirection::Incoming,
         device_unique_id: DeviceUniqueId::Stable(StableDeviceId::new(123u128.to_be_bytes())),
     };
     let phase_id_b = PhaseId::Connection {
-        key: ProtocolKey::Presence(ServiceId::from(1)),
+        service_id: ServiceId::from(1),
         direction: ConnectionDirection::Outgoing,
         device_unique_id: DeviceUniqueId::Stable(StableDeviceId::new(123u128.to_be_bytes())),
     };

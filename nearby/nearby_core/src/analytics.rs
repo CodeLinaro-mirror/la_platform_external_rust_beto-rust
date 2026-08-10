@@ -35,10 +35,171 @@ use anyhow::anyhow;
 
 use self::{logger::AnalyticsLogger, service::AnalyticsService, telemetry_client::TelemetryClient};
 use crate::discovery::DeviceUniqueId;
-use crate::{
-    BroadcastProtocol, ConnectionFailureCause, DeviceInfo, DiscoveryProtocol, IncomingPayloadType,
-    PayloadContent, PayloadId,
-};
+pub type VisibilityScope = unified_protocol_common::VisibilityScope;
+pub type DeviceType = unified_protocol_common::DeviceType;
+pub type DeviceCapability = common::data_elements::DeviceCapability;
+pub type ServiceId = common::data_elements::ServiceId;
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum BroadcastProtocol {
+    Presence {
+        service_id: ServiceId,
+        data_elements: std::collections::HashSet<DataElement>,
+        visibility_scope: VisibilityScope,
+        device_capabilities: Option<std::collections::HashSet<DeviceCapability>>,
+    },
+}
+
+impl From<&BroadcastProtocol> for DiscoveryProtocol {
+    fn from(value: &BroadcastProtocol) -> Self {
+        match value {
+            BroadcastProtocol::Presence { service_id, .. } => {
+                DiscoveryProtocol::Presence { service_id: *service_id }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum DataElement {
+    TxPower(i8),
+    GoogleCastId([u8; 32]),
+    ContextSequenceNumber(u8),
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
+pub enum DiscoveryProtocol {
+    Presence { service_id: ServiceId },
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum DeviceInfo {
+    Presence {
+        name: String,
+        is_name_truncated: bool,
+        image_url: Option<String>,
+        device_type: DeviceType,
+        data_elements: std::collections::HashSet<DataElement>,
+        visibility_scope: VisibilityScope,
+    },
+    Legacy {
+        endpoint_info: Vec<u8>,
+    },
+}
+
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[allow(clippy::enum_variant_names)]
+pub enum ConnectionFailureCause {
+    MediumFailure,
+    BandWidthUpgradeFailure,
+    ProtocolFailure,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum IncomingPayloadType {
+    Bytes { total_bytes: usize },
+    Streaming,
+    File { offset: usize, file_name: String, parent_folder: Option<String>, size: usize },
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PayloadId(pub u64);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PayloadContent {
+    Bytes(Vec<u8>),
+    Streaming(Vec<u8>),
+    File(FilePayload),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FilePayload {
+    FromFd { fd: i32, size: usize, file_name: String, parent_folder: Option<String> },
+    FromPath { file_name: String, parent_folder: Option<String>, size: usize, offset: usize },
+}
+
+pub trait PinCodeValidator: Send + Sync + std::fmt::Debug {
+    fn pin_code(&self) -> &str;
+    fn accept(self: Box<Self>);
+    fn reject(self: Box<Self>, reason: Option<Vec<u8>>);
+}
+
+#[derive(Debug)]
+pub enum AuthenticationResult {
+    Private,
+    MutualAcquaintances,
+    Acquaintances { pin_code_validator: Box<dyn PinCodeValidator> },
+    Public { pin_code_validator: Box<dyn PinCodeValidator> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Payload {
+    id: PayloadId,
+    content: std::sync::Arc<PayloadContent>,
+    is_sensitive: bool,
+}
+
+impl Payload {
+    pub fn new(id: PayloadId, content: PayloadContent, is_sensitive: bool) -> Self {
+        Self { id, content: std::sync::Arc::new(content), is_sensitive }
+    }
+    pub fn id(&self) -> PayloadId {
+        self.id
+    }
+    pub fn content(&self) -> &PayloadContent {
+        &self.content
+    }
+    pub fn is_sensitive(&self) -> bool {
+        self.is_sensitive
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum OutgoingTransferState {
+    Queued,
+    Transferring { bytes_sent: usize },
+    TransferFailed,
+    TransferComplete,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum IncomingTransferState {
+    Transferring { bytes_received: usize },
+    TransferFailed,
+    PayloadReceived { payload: Payload },
+}
+
+#[derive(Debug)]
+pub enum ConnectionEvent {
+    Queued,
+    ConnectionFailed {
+        cause: ConnectionFailureCause,
+    },
+    ConnectionInit {
+        device_info: Option<DeviceInfo>,
+        auth_result: AuthenticationResult,
+        provider: Option<String>,
+        handshake_data: Option<Vec<u8>>,
+    },
+    Connected,
+    Rejected,
+    BandwidthUpgradeFailed,
+    BandwidthUpgraded {
+        peer_ip_address: Option<std::net::IpAddr>,
+    },
+    OutgoingTransfer {
+        payload_id: PayloadId,
+        state: OutgoingTransferState,
+    },
+    IncomingTransfer {
+        payload_id: PayloadId,
+        incoming_payload_type: IncomingPayloadType,
+        state: IncomingTransferState,
+    },
+    Disconnected {
+        reason: Option<Vec<u8>>,
+    },
+}
 use anyhow::Error;
 use log::{info, warn};
 use std::io;
@@ -47,9 +208,6 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
 use tempfile::TempDir;
-use unified_protocol_common::VisibilityScope;
-
-use core_analytics_proto::AnalyticsVisibilityScope;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum ConnectionDirection {
@@ -70,36 +228,64 @@ pub(crate) enum PayloadType {
     File,
 }
 
+// TODO: determine what's the key for connection because we support multiple sessions now.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(crate) struct ConnectionKey {
-    pub(crate) protocol: DiscoveryProtocol,
+    pub(crate) service_id: ServiceId,
     pub(crate) direction: ConnectionDirection,
     pub(crate) device_unique_id: DeviceUniqueId,
 }
 
 // Define all possible events.
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub(crate) enum DiscoveryErrorCode {
+    ExistingServiceId,
+    MediumError,
+    CodecError,
+    Unknown,
+}
+
+impl From<&crate::discovery::DiscoveryError> for DiscoveryErrorCode {
+    fn from(error: &crate::discovery::DiscoveryError) -> Self {
+        match error {
+            crate::discovery::DiscoveryError::ExistingServiceId { .. } => {
+                DiscoveryErrorCode::ExistingServiceId
+            }
+            crate::discovery::DiscoveryError::MediumRequestFailure(_) => {
+                DiscoveryErrorCode::MediumError
+            }
+            crate::discovery::DiscoveryError::IdentityCodec(_)
+            | crate::discovery::DiscoveryError::DecodingIdentityCodec(_) => {
+                DiscoveryErrorCode::CodecError
+            }
+            _ => DiscoveryErrorCode::Unknown,
+        }
+    }
+}
+
 // TODO: define event struct / enum after getting more into business logging logic. Current enum is just a placeholder.
 #[allow(clippy::enum_variant_names)]
 #[derive(Clone, Debug)]
 pub(crate) enum AnalyticsEvent {
     // Session events
     DiscoveryStarted {
-        protocol: DiscoveryProtocol,
+        service_id: ServiceId,
         visibility_scope: VisibilityScope,
     },
     OnDeviceDiscovered {
-        protocol: DiscoveryProtocol,
+        service_id: ServiceId,
         device_id: u64,
-        device_info: DeviceInfo,
+        medium: crate::medium::ScanMedium,
     },
     DiscoveryStopped {
-        protocol: DiscoveryProtocol,
+        service_id: ServiceId,
+        error: Option<DiscoveryErrorCode>,
     },
     BroadcastStarted {
-        protocol: BroadcastProtocol,
+        service_id: ServiceId,
     },
     BroadcastStopped {
-        protocol: BroadcastProtocol,
+        service_id: ServiceId,
     },
     ConnectionStarted {
         connection_key: ConnectionKey,
@@ -163,7 +349,7 @@ pub(crate) enum AnalyticsEvent {
 
     // Non-session events
     CredentialUpdateEvent {
-        identify_type: AnalyticsVisibilityScope,
+        identify_type: VisibilityScope,
     },
     // ... Add more events
 }

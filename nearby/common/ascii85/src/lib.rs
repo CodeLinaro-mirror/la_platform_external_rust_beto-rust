@@ -125,12 +125,15 @@ pub fn decode(input: &str) -> Result<Vec<u8>, String> {
         }
 
         if count == 5 {
-            let n = buf[0] * 52_200_625 // 85^4
-                + buf[1] * 614_125    // 85^3
-                + buf[2] * 7_225      // 85^2
-                + buf[3] * 85
-                + buf[4];
-            output.extend_from_slice(&n.to_be_bytes());
+            let n = (buf[0] as u64) * 52_200_625 // 85^4
+                + (buf[1] as u64) * 614_125    // 85^3
+                + (buf[2] as u64) * 7_225      // 85^2
+                + (buf[3] as u64) * 85
+                + (buf[4] as u64);
+            if n > u32::MAX as u64 {
+                return Err("Overflow".into());
+            }
+            output.extend_from_slice(&(n as u32).to_be_bytes());
         } else if count > 1 {
             let mut val = 0u32;
             for (i, &b_val) in buf.iter().enumerate() {
@@ -178,6 +181,10 @@ mod tests {
         assert_eq!(decode("@K").expect("Valid"), b"b");
         // Whitespace
         assert_eq!(decode(" @ K ").expect("Valid"), b"b");
+
+        // Overflow test cases
+        assert!(decode("<~uuuuu~>").is_err());
+        assert!(decode("<~s8W-#~>").is_err());
     }
 
     #[test]

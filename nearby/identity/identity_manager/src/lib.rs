@@ -26,58 +26,42 @@ pub mod types;
 
 // Internal crate modules:
 
-/// Protocol-specific binary fuse filter wrapper.
-#[cfg(feature = "blaze")]
-#[allow(dead_code)]
-pub(crate) mod fuse_filter;
-
 /// Implementation of Identity Manager with support for encrypted identity.
-#[cfg(feature = "encrypted_identity")]
 pub(crate) mod auth;
 /// Credential management module.
-#[cfg(feature = "encrypted_identity")]
 pub mod credentials;
 /// Storage implementations for Identity Manager.
 pub mod identity_storage;
-#[cfg(feature = "encrypted_identity")]
 pub(crate) mod manager_impl;
-/// Implementation of a public-only Identity Manager.
-#[cfg(not(feature = "encrypted_identity"))]
-pub(crate) mod public_manager_impl;
+
+#[allow(dead_code)]
+pub(crate) const IDENTITY_TAG: &str = "BETO_CORE_IDENTITY";
 
 use crate::errors::IdentityManagerError;
 use crypto_provider::CryptoProvider;
 
-/// Retrieves an instance of the store that supports a key-value abstraction.
-#[cfg(feature = "encrypted_identity")]
-pub fn get_identity_manager_with_default_storage<C>(
-) -> Result<impl api::IdentityManager + api::Authentication, IdentityManagerError>
-where
-    C: CryptoProvider + Sync + 'static,
-{
-    manager_impl::IdentityManagerImpl::<C>::new()
-}
-
 /// Retrieves an instance of the identity manager used for verifying and generating
-/// credentials, with injected storage dependencies.
-#[cfg(feature = "encrypted_identity")]
-pub fn get_identity_manager_with_storage<C, S, D>(
+/// credentials, with injected storage dependencies and keystore.
+pub fn get_identity_manager_with_storage<C, S, D, K>(
     preferences_storage: S,
     credentials_storage: D,
+    keystore: K,
 ) -> Result<impl api::IdentityManager + api::Authentication, IdentityManagerError>
 where
     C: CryptoProvider + Sync + 'static,
     S: storage::PreferenceKeyValueStorage + 'static,
     D: storage::DatabaseStorage + 'static,
+    K: keystore::KeyStore<C> + 'static,
 {
     manager_impl::IdentityManagerImpl::<C>::new_with_storage(
         preferences_storage,
         credentials_storage,
+        keystore,
     )
 }
 
 /// Retrieves an instance of the identity manager for testing with isolated in-memory storage.
-#[cfg(all(feature = "test-utils", feature = "encrypted_identity"))]
+#[cfg(feature = "test-utils")]
 pub fn get_identity_manager_for_test<C>(
 ) -> Result<impl api::IdentityManager + api::Authentication, IdentityManagerError>
 where
@@ -99,29 +83,11 @@ where
     let pref_storage = storage::get_store(pref_path);
     let db_storage = storage::get_sqlite_database(db_path)?;
 
-    get_identity_manager_with_storage::<C, _, _>(pref_storage, db_storage)
-}
-
-/// Retrieves an instance of the identity manager with a store that supports a key-value abstraction.
-#[cfg(not(feature = "encrypted_identity"))]
-pub fn get_identity_manager_with_default_storage<C>(
-) -> Result<impl api::IdentityManager, IdentityManagerError>
-where
-    C: CryptoProvider + Sync + 'static,
-{
-    public_manager_impl::IdentityManagerImpl::<C>::new()
-}
-
-/// Retrieves an instance of the identity manager with a given store that supports a key-value abstraction.
-#[cfg(not(feature = "encrypted_identity"))]
-pub fn get_identity_manager_with_storage<C, S>(
-    preferences_storage: S,
-) -> Result<impl api::IdentityManager, IdentityManagerError>
-where
-    C: CryptoProvider + Sync + 'static,
-    S: storage::PreferenceKeyValueStorage + 'static,
-{
-    public_manager_impl::IdentityManagerImpl::<C>::new_with_storage(preferences_storage)
+    get_identity_manager_with_storage::<C, _, _, _>(
+        pref_storage,
+        db_storage,
+        keystore::DefaultKeyStoreImpl::<C>::default(),
+    )
 }
 
 #[cfg(test)]

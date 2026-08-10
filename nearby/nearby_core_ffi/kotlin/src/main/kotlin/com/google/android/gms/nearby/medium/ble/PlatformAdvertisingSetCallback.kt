@@ -32,7 +32,7 @@ interface PlatformAdvertisingSetCallback {
    * @param txPower the transmission power used.
    * @param status the status of the operation.
    */
-  fun onAdvertisingSetStarted(advertisingSet: PlatformAdvertisingSet, txPower: Int, status: Int)
+  fun onAdvertisingSetStarted(advertisingSet: PlatformAdvertisingSet?, txPower: Int, status: Int)
 
   /**
    * Called when an advertising set has stopped.

@@ -129,6 +129,13 @@ impl MdnsRegistrationHandle for MdnsSdRegistrationHandle {
     }
 }
 
+/// TODO: Need to find a better way to get the local ip address.
+fn get_local_ip() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    socket.local_addr().ok().map(|addr| addr.ip())
+}
+
 /// mdns-sd-based implementation of the [MdnsApi] for non-Android platforms.
 pub struct MdnsSdImpl {
     mdns_handle: ServiceDaemon,
@@ -150,14 +157,19 @@ impl MdnsApi for MdnsSdImpl {
         &self,
         request: MdnsDiscoveryRequest,
     ) -> Result<Box<dyn MdnsDiscoveryHandle>, MdnsDiscoveryError> {
+        let service_type = if request.service_type.ends_with(".local.") {
+            request.service_type.clone()
+        } else {
+            format!("{}.local.", request.service_type.trim_end_matches('.'))
+        };
         let receiver = self
             .mdns_handle
-            .browse(&request.service_type)
+            .browse(&service_type)
             .map_err(|_| MdnsDiscoveryError::StartDiscoveryFailed)?;
         Ok(Box::new(MdnsSdDiscoveryHandle {
             handle: self.mdns_handle.clone(),
             receiver,
-            service: request.service_type,
+            service: service_type,
         }))
     }
 
@@ -166,26 +178,35 @@ impl MdnsApi for MdnsSdImpl {
         request: MdnsRegistrationRequest,
     ) -> Result<Box<dyn MdnsRegistrationHandle>, MdnsRegistrationError> {
         let first_ip = if let Some(addresses) = request.addresses {
-            addresses.first().map(|a| a.to_string()).unwrap_or("0.0.0.0".into())
+            addresses.first().map(|a| a.to_string()).unwrap_or_else(|| {
+                get_local_ip().map(|ip| ip.to_string()).unwrap_or_else(|| "0.0.0.0".into())
+            })
         } else {
-            "0.0.0.0".into()
+            get_local_ip().map(|ip| ip.to_string()).unwrap_or_else(|| "0.0.0.0".into())
         };
+        let service_type = if request.service_type.ends_with(".local.") {
+            request.service_type.clone()
+        } else {
+            format!("{}.local.", request.service_type.trim_end_matches('.'))
+        };
+        let host_name = format!("{}.local.", request.service_name);
         let Ok(service_info) = ServiceInfo::new(
-            &request.service_type,
+            &service_type,
             &request.service_name,
-            &request.service_name,
+            &host_name,
             first_ip,
             request.port,
             request.attributes,
         ) else {
             return Err(MdnsRegistrationError::RegistrationFailed);
         };
+        let fullname = service_info.get_fullname().to_string();
         self.mdns_handle
             .register(service_info)
             .map_err(|_| MdnsRegistrationError::RegistrationFailed)?;
         Ok(Box::new(MdnsSdRegistrationHandle {
             handle: self.mdns_handle.clone(),
-            service: request.service_type,
+            service: fullname,
         }))
     }
 }

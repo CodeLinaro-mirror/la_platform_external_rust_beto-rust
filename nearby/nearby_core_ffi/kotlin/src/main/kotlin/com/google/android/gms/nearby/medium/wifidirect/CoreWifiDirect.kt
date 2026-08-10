@@ -31,6 +31,7 @@ import com.google.android.gms.nearby.medium.wifidirect.ffi.WifiDirectFfi
 import com.google.android.gms.nearby.medium.wifidirect.ffi.WifiDirectGroupConfigFfi
 import com.google.android.gms.nearby.medium.wifidirect.ffi.WifiDirectGroupCreateResultFfi
 import com.google.android.gms.nearby.medium.wifidirect.ffi.WifiDirectGroupJoinRequestFfi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 
 /**
@@ -41,8 +42,19 @@ class CoreWifiDirect(private val platformWifiDirect: PlatformWifiDirect) : WifiD
   constructor(
     context: Context,
     coroutineScope: CoroutineScope,
-  ) : this(AndroidPlatformWifiDirect(context, coroutineScope))
+  ) : this(AndroidWifiDirect(context.applicationContext, coroutineScope))
 
+  /**
+   * Creates a group with the given configuration.
+   *
+   * @param config The configuration of the group to create.
+   * @return The result of the group creation, including the SSID, passphrase, frequency, and group
+   *   token.
+   * @throws WifiDirectErrorFfi.InvalidArgument if the SSID or passphrase is empty.
+   * @throws WifiDirectErrorFfi.NotAvailable if the platform WifiDirect is not available.
+   * @throws WifiDirectErrorFfi.OperationCancelled if the operation is cancelled.
+   * @throws WifiDirectErrorFfi.OperationFailed if the operation fails.
+   */
   override suspend fun createGroup(
     config: WifiDirectGroupConfigFfi
   ): WifiDirectGroupCreateResultFfi {
@@ -51,9 +63,24 @@ class CoreWifiDirect(private val platformWifiDirect: PlatformWifiDirect) : WifiD
       Log.e(TAG, "SSID and passphrase cannot be empty")
       throw WifiDirectErrorFfi.InvalidArgument()
     }
-    return platformWifiDirect.createGroup(config.toPlatformConfig()).toFfiGroup()
+    return runWifiDirectAction("Failed to create group") {
+      val result = platformWifiDirect.createGroup(config.toPlatformConfig()).toFfiGroup()
+      Log.i(TAG, "Group created with SSID ${result.ssid} and passphrase ${result.passphrase}")
+      result
+    }
   }
 
+  /**
+   * Connects to a group with the given configuration.
+   *
+   * @param groupOwner The configuration of the group to join.
+   * @return The result of the group connection, including the interface name, IP address, and group
+   *   token.
+   * @throws WifiDirectErrorFfi.InvalidArgument if the SSID or passphrase is empty.
+   * @throws WifiDirectErrorFfi.NotAvailable if the platform WifiDirect is not available.
+   * @throws WifiDirectErrorFfi.OperationCancelled if the operation is cancelled.
+   * @throws WifiDirectErrorFfi.OperationFailed if the operation fails.
+   */
   override suspend fun connectToGroup(
     groupOwner: WifiDirectGroupJoinRequestFfi
   ): WifiDirectClientNetworkInfoFfi {
@@ -62,12 +89,45 @@ class CoreWifiDirect(private val platformWifiDirect: PlatformWifiDirect) : WifiD
       Log.e(TAG, "SSID and passphrase cannot be empty")
       throw WifiDirectErrorFfi.InvalidArgument()
     }
-    return platformWifiDirect.connectToGroup(groupOwner.toPlatformGroup()).toFfiNetworkInfo()
+    return runWifiDirectAction("Failed to connect to group") {
+      val result =
+        platformWifiDirect.connectToGroup(groupOwner.toPlatformGroup()).toFfiNetworkInfo()
+      Log.i(
+        TAG,
+        "Connected to group ${groupOwner.ssid} on interface ${result.interfaceName} with IP address ${result.interfaceIpAddr}",
+      )
+      result
+    }
   }
 
+  /**
+   * Removes the group with the given token.
+   *
+   * @param groupToken The token of the group to remove.
+   * @throws WifiDirectErrorFfi.NotAvailable if the platform WifiDirect is not available.
+   * @throws WifiDirectErrorFfi.OperationCancelled if the operation is cancelled.
+   * @throws WifiDirectErrorFfi.OperationFailed if the operation fails.
+   */
   override suspend fun removeGroup(groupToken: UInt) {
-    Log.i(TAG, "Request to remove an existing group")
-    platformWifiDirect.removeGroup(groupToken)
+    Log.i(TAG, "Request to remove group with token $groupToken")
+    val unused =
+      runWifiDirectAction("Failed to remove group") {
+        platformWifiDirect.removeGroup(groupToken)
+        Log.i(TAG, "Group removed successfully")
+      }
+  }
+
+  private inline fun <T> runWifiDirectAction(errorMessage: String, action: () -> T): T {
+    try {
+      return action()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: WifiDirectErrorFfi) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, errorMessage, e)
+      throw WifiDirectErrorFfi.OperationFailed()
+    }
   }
 
   private fun WifiDirectGroupConfigFfi.toPlatformConfig() =
@@ -79,7 +139,9 @@ class CoreWifiDirect(private val platformWifiDirect: PlatformWifiDirect) : WifiD
       passphrase = passphrase,
       frequencyMhz = frequencyMhz,
       ownerIpAddr = ownerIpAddr,
+      scopeId = scopeId,
       groupToken = groupToken,
+      localDeviceName = null,
     )
 
   private fun WifiDirectGroupJoinRequestFfi.toPlatformGroup() =
@@ -93,6 +155,7 @@ class CoreWifiDirect(private val platformWifiDirect: PlatformWifiDirect) : WifiD
     WifiDirectClientNetworkInfoFfi(
       interfaceName = interfaceName,
       interfaceIpAddr = interfaceIpAddr,
+      scopeId = scopeId,
       groupToken = groupToken,
     )
 

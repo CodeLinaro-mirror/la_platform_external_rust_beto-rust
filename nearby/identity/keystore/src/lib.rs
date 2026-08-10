@@ -52,17 +52,6 @@ pub enum KeyStoreError {
 ///
 /// All methods are static and operate on a fixed key alias.
 pub trait KeyStore<C: CryptoProvider>: Send + Sync + 'static {
-    /// Ensures a key exists, generating it if it doesn't.
-    ///
-    /// This function should be called before any cryptographic operations are
-    /// performed to ensure the key is available. If a key
-    /// with the alias does not exist, a new one will be generated and stored.
-    ///
-    /// # Returns
-    ///
-    /// A `Result` which is `Ok(())` on success or a `KeyStoreError` on failure.
-    fn ensure_key_exists() -> Result<(), KeyStoreError>;
-
     /// Encrypts the given plaintext using the stored key.
     ///
     /// # Arguments
@@ -73,7 +62,7 @@ pub trait KeyStore<C: CryptoProvider>: Send + Sync + 'static {
     ///
     /// A `Result` containing the ciphertext as a `Vec<u8>` on success, or a
     /// `KeyStoreError` on failure.
-    fn encrypt(plaintext: &[u8]) -> Result<Vec<u8>, KeyStoreError>;
+    fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>, KeyStoreError>;
 
     /// Decrypts the given ciphertext using the stored key.
     ///
@@ -85,7 +74,7 @@ pub trait KeyStore<C: CryptoProvider>: Send + Sync + 'static {
     ///
     /// A `Result` containing the plaintext as a `Vec<u8>` on success, or a
     /// `KeyStoreError` on failure.
-    fn decrypt(ciphertext: &[u8]) -> Result<Vec<u8>, KeyStoreError>;
+    fn decrypt(&self, ciphertext: &[u8]) -> Result<Vec<u8>, KeyStoreError>;
 
     /// Deletes the key from the keystore.
     ///
@@ -93,5 +82,5 @@ pub trait KeyStore<C: CryptoProvider>: Send + Sync + 'static {
     ///
     /// A `Result` which is `Ok(())` on success or a `KeyStoreError` if the key
     /// could not be found or deleted.
-    fn delete_key() -> Result<(), KeyStoreError>;
+    fn delete_key(&self) -> Result<(), KeyStoreError>;
 }

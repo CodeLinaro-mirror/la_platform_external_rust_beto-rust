@@ -63,7 +63,7 @@ impl PreferenceKeyValueStorage for FileBasedStorageImpl {
         let new_bytes = serde_json::to_vec(&map).map_err(|_| StorageError::SerializationFailure)?;
 
         // Atomic write via temp file
-        self.set_bytes_atomic(new_bytes)
+        self.set_bytes_atomic(&new_bytes)
             .map_err(|e| StorageError::FileBasedStorageError(e.to_string()))?;
 
         // Update cache
@@ -106,33 +106,24 @@ impl FileBasedStorageImpl {
         Self { file_path, raw_fd_provider, cache: RwLock::new(None) }
     }
 
-    fn set_bytes_atomic(&self, data: Vec<u8>) -> Result<(), FileBasedStorageError> {
-        let temp_path = self.get_temp_path()?;
-
-        // 1. Write to the temporary file
+    fn set_bytes_atomic(&self, data: &[u8]) -> Result<(), FileBasedStorageError> {
+        log::debug!("Writing directly to primary file (no rename) path: {:?}", &self.file_path);
         let fd = futures::executor::block_on(
-            self.raw_fd_provider.get_raw_fd(&temp_path, OpenMode::Write),
+            self.raw_fd_provider.get_raw_fd(&self.file_path, OpenMode::Write),
         )
         .map_err(|err| {
-            log::error!("Failed to obtain FD for temp data file: {err}");
+            log::error!("Failed to obtain FD for data file: {err}");
             FileBasedStorageError::from(err)
         })?;
         // SAFETY: `fd` is a valid, open file descriptor uniquely provided by `raw_fd_provider`.
         // `File::from_raw_fd` safely takes ownership of this descriptor. No other part of
         // the code retains or uses the raw descriptor after this point.
-        let mut temp_writer = unsafe { File::from_raw_fd(fd) };
-        temp_writer.write_all(&data).map_err(|err| {
-            log::error!("Failed to write to temp data file: {err}");
+        let mut writer = unsafe { File::from_raw_fd(fd) };
+        writer.write_all(data).map_err(|err| {
+            log::error!("Failed to write to data file: {err}");
             FileBasedStorageError::from(err)
         })?;
-        temp_writer.sync_all().map_err(FileBasedStorageError::from)?;
-
-        // 2. Rename temp file to primary file
-        std::fs::rename(&temp_path, &self.file_path).map_err(|err| {
-            log::error!("Failed to rename temp file to primary file: {err}");
-            FileBasedStorageError::from(err)
-        })?;
-
+        writer.sync_all().map_err(FileBasedStorageError::from)?;
         Ok(())
     }
 
@@ -147,26 +138,32 @@ impl FileBasedStorageImpl {
         log::debug!("Attempting to load file_path: {:?}", &self.file_path);
 
         let mut file_bytes = Vec::new();
-        if let Ok(fd) = futures::executor::block_on(
+        let primary_result = futures::executor::block_on(
             self.raw_fd_provider.get_raw_fd(&self.file_path, OpenMode::Read),
-        ) {
+        )
+        .map_err(|e| format!("FD not accessible: {e}"))
+        .and_then(|fd| {
             // SAFETY: `fd` is a valid, open file descriptor uniquely provided by `raw_fd_provider`.
             // `File::from_raw_fd` safely takes ownership of this descriptor, ensuring it is
             // properly closed when `reader` is dropped at the end of this block.
             let mut reader = unsafe { File::from_raw_fd(fd) };
             use std::io::Read;
-            match reader.read_to_end(&mut file_bytes) {
-                Ok(_) => return Ok(file_bytes),
-                Err(e) => {
-                    log::warn!("Failed reading primary data file: {e}");
-                }
-            }
-        } else {
-            log::warn!("Primary data file FD not accessible.");
-        }
+            reader
+                .read_to_end(&mut file_bytes)
+                .map(|_| file_bytes)
+                .map_err(|e| format!("Read failed: {e}"))
+        });
 
-        log::warn!("Could not load data file, trying backup.");
-        self.restore_from_backup()
+        match primary_result {
+            Ok(bytes) => Ok(bytes),
+            Err(err_msg) => {
+                log::debug!(
+                    "Primary data file load failed ({err_msg}), trying backup path: {:?}",
+                    self.get_backup_path().ok()
+                );
+                self.restore_from_backup()
+            }
+        }
     }
 
     fn restore_from_backup(&self) -> Result<Vec<u8>, FileBasedStorageError> {
@@ -202,21 +199,5 @@ impl FileBasedStorageImpl {
             .to_string_lossy();
 
         Ok(parent_dir.join(format!("{file_stem}_backup.{extension}")))
-    }
-
-    fn get_temp_path(&self) -> Result<PathBuf, FileBasedStorageError> {
-        let parent_dir = self.file_path.parent().ok_or(FileBasedStorageError::InvalidFilePath)?;
-        let file_stem = self
-            .file_path
-            .file_stem()
-            .ok_or(FileBasedStorageError::InvalidFilePath)?
-            .to_string_lossy();
-        let extension = self
-            .file_path
-            .extension()
-            .ok_or(FileBasedStorageError::InvalidFilePath)?
-            .to_string_lossy();
-
-        Ok(parent_dir.join(format!("{file_stem}_tmp.{extension}")))
     }
 }

@@ -18,7 +18,7 @@ use crate::api::VisibilityScope;
 use crate::medium::BroadcastMedium;
 use crate::service_registration::instant_on_lost::InstantOnLostManagerV2;
 use crate::service_registration::scheme_encoder::EncodingSchemeV2;
-use identity_codec::api_v2::SectionEncoding;
+use identity_codec::api::SectionEncoding;
 use std::collections::{HashMap, HashSet};
 
 #[test]
@@ -35,12 +35,12 @@ fn test_no_change_in_active_sections() {
     let scheme = EncodingSchemeV2 { extended_public: Some(sections), ..Default::default() };
 
     // First call sets active sections
-    let (seq1, result1) = manager.calculate_sections_with_instant_on_lost(&scheme, &mediums);
+    let (seq1, result1) = manager.calculate_sections_with_instant_on_lost(&scheme, &mediums, false);
     assert!(seq1.is_none());
     assert_eq!(result1.get(&medium).unwrap().len(), 1);
 
     // Second call with same scheme should have no on-lost
-    let (seq2, result2) = manager.calculate_sections_with_instant_on_lost(&scheme, &mediums);
+    let (seq2, result2) = manager.calculate_sections_with_instant_on_lost(&scheme, &mediums, false);
     assert!(seq2.is_none());
     assert_eq!(result2.get(&medium).unwrap().len(), 1);
 }
@@ -58,11 +58,12 @@ fn test_lose_section_triggers_on_lost() {
     );
     let scheme = EncodingSchemeV2 { extended_public: Some(sections), ..Default::default() };
 
-    manager.calculate_sections_with_instant_on_lost(&scheme, &mediums);
+    manager.calculate_sections_with_instant_on_lost(&scheme, &mediums, false);
 
     // Lose the section
     let empty_scheme = EncodingSchemeV2::default();
-    let (seq, result) = manager.calculate_sections_with_instant_on_lost(&empty_scheme, &mediums);
+    let (seq, result) =
+        manager.calculate_sections_with_instant_on_lost(&empty_scheme, &mediums, false);
 
     assert!(seq.is_some());
     let medium_result = result.get(&medium).unwrap();
@@ -82,11 +83,11 @@ fn test_reactivate_lost_section() {
     );
     let scheme = EncodingSchemeV2 { extended_public: Some(sections.clone()), ..Default::default() };
 
-    manager.calculate_sections_with_instant_on_lost(&scheme, &mediums);
-    manager.calculate_sections_with_instant_on_lost(&EncodingSchemeV2::default(), &mediums);
+    manager.calculate_sections_with_instant_on_lost(&scheme, &mediums, false);
+    manager.calculate_sections_with_instant_on_lost(&EncodingSchemeV2::default(), &mediums, false);
 
     // Reactivate
-    let (seq, result) = manager.calculate_sections_with_instant_on_lost(&scheme, &mediums);
+    let (seq, result) = manager.calculate_sections_with_instant_on_lost(&scheme, &mediums, false);
     assert!(seq.is_none());
     let medium_result = result.get(&medium).unwrap();
     // Should be Normal, not OnLost
@@ -109,14 +110,49 @@ fn test_stop_on_lost_by_seq_num() {
     );
     let scheme = EncodingSchemeV2 { extended_public: Some(sections), ..Default::default() };
 
-    manager.calculate_sections_with_instant_on_lost(&scheme, &mediums);
-    let (seq, _) =
-        manager.calculate_sections_with_instant_on_lost(&EncodingSchemeV2::default(), &mediums);
+    manager.calculate_sections_with_instant_on_lost(&scheme, &mediums, false);
+    let (seq, _) = manager.calculate_sections_with_instant_on_lost(
+        &EncodingSchemeV2::default(),
+        &mediums,
+        false,
+    );
     let seq_num = seq.expect("Expected sequence number");
 
     assert!(manager.stop_instant_on_lost_adv(seq_num));
 
-    let (_, result) =
-        manager.calculate_sections_with_instant_on_lost(&EncodingSchemeV2::default(), &mediums);
+    let (_, result) = manager.calculate_sections_with_instant_on_lost(
+        &EncodingSchemeV2::default(),
+        &mediums,
+        false,
+    );
     assert!(result.is_empty());
+}
+
+#[test]
+fn test_active_temp_credentials_forces_v1_active() {
+    let mut manager = InstantOnLostManagerV2::new();
+    let medium = BroadcastMedium::BleExtended; // V1 medium
+    let mediums = HashSet::from([medium]);
+
+    let empty_scheme = EncodingSchemeV2::default();
+    let (seq, result) =
+        manager.calculate_sections_with_instant_on_lost(&empty_scheme, &mediums, true);
+
+    assert!(seq.is_none());
+    assert!(result.contains_key(&medium));
+    assert!(result.get(&medium).unwrap().is_empty());
+}
+
+#[test]
+fn test_active_temp_credentials_does_not_force_v0_active() {
+    let mut manager = InstantOnLostManagerV2::new();
+    let medium = BroadcastMedium::BleLegacy; // V0 medium
+    let mediums = HashSet::from([medium]);
+
+    let empty_scheme = EncodingSchemeV2::default();
+    let (seq, result) =
+        manager.calculate_sections_with_instant_on_lost(&empty_scheme, &mediums, true);
+
+    assert!(seq.is_none());
+    assert!(!result.contains_key(&medium));
 }

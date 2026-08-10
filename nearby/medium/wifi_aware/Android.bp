@@ -13,7 +13,10 @@
 // limitations under the License.
 
 package {
-    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_visibility: [
+        "//external/rust/beto-rust/nearby:__subpackages__",
+        "//packages/modules/BetterTogether:__subpackages__",
+    ],
     default_applicable_licenses: ["external_rust_beto-rust_license"],
 }
 

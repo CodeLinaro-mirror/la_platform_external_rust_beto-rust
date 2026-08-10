@@ -23,10 +23,26 @@
 //! Utilities common to all Wi-Fi mediums.
 /// Module to provide Wi-Fi implementation.
 pub mod platform;
+/// Virtual Wi-Fi utilities module for multi-device simulation.
+#[cfg(feature = "test-utils")]
+pub mod virtual_wifi;
 
 use async_trait::async_trait;
 use std::collections::HashMap;
+use std::net::IpAddr;
 use thiserror::Error;
+use tokio::sync::watch;
+
+/// Wi-Fi infrastructure connection information.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WifiInfraInfo {
+    /// The SSID of the connected Wi-Fi access point.
+    pub ssid: String,
+    /// The frequency of the connected Wi-Fi access point in MHz.
+    pub connected_ap_frequency: u32,
+    /// The local IP address of the device on the Wi-Fi infrastructure.
+    pub local_address: IpAddr,
+}
 
 #[cfg(all(target_os = "android", not(feature = "jni")))]
 uniffi::setup_scaffolding!();
@@ -38,7 +54,8 @@ pub trait WifiMediumUtilities: Send + Sync + std::fmt::Debug {
     fn is_wifi_enabled(&self) -> bool;
     /// Retrieves whether P2P is supported.
     async fn is_p2p_supported(&self) -> bool;
-    /// Retrieves whether Wi-Fi Aware is supported.
+    /// Retrieves whether Wi-Fi Aware is supported. According to the specification, this refers to
+    /// whether R4 is supported.
     async fn is_aware_supported(&self) -> bool;
     /// Retrieves the list of available frequencies for the specified Wi-Fi operation mode.
     fn get_available_frequencies(
@@ -47,6 +64,10 @@ pub trait WifiMediumUtilities: Send + Sync + std::fmt::Debug {
     ) -> Result<Vec<u32>, WifiUtilityError>;
     /// Get the frequency of the currently connected Wi-Fi access point.
     fn get_connected_ap_frequency(&self) -> Result<Option<u32>, WifiUtilityError>;
+    /// Get the SSID of the currently connected Wi-Fi access point, if any.
+    fn get_connected_ap_ssid(&self) -> Result<Option<String>, WifiUtilityError>;
+    /// Returns a watch receiver of `Option<WifiInfraInfo>`.
+    fn get_wifi_infra_info_receiver(&self) -> watch::Receiver<Option<WifiInfraInfo>>;
     /// Retrieves the frequencies found in the most recent Wi-Fi scan,
     /// represented as a map of <frequency, number of APs operating on that frequency>.
     /// Returns `WifiUtilityError::NotAvailable` if feature is not available.
@@ -86,6 +107,8 @@ pub fn get() -> Result<WifiUtilities, WifiUtilityError> {
             Ok(Box::new(platform::android_jni::JniWifiManager::get()?))
         } else if #[cfg(target_os = "android")] {
             Ok(Box::new(platform::android::WifiManager::get()?))
+        } else if #[cfg(target_os = "windows")] {
+            Ok(Box::new(platform::windows::WindowsWifiUtilities))
         } else {
             Err(WifiUtilityError::NotAvailable)
         }

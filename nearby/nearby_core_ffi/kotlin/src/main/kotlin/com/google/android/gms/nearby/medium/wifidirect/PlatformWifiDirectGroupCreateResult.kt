@@ -37,6 +37,9 @@ data class PlatformWifiDirectGroupCreateResult(
   /** The IP address of the group owner. */
   val ownerIpAddr: String,
 
+  /** The scope ID of the interface the group owner is operating on. */
+  val scopeId: UShort,
+
   /** Token identifying the group that was created. */
   val groupToken: UInt,
 )

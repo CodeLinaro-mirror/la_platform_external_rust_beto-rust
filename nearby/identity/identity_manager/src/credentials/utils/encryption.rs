@@ -24,7 +24,7 @@
 use crypto_provider::{sha2::Sha256, CryptoProvider, CryptoRng};
 use ldt_np_adv::V0_IDENTITY_TOKEN_LEN;
 use np_hkdf::DerivedSectionKeys as _;
-use up_adv::extended::V1_IDENTITY_TOKEN_LEN;
+use up_adv::v0::IDENTITY_TOKEN_LEN;
 
 const KEY_SEED_BYTE_SIZE: usize = 32;
 
@@ -47,16 +47,16 @@ pub fn generate_id_for_credential<C: CryptoProvider>(key_seed: &[u8]) -> Option<
 }
 
 /// Creates a tag for the V0 metadata encryption key using the provider's HKDF-SHA256.
-pub(super) fn create_identity_token_hmac_key<C: CryptoProvider>(
+pub(crate) fn create_identity_token_hmac_key<C: CryptoProvider>(
     hkdf: &np_hkdf::NpKeySeedHkdf<C>,
     identity_token_v0: &[u8; V0_IDENTITY_TOKEN_LEN],
 ) -> Vec<u8> {
     hkdf.v0_identity_token_hmac_key().calculate_hmac::<C>(identity_token_v0).to_vec()
 }
 
-pub(super) fn create_identity_token_short_salt_adv_hmac_key<C: CryptoProvider>(
+pub(crate) fn create_identity_token_short_salt_adv_hmac_key<C: CryptoProvider>(
     hkdf: &np_hkdf::NpKeySeedHkdf<C>,
-    identity_token_v1: &[u8; V1_IDENTITY_TOKEN_LEN],
+    identity_token_v1: &[u8; IDENTITY_TOKEN_LEN],
 ) -> Vec<u8> {
     hkdf.v1_mic_short_salt_keys()
         .identity_token_hmac_key()
@@ -64,9 +64,9 @@ pub(super) fn create_identity_token_short_salt_adv_hmac_key<C: CryptoProvider>(
         .to_vec()
 }
 
-pub(super) fn create_identity_token_extended_salt_adv_hmac_key<C: CryptoProvider>(
+pub(crate) fn create_identity_token_extended_salt_adv_hmac_key<C: CryptoProvider>(
     hkdf: &np_hkdf::NpKeySeedHkdf<C>,
-    identity_token_v1: &[u8; V1_IDENTITY_TOKEN_LEN],
+    identity_token_v1: &[u8; IDENTITY_TOKEN_LEN],
 ) -> Vec<u8> {
     hkdf.v1_mic_extended_salt_keys()
         .identity_token_hmac_key()

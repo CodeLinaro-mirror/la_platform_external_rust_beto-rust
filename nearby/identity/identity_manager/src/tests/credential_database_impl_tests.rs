@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 // Copyright 2025 Google LLC
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,14 +20,15 @@
 // limitations under the License.
 //
 //
-
 #![allow(clippy::expect_used, clippy::panic, clippy::uninlined_format_args)]
 
 use crate::identity_storage::credentials_database::{
-    create_credentials_database, create_database_storage, CredentialsDatabase,
+    create_credentials_database, create_database_storage,
+    credentials_database_impl::CredentialsDatabaseImpl, CredentialsDatabase, SavedDevicesDatabase,
 };
 use credential_proto::proto::{
-    ConsumedSalts, ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook,
+    ConsumedSalts, ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook, SavedDeviceRecord,
+    SavedDeviceRecordBook, VisibilityScope as ProtoVisibilityScope,
 };
 use serial_test::serial;
 use std::sync::Arc;
@@ -70,10 +72,10 @@ fn test_delete_all_credentials() {
     creds_db.delete_all_credentials().expect("Failed to delete all credentials");
 
     assert!(creds_db.get_local_credentials(&provider1).is_err());
-    assert!(creds_db.get_remote_credentials(&provider1).is_err());
+    assert!(creds_db.get_remote_credentials(&provider1).unwrap().is_none());
     assert!(creds_db.get_consumed_salts(&provider1).is_err());
     assert!(creds_db.get_local_credentials(&provider2).is_err());
-    assert!(creds_db.get_remote_credentials(&provider2).is_err());
+    assert!(creds_db.get_remote_credentials(&provider2).unwrap().is_none());
     assert!(creds_db.get_consumed_salts(&provider2).is_err());
 }
 
@@ -89,7 +91,7 @@ fn test_delete_credentials_for_provider() {
         .expect("Failed to delete credentials for provider");
 
     assert!(creds_db.get_local_credentials(&provider1).is_err());
-    assert!(creds_db.get_remote_credentials(&provider1).is_err());
+    assert!(creds_db.get_remote_credentials(&provider1).unwrap().is_none());
     assert!(creds_db.get_consumed_salts(&provider1).is_err());
     assert!(creds_db.get_local_credentials(&provider2).is_ok());
     assert!(creds_db.get_remote_credentials(&provider2).is_ok());
@@ -221,8 +223,10 @@ fn test_insert_and_get_remote_credentials() {
         .insert_remote_credentials(&provider, remote_credential_book.clone())
         .expect("Failed to insert remote credentials");
 
-    let retrieved_creds =
-        creds_db.get_remote_credentials(&provider).expect("Failed to get remote credentials");
+    let retrieved_creds = creds_db
+        .get_remote_credentials(&provider)
+        .expect("Failed to get remote credentials")
+        .expect("should exist");
 
     assert_eq!(
         remote_credential_book.self_remote_credentials().len(),
@@ -248,4 +252,125 @@ fn test_insert_and_get_remote_credentials() {
         expected_contacts_ids, retrieved_contacts_ids,
         "Mismatched contacts_remote_credential IDs"
     );
+}
+
+#[test]
+#[serial]
+fn test_delete_credentials_does_not_delete_saved_devices() {
+    let storage = create_database_storage().expect("Failed to get local app data dir");
+    let db = Arc::new(CredentialsDatabaseImpl::new(storage));
+    let creds_db: Arc<dyn CredentialsDatabase> = db.clone();
+    let saved_devices_db: Arc<dyn SavedDevicesDatabase> = db;
+
+    let provider = ProviderName("provider1".to_string());
+
+    // Insert credentials
+    creds_db
+        .insert_local_credentials(&provider, LocalCredentialBook::default())
+        .expect("Failed to insert local credentials");
+
+    // Insert SDRs
+    let mut book = SavedDeviceRecordBook::new();
+    let mut record = SavedDeviceRecord::new();
+    record.set_id(123);
+    {
+        let mut list = credential_proto::proto::SavedDeviceRecords::new();
+        list.records_mut().push(record);
+        let _ = book
+            .saved_device_records_mut()
+            .insert(i32::from(ProtoVisibilityScope::ContactsGroup), list);
+    }
+    saved_devices_db.insert_saved_device_records(book).unwrap();
+
+    // Delete credentials
+    creds_db.delete_all_credentials().expect("Failed to delete all credentials");
+
+    // Verify credentials are gone
+    assert!(creds_db.get_local_credentials(&provider).is_err());
+
+    // Verify SDRs are STILL there
+    let retrieved = saved_devices_db.get_saved_device_records().unwrap();
+    let records_list = retrieved
+        .saved_device_records()
+        .get(i32::from(ProtoVisibilityScope::ContactsGroup))
+        .unwrap();
+    assert_eq!(records_list.records().len(), 1);
+    assert_eq!(records_list.records().get(0).unwrap().id(), 123);
+
+    // Delete SDRs
+    saved_devices_db.delete_all_records().expect("Failed to delete all records");
+
+    // Verify SDRs are gone
+    let retrieved = saved_devices_db.get_saved_device_records().unwrap();
+    assert_eq!(retrieved.saved_device_records().len(), 0);
+}
+
+#[test]
+#[serial]
+fn test_insert_and_get_saved_device_records() {
+    let storage = create_database_storage().expect("Failed to get local app data dir");
+    let db = Arc::new(CredentialsDatabaseImpl::new(storage));
+    let saved_devices_db: Arc<dyn SavedDevicesDatabase> = db;
+
+    // By default, it should return an empty book
+    let retrieved = saved_devices_db.get_saved_device_records().unwrap();
+    assert_eq!(retrieved.saved_device_records().len(), 0);
+
+    // Insert records
+    let mut book = SavedDeviceRecordBook::new();
+    let mut record1 = SavedDeviceRecord::new();
+    record1.set_id(1);
+    record1.set_start_time_millis(100);
+    record1.set_end_time_millis(200);
+    record1.set_signing_public_key(vec![1; 32]);
+    record1.set_peer_public_key(vec![2; 32]);
+    record1.set_visibility_scope(ProtoVisibilityScope::ContactsGroup);
+
+    let mut record2 = SavedDeviceRecord::new();
+    record2.set_id(2);
+    record2.set_start_time_millis(300);
+    record2.set_end_time_millis(400);
+    record2.set_signing_public_key(vec![3; 32]);
+    record2.set_peer_public_key(vec![4; 32]);
+    record2.set_visibility_scope(ProtoVisibilityScope::SelfGroup);
+
+    {
+        let mut list1 = credential_proto::proto::SavedDeviceRecords::new();
+        list1.records_mut().push(record1);
+        let _ = book
+            .saved_device_records_mut()
+            .insert(i32::from(ProtoVisibilityScope::ContactsGroup), list1);
+
+        let mut list2 = credential_proto::proto::SavedDeviceRecords::new();
+        list2.records_mut().push(record2);
+        let _ = book
+            .saved_device_records_mut()
+            .insert(i32::from(ProtoVisibilityScope::SelfGroup), list2);
+    }
+
+    saved_devices_db.insert_saved_device_records(book.clone()).unwrap();
+
+    // Retrieve and verify
+    let retrieved = saved_devices_db.get_saved_device_records().unwrap();
+    assert_eq!(retrieved.saved_device_records().len(), 2);
+
+    let list1 = retrieved
+        .saved_device_records()
+        .get(i32::from(ProtoVisibilityScope::ContactsGroup))
+        .unwrap();
+    let retrieved_record1 = list1.records().get(0).unwrap();
+    assert_eq!(retrieved_record1.id(), 1);
+    assert_eq!(retrieved_record1.start_time_millis(), 100);
+    assert_eq!(retrieved_record1.end_time_millis(), 200);
+    assert_eq!(retrieved_record1.signing_public_key(), vec![1; 32]);
+    assert_eq!(retrieved_record1.peer_public_key(), vec![2; 32]);
+
+    let list2 =
+        retrieved.saved_device_records().get(i32::from(ProtoVisibilityScope::SelfGroup)).unwrap();
+    let retrieved_record2 = list2.records().get(0).unwrap();
+    assert_eq!(retrieved_record2.id(), 2);
+    assert_eq!(retrieved_record2.start_time_millis(), 300);
+    assert_eq!(retrieved_record2.end_time_millis(), 400);
+    assert_eq!(retrieved_record2.signing_public_key(), vec![3; 32]);
+    assert_eq!(retrieved_record2.peer_public_key(), vec![4; 32]);
 }

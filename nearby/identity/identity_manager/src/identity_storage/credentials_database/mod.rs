@@ -14,10 +14,15 @@
 
 use std::{fs, sync::Arc};
 
+use crate::IDENTITY_TAG;
 use credential_proto::proto::BroadcastCredential;
 use credential_proto::proto::DiscoveryCredential;
-use credential_proto::proto::{ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook};
-use storage::{DatabaseStorage, PlatformDatabaseImpl, StorageError};
+use credential_proto::proto::{
+    ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook, SavedDeviceRecordBook,
+};
+#[cfg(any(feature = "sqlite", feature = "test-fake", test))]
+use storage::PlatformDatabaseImpl;
+use storage::{DatabaseStorage, StorageError};
 use unified_protocol_common::ProviderName;
 
 pub(crate) mod credentials_database_impl;
@@ -36,6 +41,17 @@ pub(crate) struct LocalCredentials {
 pub(crate) struct RemoteCredentials {
     private_remote_credentials: Vec<DiscoveryCredential>,
     contacts_remote_credentials: Vec<DiscoveryCredential>,
+}
+
+pub(crate) trait SavedDevicesDatabase: Send + Sync {
+    fn insert_saved_device_records(
+        &self,
+        saved_device_records: SavedDeviceRecordBook,
+    ) -> Result<(), StorageError>;
+
+    fn get_saved_device_records(&self) -> Result<SavedDeviceRecordBook, StorageError>;
+
+    fn delete_all_records(&self) -> Result<(), StorageError>;
 }
 
 pub(crate) trait CredentialsDatabase: Send + Sync {
@@ -65,7 +81,7 @@ pub(crate) trait CredentialsDatabase: Send + Sync {
     fn get_remote_credentials(
         &self,
         provider_name: &ProviderName,
-    ) -> Result<RemoteCredentialBook, StorageError>;
+    ) -> Result<Option<RemoteCredentialBook>, StorageError>;
 
     fn get_consumed_salts(
         &self,
@@ -80,6 +96,7 @@ pub(crate) trait CredentialsDatabase: Send + Sync {
     ) -> Result<(), StorageError>;
 }
 
+#[cfg(any(feature = "sqlite", feature = "test-fake", test))]
 pub(crate) fn create_database_storage() -> Result<impl DatabaseStorage, StorageError> {
     let full_path = storage::get_local_app_data_dir()?.join(CREDENTIALS_FILE_PATH);
     // SAFETY: parent folder always exists.
@@ -92,7 +109,7 @@ pub(crate) fn create_database_storage() -> Result<impl DatabaseStorage, StorageE
 
 pub(crate) fn create_credentials_database(
     database: impl DatabaseStorage + 'static,
-) -> Arc<dyn CredentialsDatabase> {
-    log::info!("Credentials storage created");
+) -> Arc<credentials_database_impl::CredentialsDatabaseImpl<impl DatabaseStorage>> {
+    log::info!(target: IDENTITY_TAG, "Credentials storage created");
     Arc::new(credentials_database_impl::CredentialsDatabaseImpl::new(database))
 }

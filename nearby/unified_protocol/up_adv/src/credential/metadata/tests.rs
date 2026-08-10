@@ -13,9 +13,9 @@
 // limitations under the License.
 
 use super::*;
-use crate::credential::v0::V0;
-use crate::credential::v1::V1;
-use crate::extended::V1IdentityToken;
+use crate::credential::fixed::Fixed;
+use crate::credential::standard::Standard;
+use crate::v0::IdentityToken;
 use alloc::vec;
 use crypto_provider_default::CryptoProviderImpl;
 use ldt_np_adv::V0IdentityToken;
@@ -29,26 +29,29 @@ fn v0_metadata_decryption_works_same_metadata_key() {
 
     let hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
     let encrypted_metadata =
-        encrypt_metadata::<CryptoProviderImpl, V0>(&hkdf, identity_token, &metadata);
+        encrypt_metadata::<CryptoProviderImpl, Fixed>(&hkdf, identity_token, &metadata);
 
     let decryption_result =
-        decrypt_metadata::<CryptoProviderImpl, V0>(&hkdf, identity_token, &encrypted_metadata);
+        decrypt_metadata::<CryptoProviderImpl, Fixed>(&hkdf, identity_token, &encrypted_metadata);
     assert_eq!(decryption_result, Ok(metadata))
 }
 
 #[test]
 fn v1_metadata_decryption_works_same_metadata_key() {
     let key_seed = [9u8; 32];
-    let identity_token = V1IdentityToken::from([2u8; 16]);
+    let identity_token = IdentityToken::from([2u8; 16]);
 
     let metadata = vec![6u8; 51];
 
     let hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
     let encrypted_metadata =
-        encrypt_metadata::<CryptoProviderImpl, V1>(&hkdf, identity_token, &metadata);
+        encrypt_metadata::<CryptoProviderImpl, Standard>(&hkdf, identity_token, &metadata);
 
-    let decryption_result =
-        decrypt_metadata::<CryptoProviderImpl, V1>(&hkdf, identity_token, &encrypted_metadata);
+    let decryption_result = decrypt_metadata::<CryptoProviderImpl, Standard>(
+        &hkdf,
+        identity_token,
+        &encrypted_metadata,
+    );
     assert_eq!(decryption_result, Ok(metadata))
 }
 
@@ -61,11 +64,11 @@ fn v0_metadata_decryption_fails_different_metadata_key() {
 
     let hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
     let encrypted_metadata =
-        encrypt_metadata::<CryptoProviderImpl, V0>(&hkdf, identity_token, &metadata);
+        encrypt_metadata::<CryptoProviderImpl, Fixed>(&hkdf, identity_token, &metadata);
 
     let decrypting_identity_token = V0IdentityToken::from([6u8; 14]);
 
-    let decryption_result = decrypt_metadata::<CryptoProviderImpl, V0>(
+    let decryption_result = decrypt_metadata::<CryptoProviderImpl, Fixed>(
         &hkdf,
         decrypting_identity_token,
         &encrypted_metadata,
@@ -76,17 +79,17 @@ fn v0_metadata_decryption_fails_different_metadata_key() {
 #[test]
 fn v1_metadata_decryption_fails_different_metadata_key() {
     let key_seed = [251u8; 32];
-    let identity_token = V1IdentityToken::from([127u8; 16]);
+    let identity_token = IdentityToken::from([127u8; 16]);
 
     let metadata = vec![255u8; 42];
 
     let hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
     let encrypted_metadata =
-        encrypt_metadata::<CryptoProviderImpl, V1>(&hkdf, identity_token, &metadata);
+        encrypt_metadata::<CryptoProviderImpl, Standard>(&hkdf, identity_token, &metadata);
 
-    let decrypting_identity_token = V1IdentityToken::from([249u8; 16]);
+    let decrypting_identity_token = IdentityToken::from([249u8; 16]);
 
-    let decryption_result = decrypt_metadata::<CryptoProviderImpl, V1>(
+    let decryption_result = decrypt_metadata::<CryptoProviderImpl, Standard>(
         &hkdf,
         decrypting_identity_token,
         &encrypted_metadata,

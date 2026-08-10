@@ -11,17 +11,27 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-#[cfg(feature = "encrypted_identity")]
+use crate::credentials::lazy_book::LazyDiscoveryCredentialBook;
+use crate::credentials::EncryptedMetadata;
 use crate::errors::AuthenticationError;
+use crate::errors::CredentialsError;
 use crate::errors::IdentityManagerError;
-use crate::types::{BroadcastSessionId, DeviceInfo, StableDeviceId};
-#[cfg(feature = "encrypted_identity")]
-use crate::types::{IdentityHandle, IdentityProviderConfig};
-
+pub use crate::types::BackgroundVisibilityChangedReceiver;
+pub use crate::types::DiscoveryCredentialsChangesReceiver;
+pub use crate::types::SettingsChangesReceiver;
+pub use crate::types::TempDeviceId;
+use crate::types::{BroadcastSessionId, Settings, StableDeviceId};
+use crate::types::{CredentialScope, IdentityHandle, IdentityProviderConfig, SavedDeviceRecord};
 use async_trait::async_trait;
+use credential_proto::proto::DeviceIdentityMetaData;
+use ldt_np_adv::V0Salt;
 #[cfg(feature = "test-utils")]
 use mockall::automock;
-use unified_protocol_common::{FormFactor, VisibilityScope};
+use unified_protocol_common::{DeviceType, VisibilityScope};
+use up_adv::credential::{
+    book::PrecalculatedOwnedCredentialBookWithId, fixed::FixedBroadcastCredential,
+    standard::BroadcastCredential,
+};
 
 /// Identity management trait for registering external identity providers and syncing multidevice settings.
 #[cfg_attr(feature = "test-utils", automock)]
@@ -30,16 +40,33 @@ pub trait IdentityManager: Send + Sync {
     /// Register an identity provider with an identity provider configuration.
     /// The identity provider will be automatically unregistered when the underlying implementation
     /// drops the IdentityProviderEvent sender channel received on registration.
-    #[cfg(feature = "encrypted_identity")]
     fn register_identity_provider(
         &self,
         provider: Box<dyn identity_provider::api::IdentityProvider>,
         config: IdentityProviderConfig,
     );
 
-    /// Update the device information for metadata generation.
-    async fn update_device_info(&self, device_info: DeviceInfo)
-        -> Result<(), IdentityManagerError>;
+    /// Unregisters an identity provider explicitly, wiping its credentials and settings.
+    async fn unregister_identity_provider(
+        &self,
+        provider_name: unified_protocol_common::ProviderName,
+    );
+
+    /// Sets the local settings.
+    async fn set_settings(&self, settings: Settings) -> Result<(), IdentityManagerError>;
+
+    /// Gets the local settings.
+    fn get_settings(&self) -> Result<Settings, IdentityManagerError>;
+
+    /// Subscribes to settings change updates.
+    /// Returns an asynchronous changes receiver. When this receiver is dropped, the subscription is safely closed.
+    fn subscribe_to_settings_changes(&self) -> SettingsChangesReceiver;
+
+    /// Subscribes to background visibility status changes.
+    fn subscribe_to_background_visibility_changes(&self) -> BackgroundVisibilityChangedReceiver;
+
+    /// Forgets a saved peer device by its unique record ID.
+    async fn forget_saved_device(&self, record_id: u64) -> Result<(), IdentityManagerError>;
 
     /// The name of the local device.
     ///
@@ -49,7 +76,7 @@ pub trait IdentityManager: Send + Sync {
     /// The type of the local device.
     ///
     /// This helps the remote device to display the correct icon for this device.
-    fn local_device_type(&self) -> FormFactor;
+    fn local_device_type(&self) -> DeviceType;
 
     /// The stable device ID of the local device.
     ///
@@ -69,75 +96,90 @@ pub trait IdentityManager: Send + Sync {
     /// This is used to prove our identity to the remote device.
     fn encrypted_local_identity(&self) -> Option<Vec<u8>>;
 
-    /// Fetch a V0 Broadcast Credential prepared for `up_adv` V0 serialization.
-    #[cfg(feature = "encrypted_identity")]
-    fn get_v0_broadcast_credential_with_salt(
+    /// Fetch a Fixed Broadcast Credential prepared for `up_adv` Fixed serialization.
+    fn get_fixed_broadcast_credential_with_salt(
         &self,
-        visibility: VisibilityScope,
-    ) -> Result<
-        (up_adv::credential::v0::V0BroadcastCredential, ldt_np_adv::V0Salt),
-        crate::errors::CredentialsError,
-    >;
+        scope: &CredentialScope,
+    ) -> Result<(FixedBroadcastCredential, V0Salt), CredentialsError>;
 
-    /// Fetch all of the active V1 broadcast credentials prepared for `up_adv` V1 serialization.
-    #[cfg(feature = "encrypted_identity")]
-    fn get_v1_broadcast_credentials(
+    /// Fetch broadcast credentials matching the scope prepared for `up_adv` serialization.
+    fn get_broadcast_credentials(
         &self,
-        visibility: &VisibilityScope,
-    ) -> Result<Vec<up_adv::credential::v1::V1BroadcastCredential>, crate::errors::CredentialsError>;
+        scope: &CredentialScope,
+    ) -> Result<Vec<BroadcastCredential>, CredentialsError>;
+
+    /// Fetch key seeds for remote FIH derivation.
+    fn get_remote_fih_key_seeds(
+        &self,
+    ) -> Result<Vec<[u8; crate::credentials::KEY_SEED_LEN]>, CredentialsError>;
 
     /// Fetch the private group discovery credential book (includes self + family scope credentials).
-    #[cfg(feature = "encrypted_identity")]
     fn get_private_group_discovery_credential_book(
         &self,
     ) -> Result<
-        std::sync::Arc<
-            up_adv::credential::book::PrecalculatedOwnedCredentialBookWithId<
-                crate::credentials::EncryptedMetadata,
-            >,
-        >,
-        crate::errors::CredentialsError,
+        std::sync::Arc<PrecalculatedOwnedCredentialBookWithId<EncryptedMetadata>>,
+        CredentialsError,
     >;
 
     /// Fetch a frequently used contact discovery credential book (LRU cache).
-    #[cfg(feature = "encrypted_identity")]
     fn get_frequent_contact_discovery_credential_book(
         &self,
     ) -> Result<
-        std::sync::Arc<
-            up_adv::credential::book::PrecalculatedOwnedCredentialBookWithId<
-                crate::credentials::EncryptedMetadata,
-            >,
-        >,
-        crate::errors::CredentialsError,
+        std::sync::Arc<PrecalculatedOwnedCredentialBookWithId<EncryptedMetadata>>,
+        CredentialsError,
     >;
 
     /// Fetch an on-demand contact discovery credential book prepared for `up_adv` deserialization.
-    #[cfg(feature = "encrypted_identity")]
     fn get_on_demand_contact_discovery_credential_book(
         &self,
-    ) -> Result<
-        crate::credentials::lazy_book::LazyDiscoveryCredentialBook,
-        crate::errors::CredentialsError,
-    >;
+    ) -> Result<LazyDiscoveryCredentialBook, CredentialsError>;
 
     /// Notify that a contact credential with the given ID successfully decrypted an advertisement.
-    #[cfg(feature = "encrypted_identity")]
     fn notify_contact_credential_used(&self, id: i64);
 
     /// Derive visibility scope of a decrypted advertisement from the decrypted discovery credential ID.
-    #[cfg(feature = "encrypted_identity")]
     fn get_identity_handle_from_id(&self, id: i64) -> Option<IdentityHandle>;
 
     /// Broadcast credential change listener.
     async fn broadcast_credentials_changed(&self) -> Result<VisibilityScope, IdentityManagerError>;
 
     /// Peer discovery credential change listener.
-    async fn discovery_credentials_changed(&self) -> Result<(), IdentityManagerError>;
+    fn subscribe_to_discovery_credentials_changes(&self) -> DiscoveryCredentialsChangesReceiver;
+
+    /// Generate temporary credentials out of a seed.
+    fn generate_temp_credentials(
+        &self,
+        parent_handle: Option<IdentityHandle>,
+        seed: &[u8],
+    ) -> Result<IdentityHandle, CredentialsError>;
+
+    /// Generate a unique one-time temporary connection signing key pair.
+    fn generate_temp_signing_key_pair(&self)
+        -> Result<(IdentityHandle, Vec<u8>), CredentialsError>;
+
+    /// Attach peer public key and optional metadata for verification.
+    fn attach_public_key_with_metadata(
+        &self,
+        handle: &IdentityHandle,
+        public_key: &[u8],
+        metadata: Option<DeviceIdentityMetaData>,
+    ) -> Result<(), crate::errors::AuthenticationError>;
+
+    /// Returns the local public keys of active Saved Devices
+    /// matching the given visibility scope.
+    fn get_local_saved_device_public_keys(
+        &self,
+        visibility_scope: &VisibilityScope,
+    ) -> Result<Vec<Vec<u8>>, IdentityManagerError>;
+
+    /// Returns the active SavedDeviceRecords matching the given visibility scope.
+    fn get_saved_device_records(
+        &self,
+        visibility_scope: &VisibilityScope,
+    ) -> Result<Vec<SavedDeviceRecord>, IdentityManagerError>;
 }
 
 /// Trait providing authentication services, such as signing data with identity-linked keys.
-#[cfg(feature = "encrypted_identity")]
 #[cfg_attr(feature = "test-utils", automock)]
 #[async_trait]
 pub trait Authentication: Send + Sync {
@@ -155,18 +197,29 @@ pub trait Authentication: Send + Sync {
     fn sign(&self, handle: &IdentityHandle, data: &[u8]) -> Result<Vec<u8>, AuthenticationError>;
 
     /// Generates identity data for the TLS handshake initiation, where the passed identity handle represents the discovered peer identity.
-    /// TODO: replace stubs with real binary fuse filter implementation.
     fn get_identity_proof(
         &self,
         peer_identity_handle: &IdentityHandle,
     ) -> Result<crate::types::IdentityProof, AuthenticationError>;
 
+    /// Resolves the chosen peer identity from the local active identities.
+    fn resolve_chosen_peer_identity(
+        &self,
+        salt: [u8; 4],
+        chosen_peer_hash: u64,
+    ) -> Result<Option<crate::types::MatchedLocalIdentity>, AuthenticationError>;
+
     /// Reconstructs the filter and performs key hashing to match identities (Stub version).
-    /// TODO: Select binary fuse filter implementation in google3 to replace stub impl.
     fn match_identities_against_filter(
         &self,
         salt: [u8; 4],
-        chosen_peer_identity: u64,
+        matched_local_identity: Option<IdentityHandle>,
         filter_bytes: &[u8],
-    ) -> Result<crate::types::MatchResult, AuthenticationError>;
+    ) -> Result<crate::types::MatchedRemoteIdentity, AuthenticationError>;
+
+    /// Gets the SPKI DER-encoded public key of the peer associated with the given handle.
+    fn get_peer_public_key(
+        &self,
+        handle: &IdentityHandle,
+    ) -> Result<Option<Vec<u8>>, AuthenticationError>;
 }

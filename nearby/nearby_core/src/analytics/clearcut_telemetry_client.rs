@@ -31,7 +31,7 @@ use clearcut_logger::{
     log_uploader::{ClearcutHTTPTransportError, ClearcutUploader, ClearcutUploaderError},
     ClientInfo, LogContext, LogSource,
 };
-use core_analytics_proto::PresenceClientLog;
+use core_analytics_proto::BetoCoreLog;
 use log::{error, info, warn};
 use protobuf::Serialize;
 use std::path::PathBuf;
@@ -96,7 +96,7 @@ impl Drop for ClearcutTelemetryClient {
 
 #[async_trait]
 impl TelemetryClient for ClearcutTelemetryClient {
-    async fn log(&mut self, log: PresenceClientLog) -> Result<(), Error> {
+    async fn log(&mut self, log: BetoCoreLog) -> Result<(), Error> {
         let clearcut_event = ClearcutEvent::new(
             log.serialize().unwrap_or_default(),
             Vec::new(),

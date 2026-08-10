@@ -61,13 +61,18 @@ impl HttpRequest {
     pub fn body(&mut self) -> Option<&mut HttpBody> {
         self.body.as_mut()
     }
+
+    /// Takes and returns the request body, if any, leaving `None` in its place.
+    pub fn take_body(&mut self) -> Option<HttpBody> {
+        self.body.take()
+    }
 }
 
 /// Builder for creating an [`HttpRequest`].
 pub struct HttpRequestBuilder {
     method: HttpMethod,
     path: String,
-    headers: HashMap<&'static str, String>,
+    headers: HashMap<String, String>,
     content_type: String,
     length_encoding: LengthEncoding,
     body: Option<Box<dyn AsyncRead + Send + Sync + Unpin + 'static>>,
@@ -93,8 +98,8 @@ impl HttpRequestBuilder {
     }
 
     /// Adds a header to the request.
-    pub fn add_header(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        let _ = self.headers.insert(name, value.into());
+    pub fn add_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        let _ = self.headers.insert(name.into(), value.into());
         self
     }
 
@@ -155,6 +160,11 @@ impl HttpBody {
     pub fn reader(&mut self) -> &mut (dyn AsyncRead + Send + Sync + Unpin + 'static) {
         &mut *self.reader
     }
+
+    /// Consumes the `HttpBody` and returns the inner reader.
+    pub fn into_reader(self) -> Box<dyn AsyncRead + Send + Sync + Unpin + 'static> {
+        self.reader
+    }
 }
 
 /// Defines how the length of the HTTP body is encoded.
@@ -189,7 +199,7 @@ pub enum HttpMethod {
 
 /// Represents the headers of an HTTP request or response.
 pub struct Header {
-    name_value_pairs: HashMap<&'static str, String>,
+    name_value_pairs: HashMap<String, String>,
 }
 
 impl Header {
@@ -199,8 +209,8 @@ impl Header {
     }
 
     /// Returns an iterator over the header name-value pairs.
-    pub fn iter(&self) -> impl Iterator<Item = (&'static str, &str)> {
-        self.name_value_pairs.iter().map(|(k, v)| (*k, v.as_str()))
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.name_value_pairs.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 }
 
@@ -231,12 +241,17 @@ impl HttpResponse {
     pub fn body(&mut self) -> Option<&mut HttpBody> {
         self.body.as_mut()
     }
+
+    /// Takes and returns the response body, if any, leaving `None` in its place.
+    pub fn take_body(&mut self) -> Option<HttpBody> {
+        self.body.take()
+    }
 }
 
 /// Builder for creating an [`HttpResponse`].
 pub struct HttpResponseBuilder {
     status_code: StatusCode,
-    headers: HashMap<&'static str, String>,
+    headers: HashMap<String, String>,
     content_type: String,
     length_encoding: LengthEncoding,
     body: Option<Box<dyn AsyncRead + Send + Sync + Unpin + 'static>>,
@@ -255,8 +270,8 @@ impl HttpResponseBuilder {
     }
 
     /// Adds a header to the response.
-    pub fn add_header(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        let _ = self.headers.insert(name, value.into());
+    pub fn add_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        let _ = self.headers.insert(name.into(), value.into());
         self
     }
 

@@ -25,6 +25,8 @@ package com.google.android.nearby.medium;
 import android.content.Context;
 import androidx.annotation.Keep;
 import com.goog.android.nearby.bleffi.Ble;
+import com.google.android.nearby.wifidirectffi.WifiDirect;
+import com.google.android.nearby.wifiutilitiesffi.WifiUtilities;
 
 /** Centralized initializer for all Nearby mediums. */
 @Keep
@@ -34,5 +36,11 @@ public final class MediumInitializer {
   public static void initialize(Context context) {
     // Initialize BLE
     Ble.initOnce(context);
+
+    // Initialize Wi-Fi Utilities
+    WifiUtilities.initOnce(context);
+
+    // Initialize Wi-Fi Direct
+    WifiDirect.initOnce(context);
   }
 }

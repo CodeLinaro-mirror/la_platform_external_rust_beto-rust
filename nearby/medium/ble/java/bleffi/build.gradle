@@ -47,12 +47,8 @@ android {
 
 tasks.withType(Test) {
     // Path to search the native library built by Rust.
-    systemProperty "java.library.path", "$projectDir/../../../../target/debug"
-    // This can also be configured in Android testOptions.
-    // This will force the tests to run sequentially by assign each test a JVM.
-    // We need this to enforce Ble.initOnce() to be called on once in a JVM.
-    // TODO: find a way to run tests in parallel.
-    forkEvery = 1
+    def targetSubDir = file("$projectDir/../../../../.target").exists() ? ".target" : "target"
+    systemProperty "java.library.path", "$projectDir/../../../../${targetSubDir}/debug"
     dependsOn 'buildRust'
     testLogging {
         // Show standard out and standard error of the test JVM(s) on the console
@@ -68,7 +64,7 @@ tasks.withType(Test) {
 
 task buildRust(type: Exec) {
     workingDir "$projectDir/src/test/rust"
-    commandLine 'cargo', 'build',  '--features', 'jni'
+    commandLine 'cargo', 'build', '--features', 'jni'
 }
 
 dependencies {

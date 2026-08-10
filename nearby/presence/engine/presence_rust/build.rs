@@ -20,9 +20,28 @@ const C_OUTPUT_HEADER_FILE: &str = "include/endpoint_info_ffi.h";
 fn main() {
     let crate_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
 
+    println!("cargo:rerun-if-changed={C_CONFIG}");
+    println!("cargo:rerun-if-changed=build.rs");
+    track_dir(std::path::Path::new("src"));
+
     let config_file = format!("{crate_dir}/{C_CONFIG}");
     let config = cbindgen::Config::from_file(config_file).expect("Config file should exist");
     generate_c_header(&crate_dir, config);
+}
+
+#[allow(clippy::unwrap_used)]
+fn track_dir(dir: &std::path::Path) {
+    if dir.is_dir() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_dir() {
+                track_dir(&path);
+            } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
+                println!("cargo:rerun-if-changed={}", path.display());
+            }
+        }
+    }
 }
 
 fn generate_c_header(crate_dir: &String, config: cbindgen::Config) {

@@ -30,15 +30,22 @@ import java.util.List;
 
 public class BleTest implements BleFfiTest.BleFfiTestCallback {
 
-  // This can only be called once.
+  // Used by AOSP tests.
   public static boolean initOnce(Context context) {
-    // Load the native lib.
     BleFfiTest.initOnce();
-    // Initialize the native lib.
     return Ble.initOnce(context);
   }
 
+  // Used by AOSP tests.
   public static BleTest create() {
+    BleTest bleTest = new BleTest();
+    bleTest.mBleFfiTest = new BleFfiTest(bleTest);
+    return bleTest;
+  }
+
+  // Used by Google3 tests.
+  public static BleTest create(Context context) {
+    Ble.initOnce(context);
     BleTest bleTest = new BleTest();
     bleTest.mBleFfiTest = new BleFfiTest(bleTest);
     return bleTest;

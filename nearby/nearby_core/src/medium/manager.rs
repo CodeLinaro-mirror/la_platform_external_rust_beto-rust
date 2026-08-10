@@ -40,58 +40,41 @@ mod broadcast;
 mod connection;
 mod scan;
 mod server;
-mod sockets;
-mod wifi;
+pub mod sockets;
+pub(crate) mod wifi;
 
+use crate::medium::ble_network::BleNetwork;
 use crate::medium::manager::broadcast::BroadcastState;
 use crate::medium::manager::connection::ConnectionState;
 use crate::medium::manager::scan::ScanState;
 use crate::medium::manager::server::ServerState;
 use crate::medium::manager::wifi::WifiMediumApi;
-#[allow(unused_imports)]
 use crate::medium::{
-    BroadcastMedium, BroadcastMediumRequest, BroadcastPriority, ConnectionInfo, ConnectionServerId,
+    BroadcastMedium, BroadcastMediumRequest, BroadcastPriority, ConnectionServerId,
     ConnectionServerInfo, ConnectionServerType, IncomingConnectionListener,
-    MediumConnectionRequest, MediumError, MediumManager, MediumScanPriority, Network,
-    NetworkClientConfig, NetworkHostConfig, NetworkInfo, NetworkRole, NetworkType, PhysicalSocket,
-    ScanEvent, ScanMedium,
+    MediumConnectionRequest, MediumError, MediumManager, MediumScanPriority, Network, NetworkRole,
+    NetworkType, PhysicalSocket, ScanEvent, ScanMedium,
 };
-use crate::{AlreadySubscribed, UserResolvableError};
+use crate::AlreadySubscribed;
 use ::ble::api::uuids::BleUuid;
 use ::ble::api::BleApi;
-use ::ip_network::api::NetworkApi;
 use ::mdns::api::MdnsApi;
 use ::wifi_aware::WifiAwareMedium;
-use ::wifi_direct::{
-    WifiDirectGroupConfig, WifiDirectGroupCreateResult, WifiDirectGroupJoinRequest,
-    WifiDirectGroupToken, WifiDirectMedium,
-};
+use ::wifi_direct::WifiDirectMedium;
 use ::wifi_utilities::{WifiMediumUtilities, WifiOperationMode};
 use async_trait::async_trait;
-#[allow(unused_imports)]
-use log::info;
-#[allow(unused_imports)]
-use mdns::api::{
-    MdnsDiscoveryError, MdnsDiscoveryHandle, MdnsDiscoveryRequest, MdnsRegistrationError,
-    MdnsRegistrationHandle, MdnsRegistrationRequest,
-};
-#[allow(unused_imports)]
-use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
-#[allow(unused_imports)]
-use std::hash::{Hash, Hasher};
-use std::net::IpAddr;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
+use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use tokio_util::sync::CancellationToken;
+use unified_protocol_common::IOContext;
 
 const INCOMING_SOCKET_BUFFER_SIZE: usize = 10;
 /// The buffer size for the channel that sends scan events from the `BleScan` manager to the
 /// `MediumManager`.
 const SCAN_EVENT_BUFFER_SIZE: usize = 100;
-/// The service data UUID for Nearby Presence.
-pub(super) const NP_BLE_SERVICE_DATA_UUID: BleUuid = BleUuid::Uuid16([0xfc, 0xf1]);
-/// The service data UUID for Nearby Connections.
-pub(super) const NC_BLE_SERVICE_DATA_UUID: BleUuid = BleUuid::Uuid16([0xfe, 0xf3]);
+/// The service data UUID Unified Protocol uses for BLE.
+pub(super) const UP_BLE_SERVICE_DATA_UUID: BleUuid = BleUuid::Uuid16([0xfc, 0x3e]);
 
 /// The duration in milliseconds to wait before considering a BLE device to be lost.
 pub(super) const BLE_RESULT_LOST_TIMEOUT_MILLIS: u64 = 10 * 1000;
@@ -100,63 +83,8 @@ pub(super) const UP_MDNS_SERVICE_TYPE: &str = "_betocoreup._udp.";
 pub(super) const TXT_KEY_BROADCAST_PACKET: &str = "bp";
 const TXT_KEY_PORT: &str = "port";
 
-// Struct to wrap the WifiDirectGroup from the wifi_direct crate
-#[derive(Debug)]
-#[allow(dead_code)]
-struct WifiDirectGroupHandle {
-    group: WifiDirectGroupCreateResult,
-    wifi_medium_api: Arc<AsyncMutex<WifiMediumApi>>,
-}
-
-#[async_trait]
-impl Network for WifiDirectGroupHandle {
-    fn network_info(&self) -> NetworkInfo {
-        NetworkInfo {
-            network_type: NetworkType::WifiDirect,
-            network_role: NetworkRole::Host,
-            ip_address: self.group.owner_ip_addr,
-        }
-    }
-
-    async fn teardown(&mut self) {
-        let api = self.wifi_medium_api.lock().await;
-        if let Err(e) = api.remove_wifi_direct_connection(self.group.group_token).await {
-            log::error!("Failed to remove WifiDirect group: {e:?}");
-        }
-    }
-}
-
-// Struct to wrap the WifiDirectGroup for the client side
-#[derive(Debug)]
-#[allow(dead_code)]
-struct WifiDirectClientHandle {
-    group: WifiDirectGroupJoinRequest,
-    wifi_medium_api: Arc<AsyncMutex<WifiMediumApi>>,
-    local_ip_addr: IpAddr,
-    group_token: WifiDirectGroupToken,
-}
-
-#[async_trait]
-impl Network for WifiDirectClientHandle {
-    fn network_info(&self) -> NetworkInfo {
-        NetworkInfo {
-            network_type: NetworkType::WifiDirect,
-            network_role: NetworkRole::Client,
-            ip_address: self.local_ip_addr,
-        }
-    }
-
-    async fn teardown(&mut self) {
-        let api = self.wifi_medium_api.lock().await;
-        // TODO: Use the correct group token.
-        if let Err(e) = api.remove_wifi_direct_connection(self.group_token).await {
-            log::error!("Failed to disconnect from WifiDirect group: {e:?}");
-        }
-    }
-}
-
 /// Manages all physical communication mediums (e.g., BLE, Wi-Fi).
-pub(crate) struct MediumManagerImpl {
+pub struct MediumManagerImpl {
     /// Manages the connection server state for all mediums.
     server_state: ServerState,
     /// Manages the state and operations for broadcasting across various mediums (e.g., BLE, mDNS).
@@ -167,11 +95,13 @@ pub(crate) struct MediumManagerImpl {
     connection_state: ConnectionState,
     wifi_medium_api: Option<Arc<AsyncMutex<WifiMediumApi>>>,
     #[allow(dead_code)]
-    network_api: Option<Arc<dyn NetworkApi>>,
-    #[allow(dead_code)]
     wifi_aware_api: Option<Arc<AsyncMutex<dyn WifiAwareMedium>>>,
     #[allow(dead_code)]
     mdns_api: Option<Arc<dyn MdnsApi>>,
+    #[allow(dead_code)]
+    nfc_provider: Option<Arc<dyn crate::medium::nfc::NfcProvider>>,
+    _io_context: IOContext,
+    adhoc_network_manager: Arc<dyn crate::medium::adhoc_network::AdhocNetworkManager>,
 }
 
 #[async_trait]
@@ -206,8 +136,9 @@ impl MediumManager for MediumManagerImpl {
         &self,
         priority: MediumScanPriority,
         mediums: HashSet<ScanMedium>,
+        fixed_identity_hashes: Option<Vec<identity_codec::api::FixedIdentityHash>>,
     ) -> Result<(), MediumError> {
-        self.scan_state.update_scan(priority, mediums).await
+        self.scan_state.update_scan(priority, mediums, fixed_identity_hashes).await
     }
 
     /// Returns the next scan event.
@@ -220,9 +151,8 @@ impl MediumManager for MediumManagerImpl {
         self.scan_state.supported_discovery_mediums()
     }
 
-    #[allow(unused)]
-    fn user_resolvable_error(&self) -> watch::Receiver<Arc<HashSet<UserResolvableError>>> {
-        todo!()
+    fn is_wifi_aware_supported(&self) -> bool {
+        self.wifi_aware_api.is_some()
     }
 
     async fn connect(
@@ -233,90 +163,20 @@ impl MediumManager for MediumManagerImpl {
         self.connection_state.connect(connection_request, cancellation_token).await
     }
 
-    async fn host_network(
+    async fn connect_as_network(
         &self,
-        config: NetworkHostConfig,
+        connection_request: MediumConnectionRequest,
         cancellation_token: CancellationToken,
     ) -> Result<Box<dyn Network>, MediumError> {
-        let network: Box<dyn Network> = match config {
-            NetworkHostConfig::WifiDirect { ssid, password, frequency } => {
-                if let Some(wifi_medium_api_mutex) = &self.wifi_medium_api {
-                    let config = WifiDirectGroupConfig {
-                        ssid,
-                        passphrase: password,
-                        channel: frequency.map(|f| f as u16),
-                    };
-
-                    let api = wifi_medium_api_mutex.lock().await;
-                    let mut wifi_direct = api.wifi_direct_api.lock().await;
-
-                    let group = tokio::select! {
-                        _ = cancellation_token.cancelled() => {
-                            return Err(MediumError::InternalError("host_network WifiDirect cancelled".to_string()));
-                        }
-
-                        res = wifi_direct.create_group(config, cancellation_token.clone()) => {
-                            res.map_err(|e| MediumError::InternalError(format!("Failed to create WifiDirect group: {e:?}")))?
-                        }
-                    };
-                    let group_handle = WifiDirectGroupHandle {
-                        group,
-                        wifi_medium_api: wifi_medium_api_mutex.clone(),
-                    };
-
-                    Box::new(group_handle)
-                } else {
-                    return Err(MediumError::UnsupportedMedium(
-                        super::ConnectionMedium::WifiDirect { network_role: NetworkRole::Host },
-                    ));
-                }
-            }
-        };
-
-        Ok(network)
+        let socket = self.connect(connection_request, cancellation_token).await?;
+        let ble_net = BleNetwork::new(socket, NetworkRole::Client)
+            .await
+            .map_err(|e| MediumError::ConnectionFailed(e.to_string()))?;
+        Ok(Box::new(ble_net))
     }
 
-    /// Joins an existing adhoc Wi-Fi network.
-    async fn join_network(
-        &self,
-        config: NetworkClientConfig,
-        cancellation_token: CancellationToken,
-    ) -> Result<Box<dyn Network>, MediumError> {
-        match config {
-            NetworkClientConfig::WifiDirect { ssid, password, frequency } => {
-                if let Some(wifi_medium_api_mutex) = &self.wifi_medium_api {
-                    // ... tentative group logic ...
-                    let tentative_group = WifiDirectGroupJoinRequest {
-                        ssid,
-                        passphrase: password,
-                        frequency_mhz: frequency as u16,
-                    };
-
-                    let api = wifi_medium_api_mutex.lock().await;
-                    let mut wifi_direct = api.wifi_direct_api.lock().await;
-                    let client_network_info = tokio::select! {
-                        _ = cancellation_token.cancelled() => {
-                            return Err(MediumError::InternalError("join_network WifiDirect cancelled".to_string()));
-                        }
-                        res = wifi_direct.connect_to_group(tentative_group.clone(), cancellation_token.clone()) => {
-                            res.map_err(|e| MediumError::InternalError(format!("Failed to join WifiDirect group: {e:?}")))?
-                        }
-                    };
-
-                    let client_handle = WifiDirectClientHandle {
-                        group: tentative_group,
-                        wifi_medium_api: wifi_medium_api_mutex.clone(),
-                        local_ip_addr: client_network_info.interface_ip_addr,
-                        group_token: client_network_info.group_token,
-                    };
-                    Ok(Box::new(client_handle))
-                } else {
-                    Err(MediumError::UnsupportedMedium(super::ConnectionMedium::WifiDirect {
-                        network_role: NetworkRole::Client,
-                    }))
-                }
-            }
-        }
+    fn adhoc_network_manager(&self) -> Arc<dyn crate::medium::adhoc_network::AdhocNetworkManager> {
+        self.adhoc_network_manager.clone()
     }
 
     /// Returns a receiver for monitoring active server sockets.
@@ -390,16 +250,16 @@ impl MediumManager for MediumManagerImpl {
         wifi_utils.get_available_frequencies(operation_mode).map_err(Into::into)
     }
 
-    /// Select an optimal Wi-Fi frequency given the local and remote device capabilities.
+    /// Select an optimal Wi-Fi frequency given the host and client device capabilities.
     ///
-    /// For Wi-Fi Direct, this function should only be called by the group owner device.
+    /// This function should only be called by the client device.
     ///
     /// # Arguments
     ///
     /// * `network_type` - the type of the network (ex. Wi-Fi Direct, Wi-Fi Aware)
-    /// * `remote_frequencies` - the frequencies available on the remote device
-    /// * `remote_ap_frequency` - the frequency (in MHz) of the connected AP for the
-    ///                           remote device, or `None` if no AP is connected
+    /// * `host_frequencies` - the frequencies available on the host device
+    /// * `host_ap_frequency` - the frequency (in MHz) of the connected AP for the
+    ///                         host device, or `None` if no AP is connected
     ///
     /// # Returns
     ///
@@ -410,8 +270,8 @@ impl MediumManager for MediumManagerImpl {
     async fn select_optimal_wifi_frequency(
         &self,
         network_type: NetworkType,
-        remote_frequencies: &[u32],
-        remote_ap_frequency: Option<u32>,
+        host_frequencies: &[u32],
+        host_ap_frequency: Option<u32>,
     ) -> Result<u32, MediumError> {
         let wifi_utils = self.get_wifi_utils().await?;
         if !wifi_utils.is_wifi_enabled() {
@@ -420,16 +280,16 @@ impl MediumManager for MediumManagerImpl {
         }
         let scan_frequencies = wifi_utils.get_scan_frequencies().ok();
 
-        // Function should only be called by the device in the host role
-        let network_role = Some(NetworkRole::Host);
-        let local_frequencies =
+        // Function should only be called by the device in the client role
+        let network_role = Some(NetworkRole::Client);
+        let client_frequencies =
             self.get_available_wifi_frequencies(network_type, network_role).await?;
-        let local_ap_frequency = self.get_connected_ap_frequency().await?;
+        let client_ap_frequency = self.get_connected_ap_frequency().await?;
         WifiMediumApi::select_optimal_wifi_frequency(
-            &local_frequencies,
-            remote_frequencies,
-            local_ap_frequency,
-            remote_ap_frequency,
+            &client_frequencies,
+            host_frequencies,
+            client_ap_frequency,
+            host_ap_frequency,
             scan_frequencies,
         )
     }
@@ -451,28 +311,63 @@ impl MediumManager for MediumManagerImpl {
 }
 
 impl MediumManagerImpl {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         ble_api: Arc<dyn BleApi>,
         mdns_api: Option<Arc<dyn MdnsApi>>,
         wifi_direct_api: Option<Arc<AsyncMutex<dyn WifiDirectMedium>>>,
         wifi_aware_api: Option<Arc<AsyncMutex<dyn WifiAwareMedium>>>,
         wifi_utilities_api: Option<Arc<dyn WifiMediumUtilities>>,
-        network_api: Option<Arc<dyn NetworkApi>>,
+        nfc_provider: Option<Arc<dyn crate::medium::nfc::NfcProvider>>,
+        io_context: IOContext,
     ) -> Self {
-        let broadcast_state = BroadcastState::new(ble_api.clone(), mdns_api.clone());
         let wifi_medium = wifi_direct_api.as_ref().map(|api| {
             Arc::new(AsyncMutex::new(WifiMediumApi::new(api.clone(), wifi_utilities_api.clone())))
         });
 
+        let (incoming_connection_sender, incoming_connection_receiver) =
+            mpsc::channel(INCOMING_SOCKET_BUFFER_SIZE);
+
+        let adhoc_network_manager =
+            Arc::new(crate::medium::adhoc_network::AdhocNetworkManagerImpl::new(
+                io_context.clone(),
+                wifi_direct_api.clone(),
+                wifi_aware_api.clone(),
+                wifi_utilities_api.clone(),
+                incoming_connection_sender.clone(),
+            ));
+        adhoc_network_manager.set_weak_self(Arc::downgrade(&adhoc_network_manager));
+
+        let is_wifi_aware_supported = wifi_aware_api.is_some();
+        let broadcast_state = BroadcastState::new(
+            ble_api.clone(),
+            mdns_api.clone(),
+            adhoc_network_manager.clone(),
+            is_wifi_aware_supported,
+        );
+        let scan_state = ScanState::new(
+            ble_api.clone(),
+            mdns_api.clone(),
+            adhoc_network_manager.clone(),
+            is_wifi_aware_supported,
+        );
         Self {
-            server_state: ServerState::new(ble_api.clone(), network_api.clone()),
+            server_state: ServerState::new(
+                ble_api.clone(),
+                io_context.clone(),
+                incoming_connection_sender,
+                incoming_connection_receiver,
+                is_wifi_aware_supported,
+            ),
             broadcast_state,
-            scan_state: ScanState::new(ble_api.clone(), mdns_api.clone()),
-            connection_state: ConnectionState::new(ble_api),
+            scan_state,
+            connection_state: ConnectionState::new(ble_api, nfc_provider.clone()),
             wifi_medium_api: wifi_medium,
-            network_api,
             wifi_aware_api,
             mdns_api,
+            nfc_provider,
+            _io_context: io_context,
+            adhoc_network_manager,
         }
     }
 

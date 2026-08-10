@@ -130,6 +130,26 @@ impl BleFfi for FakeBleFfi {
         let mut sockets = self.inner.l2cap_token_sockets.lock().unwrap();
         let _ = sockets.remove(&token);
     }
+
+    fn connect_gatt(
+        &self,
+        _ble_address: String,
+    ) -> Result<
+        Arc<dyn ble::platform::android::ffi::GattClientFfi>,
+        ble::platform::android::ffi::GattErrorFfi,
+    > {
+        Err(ble::platform::android::ffi::GattErrorFfi::PlatformError)
+    }
+
+    fn start_gatt_server(
+        &self,
+        _service: ble::platform::android::ffi::GattServiceFfi,
+    ) -> Result<
+        Arc<dyn ble::platform::android::ffi::GattServerFfi>,
+        ble::platform::android::ffi::GattErrorFfi,
+    > {
+        Err(ble::platform::android::ffi::GattErrorFfi::PlatformError)
+    }
 }
 
 impl FakeBleFfi {
@@ -251,54 +271,47 @@ impl FakeL2capServerFfi {
     }
 }
 
-use ip_network::platform::android::ffi::{
-    NetworkErrorFfi, NetworkEventReceiverFfi, NetworkFfi, NetworkRequestFfi,
+use wifi_aware::platform::android::ffi::{
+    WifiAwareConnectionConfigFfi, WifiAwareDiscoveredPeersCallback, WifiAwareErrorFfi,
+    WifiAwareFfi, WifiAwareIncomingConnectionsCallback, WifiAwareNetworkInfoFfi, WifiAwarePeerFfi,
+    WifiAwarePublishConfigFfi, WifiAwareSubscribeConfigFfi,
+};
+use wifi_direct::platform::android::ffi::{WifiDirectErrorFfi, WifiDirectFfi};
+use wifi_utilities::platform::android::ffi::{
+    WifiInfraInfoListenerFfi, WifiOperationModeFfi, WifiUtilitiesFfi, WifiUtilityErrorFfi,
 };
 
-#[derive(Debug, Clone, Default)]
-pub(super) struct FakeNetworkFfi;
+#[derive(Clone, Default)]
+pub(super) struct FakeWifiAwareFfi {
+    pub subscriber_callback:
+        Arc<std::sync::Mutex<Option<Arc<dyn WifiAwareDiscoveredPeersCallback>>>>,
+    pub publisher_callback:
+        Arc<std::sync::Mutex<Option<Arc<dyn WifiAwareIncomingConnectionsCallback>>>>,
+}
 
-#[async_trait]
-impl NetworkFfi for FakeNetworkFfi {
-    fn request_network(
-        &self,
-        _request: NetworkRequestFfi,
-    ) -> Result<Arc<dyn NetworkEventReceiverFfi>, NetworkErrorFfi> {
-        // For now, always return an error. This can be expanded later.
-        Err(NetworkErrorFfi::InvalidRequest("FakeNetworkFfi not implemented".to_string()))
+impl std::fmt::Debug for FakeWifiAwareFfi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FakeWifiAwareFfi").finish()
     }
 }
 
-use wifi_aware::platform::android::ffi::{
-    WifiAwareConfigFfi, WifiAwareErrorFfi, WifiAwareFfi, WifiAwareNetworkInfoFfi, WifiAwarePeerFfi,
-};
-use wifi_direct::platform::android::ffi::{
-    WifiDirectErrorFfi, WifiDirectEventReceiverFfi, WifiDirectFfi, WifiDirectRequestFfi,
-};
-use wifi_utilities::platform::android::ffi::{
-    WifiErrorFfi, WifiScanEventReceiverFfi, WifiStateReceiverFfi, WifiUtilitiesFfi,
-};
-
-#[derive(Debug, Clone, Default)]
-pub(super) struct FakeWifiAwareFfi;
-
 #[async_trait]
 impl WifiAwareFfi for FakeWifiAwareFfi {
-    async fn start_publishing(&self, _config: WifiAwareConfigFfi) -> Result<(), WifiAwareErrorFfi> {
+    async fn start_publishing(
+        &self,
+        _config: WifiAwarePublishConfigFfi,
+        callback: Arc<dyn WifiAwareIncomingConnectionsCallback>,
+    ) -> Result<(), WifiAwareErrorFfi> {
+        *self.publisher_callback.lock().unwrap() = Some(callback);
         Ok(())
     }
-    async fn stop_publishing(&self) -> Result<(), WifiAwareErrorFfi> {
+    async fn stop_publishing(&self, _service_name: String) -> Result<(), WifiAwareErrorFfi> {
         Ok(())
     }
-    async fn start_accepting_connections(
+    async fn accept_connection(
         &self,
-        _config: WifiAwareConfigFfi,
-    ) -> Result<WifiAwareNetworkInfoFfi, WifiAwareErrorFfi> {
-        Err(WifiAwareErrorFfi::NotAvailable)
-    }
-    async fn establish_nan_data_path(
-        &self,
-        _config: WifiAwareConfigFfi,
+        _peer_handle_id: i64,
+        _config: WifiAwareConnectionConfigFfi,
     ) -> Result<WifiAwareNetworkInfoFfi, WifiAwareErrorFfi> {
         Err(WifiAwareErrorFfi::NotAvailable)
     }
@@ -307,17 +320,19 @@ impl WifiAwareFfi for FakeWifiAwareFfi {
     }
     async fn start_subscribing(
         &self,
-        _config: WifiAwareConfigFfi,
-    ) -> Result<WifiAwarePeerFfi, WifiAwareErrorFfi> {
-        Err(WifiAwareErrorFfi::NotAvailable)
+        _config: WifiAwareSubscribeConfigFfi,
+        callback: Arc<dyn WifiAwareDiscoveredPeersCallback>,
+    ) -> Result<(), WifiAwareErrorFfi> {
+        *self.subscriber_callback.lock().unwrap() = Some(callback);
+        Ok(())
     }
-    async fn stop_subscribing(&self) -> Result<(), WifiAwareErrorFfi> {
+    async fn stop_subscribing(&self, _service_name: String) -> Result<(), WifiAwareErrorFfi> {
         Ok(())
     }
     async fn initiate_connection(
         &self,
         _peer: WifiAwarePeerFfi,
-        _config: WifiAwareConfigFfi,
+        _config: WifiAwareConnectionConfigFfi,
     ) -> Result<WifiAwareNetworkInfoFfi, WifiAwareErrorFfi> {
         Err(WifiAwareErrorFfi::NotAvailable)
     }
@@ -334,11 +349,28 @@ pub(super) struct FakeWifiDirectFfi;
 
 #[async_trait]
 impl WifiDirectFfi for FakeWifiDirectFfi {
-    fn request_wifi_direct(
+    async fn create_group(
         &self,
-        _request: WifiDirectRequestFfi,
-    ) -> Result<Arc<dyn WifiDirectEventReceiverFfi>, WifiDirectErrorFfi> {
+        _config: wifi_direct::platform::android::ffi::WifiDirectGroupConfigFfi,
+    ) -> Result<
+        wifi_direct::platform::android::ffi::WifiDirectGroupCreateResultFfi,
+        WifiDirectErrorFfi,
+    > {
         Err(WifiDirectErrorFfi::InvalidArgument)
+    }
+
+    async fn connect_to_group(
+        &self,
+        _group_owner: wifi_direct::platform::android::ffi::WifiDirectGroupJoinRequestFfi,
+    ) -> Result<
+        wifi_direct::platform::android::ffi::WifiDirectClientNetworkInfoFfi,
+        WifiDirectErrorFfi,
+    > {
+        Err(WifiDirectErrorFfi::InvalidArgument)
+    }
+
+    async fn remove_group(&self, _group_token: u32) -> Result<(), WifiDirectErrorFfi> {
+        Ok(())
     }
 }
 
@@ -347,13 +379,34 @@ pub(super) struct FakeWifiUtilitiesFfi;
 
 #[async_trait]
 impl WifiUtilitiesFfi for FakeWifiUtilitiesFfi {
-    fn observe_wifi_state(&self) -> Result<Arc<dyn WifiStateReceiverFfi>, WifiErrorFfi> {
-        Err(WifiErrorFfi::NotAvailable)
+    fn is_wifi_enabled(&self) -> bool {
+        false
     }
-    fn start_wifi_scan(&self) -> Result<Arc<dyn WifiScanEventReceiverFfi>, WifiErrorFfi> {
-        Err(WifiErrorFfi::NotAvailable)
+    async fn is_p2p_supported(&self) -> bool {
+        false
     }
-    fn get_active_wifi_network_interface_name(&self) -> Result<Option<String>, WifiErrorFfi> {
-        Ok(None)
+    async fn is_aware_supported(&self) -> bool {
+        false
+    }
+    fn get_available_frequencies(
+        &self,
+        _operation_mode: WifiOperationModeFfi,
+    ) -> Result<Vec<u32>, WifiUtilityErrorFfi> {
+        Err(WifiUtilityErrorFfi::NotAvailable)
+    }
+    fn get_connected_ap_frequency(&self) -> Result<Option<u32>, WifiUtilityErrorFfi> {
+        Err(WifiUtilityErrorFfi::NotAvailable)
+    }
+    fn get_connected_ap_ssid(&self) -> Result<Option<String>, WifiUtilityErrorFfi> {
+        Err(WifiUtilityErrorFfi::NotAvailable)
+    }
+    fn subscribe_wifi_infra_info(
+        &self,
+        _listener: Arc<dyn WifiInfraInfoListenerFfi>,
+    ) -> Result<(), WifiUtilityErrorFfi> {
+        Err(WifiUtilityErrorFfi::NotAvailable)
+    }
+    fn get_scan_frequencies(&self) -> Result<HashMap<u32, u32>, WifiUtilityErrorFfi> {
+        Err(WifiUtilityErrorFfi::NotAvailable)
     }
 }

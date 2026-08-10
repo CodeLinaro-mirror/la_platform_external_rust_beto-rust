@@ -1,10 +1,10 @@
-# Copyright 2026 Google LLC
+# Copyright 2025 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
-#     http://www.apache.org/licenses/LICENSE-2.0
+#      http://www.apache.org/licenses/LICENSE-2.0
 #
 # Unless required by applicable law or agreed to in writing, software
 # distributed under the License is distributed on an "AS IS" BASIS,
@@ -12,43 +12,45 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("@bazel_skylib//rules:build_test.bzl", "build_test")
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+# TODO: b/411712484 - Add Windows build support.
 
-package(
-    default_applicable_licenses = ["//:license"],
-)
+load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
+load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_binary", "rust_library")
+load("//tools/build_defs/build_test:build_test.bzl", "build_test")
+
+package(default_applicable_licenses = ["//third_party/beto_core:license"])
 
 rust_library(
     name = "device_info",
-    srcs = [
-        "src/api.rs",
-        "src/lib.rs",
-        "src/platform.rs",
-    ],
+    srcs = glob(
+        include = ["src/**/*.rs"],
+    ),
+    edition = "2024",
     proc_macro_deps = [
-        "@crate_index//:async-trait",
+        "//third_party/rust/async_trait/v0_1:async_trait",
     ],
     visibility = [
-        "//:__subpackages__",
+        "//third_party/beto_core:__subpackages__",
     ],
     deps = [
-        "@crate_index//:cfg-if",
-        "@crate_index//:lazy_static",
-        "@crate_index//:log",
-        "@crate_index//:thiserror",
-        "@crate_index//:tokio",
+        "//third_party/rust/cfg_if/v1:cfg_if",
+        "//third_party/rust/lazy_static/v1:lazy_static",
+        "//third_party/rust/log/v0_4:log",
+        "//third_party/rust/thiserror/v2:thiserror",
+        "//third_party/rust/tokio/v1:tokio",
     ] + select({
-        "@platforms//os:ios": [
-            "@crate_index//:dispatch2",
-            "@crate_index//:objc2-ui-kit",
+        "//third_party/bazel_platforms/os:android": [
+            "//third_party/rust/android_system_properties/v0_1:android_system_properties",
+            "//third_party/rust/hostname/v0_4:hostname",
         ],
-        "@platforms//os:macos": [
-            "@crate_index//:objc2-foundation",
+        "//third_party/bazel_platforms/os:ios": [
+            "//third_party/rust/dispatch2/v0_3:dispatch2",
+            "//third_party/rust/objc2_ui_kit/v0_3:objc2_ui_kit",
         ],
-        "//conditions:default": [
-            "@crate_index//:hostname",
+        "//third_party/bazel_platforms/os:macos": [
+            "//third_party/rust/objc2_foundation/v0_3:objc2_foundation",
         ],
+        "//conditions:default": ["//third_party/rust/hostname/v0_4:hostname"],
     }),
 )
 
@@ -57,6 +59,7 @@ rust_binary(
     srcs = ["examples/device_info_dumper.rs"],
     deps = [
         ":device_info",
+        "//devtools/rust:rust_okay_here",
     ],
 )
 
@@ -65,5 +68,16 @@ build_test(
     targets = [
         ":device_info",
         ":examples/device_info_dumper",
+    ],
+)
+
+check_dependencies(
+    name = "device_info_dependencies_test",
+    of = [":device_info"],
+    only_depends_on_regexp = "^//(third_party|tools|buildenv)/",
+    tags = [
+        "manual",
+        "noandroid",
+        "notap",
     ],
 )

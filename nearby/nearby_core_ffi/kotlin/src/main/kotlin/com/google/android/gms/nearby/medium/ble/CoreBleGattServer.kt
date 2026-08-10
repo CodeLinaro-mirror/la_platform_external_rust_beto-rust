@@ -317,13 +317,14 @@ class CoreBleGattServer(
           TAG,
           "onCharacteristicReadRequest: Unknown characteristic ${characteristic.uuid} from ${device.address}",
         )
-        platformGattServer?.sendResponse(
-          device,
-          requestId,
-          BluetoothGatt.GATT_FAILURE,
-          offset,
-          null,
-        )
+        val unused =
+          platformGattServer?.sendResponse(
+            device,
+            requestId,
+            BluetoothGatt.GATT_FAILURE,
+            offset,
+            null,
+          )
         return@launch
       }
       val event =
@@ -361,13 +362,14 @@ class CoreBleGattServer(
           "onCharacteristicWriteRequest: Unknown characteristic ${characteristic.uuid} from ${device.address}",
         )
         if (responseNeeded) {
-          platformGattServer?.sendResponse(
-            device,
-            requestId,
-            BluetoothGatt.GATT_FAILURE,
-            offset,
-            null,
-          )
+          val unused =
+            platformGattServer?.sendResponse(
+              device,
+              requestId,
+              BluetoothGatt.GATT_FAILURE,
+              offset,
+              null,
+            )
         }
         return@launch
       }
@@ -377,23 +379,25 @@ class CoreBleGattServer(
         val queue = prepareWriteQueues.computeIfAbsent(deviceAddress) { mutableListOf() }
         queue?.add(PrepareWriteData(requestId, characteristic, offset, value ?: byteArrayOf()))
         if (responseNeeded) {
-          platformGattServer?.sendResponse(
-            device,
-            requestId,
-            BluetoothGatt.GATT_SUCCESS,
-            offset,
-            value,
-          )
+          val unused =
+            platformGattServer?.sendResponse(
+              device,
+              requestId,
+              BluetoothGatt.GATT_SUCCESS,
+              offset,
+              value,
+            )
         }
       } else {
         if (responseNeeded) {
-          platformGattServer?.sendResponse(
-            device,
-            requestId,
-            BluetoothGatt.GATT_SUCCESS,
-            offset,
-            value,
-          )
+          val unused =
+            platformGattServer?.sendResponse(
+              device,
+              requestId,
+              BluetoothGatt.GATT_SUCCESS,
+              offset,
+              value,
+            )
         }
         val event =
           GattServerEventFfi.CharacteristicWriteRequest(
@@ -424,13 +428,14 @@ class CoreBleGattServer(
           TAG,
           "onDescriptorReadRequest: Unknown descriptor ${descriptor.uuid} from ${device.address}",
         )
-        platformGattServer?.sendResponse(
-          device,
-          requestId,
-          BluetoothGatt.GATT_FAILURE,
-          offset,
-          null,
-        )
+        val unused =
+          platformGattServer?.sendResponse(
+            device,
+            requestId,
+            BluetoothGatt.GATT_FAILURE,
+            offset,
+            null,
+          )
         return@launch
       }
       val event =
@@ -464,24 +469,26 @@ class CoreBleGattServer(
           "onDescriptorWriteRequest: Unknown descriptor ${descriptor.uuid} from ${device.address}",
         )
         if (responseNeeded) {
-          platformGattServer?.sendResponse(
-            device,
-            requestId,
-            BluetoothGatt.GATT_FAILURE,
-            offset,
-            null,
-          )
+          val unused =
+            platformGattServer?.sendResponse(
+              device,
+              requestId,
+              BluetoothGatt.GATT_FAILURE,
+              offset,
+              null,
+            )
         }
         return@launch
       }
       if (responseNeeded) {
-        platformGattServer?.sendResponse(
-          device,
-          requestId,
-          BluetoothGatt.GATT_SUCCESS,
-          offset,
-          value,
-        )
+        val unused =
+          platformGattServer?.sendResponse(
+            device,
+            requestId,
+            BluetoothGatt.GATT_SUCCESS,
+            offset,
+            value,
+          )
       }
       val event =
         GattServerEventFfi.DescriptorWriteRequest(
@@ -505,7 +512,8 @@ class CoreBleGattServer(
 
       if (queue == null || queue.isEmpty()) {
         Log.w(TAG, "onExecuteWrite: No prepared writes to execute for $deviceAddress")
-        platformGattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, 0, null)
+        val unused =
+          platformGattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, 0, null)
         return@launch
       }
 
@@ -555,14 +563,23 @@ class CoreBleGattServer(
               Log.e(TAG, "Failed to send CharacteristicWriteRequest event for executed write", e)
             }
           } else {
-            platformGattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, 0, null)
+            val unused =
+              platformGattServer?.sendResponse(
+                device,
+                requestId,
+                BluetoothGatt.GATT_FAILURE,
+                0,
+                null,
+              )
             return@launch
           }
         }
-        platformGattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+        val unused =
+          platformGattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
       } else {
         Log.i(TAG, "onExecuteWrite: Cancelled prepared writes for $deviceAddress")
-        platformGattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+        val unused =
+          platformGattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
       }
     }
   }

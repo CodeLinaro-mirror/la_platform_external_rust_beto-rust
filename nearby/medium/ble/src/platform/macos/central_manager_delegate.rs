@@ -23,7 +23,9 @@
 
 use crate::api::identifier::Identifier;
 use crate::api::uuids::BleUuid;
-use log::warn;
+use crate::api::L2capConnectionError;
+use crate::platform::macos::central_manager::RetainedCBPeripheral;
+use log::{info, warn};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
@@ -32,16 +34,16 @@ use objc2_core_bluetooth::{
     CBAdvertisementDataServiceUUIDsKey, CBAdvertisementDataTxPowerLevelKey, CBCentralManager,
     CBCentralManagerDelegate, CBManagerState, CBPeripheral, CBUUID,
 };
-use objc2_foundation::{NSArray, NSData, NSDictionary, NSNumber, NSString};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSNumber, NSString};
 use objc2_foundation::{NSObject, NSObjectProtocol};
 use std::collections::HashMap;
-use tokio::sync::mpsc::Sender;
+use tokio::sync::broadcast;
 use uuid::Uuid;
 
 define_class!(
      #[derive(Debug)]
      #[unsafe(super = NSObject)]
-     #[ivars = Sender<CentralManagerDelegateEvent>]
+     #[ivars = broadcast::Sender<CentralManagerDelegateEvent>]
      #[name = "CentralManagerDelegate"]
      pub(crate) struct CentralManagerDelegate;
 
@@ -53,9 +55,7 @@ define_class!(
             // SAFETY: Calling `central.state()` is safe as it is a method provided by the `CBCentralManager` object,
             // which is guaranteed to be valid in this context.
             let state = unsafe { central.state() };
-            if self.ivars().try_send(CentralManagerDelegateEvent::StateUpdated {state}).is_err() {
-                warn!("Failed to send StateUpdated event through channel");
-            }
+            let _ = self.ivars().send(CentralManagerDelegateEvent::StateUpdated {state});
         }
 
         #[unsafe(method(centralManager:didDiscoverPeripheral:advertisementData:RSSI:))]
@@ -159,21 +159,44 @@ define_class!(
             };
 
             // If we fail to send, this points to a bug in our code.
-            if self.ivars().try_send(CentralManagerDelegateEvent::DidDiscoverPeripheral {peripheral}).is_err() {
-                warn!("Failed to send DidDiscoverPeripheral event through channel");
-            }
+            let _ = self.ivars().send(CentralManagerDelegateEvent::DidDiscoverPeripheral {peripheral});
+        }
+
+        #[unsafe(method(centralManager:didConnectPeripheral:))]
+        fn delegate_central_manager_did_connect_peripheral(
+            &self,
+            _central: &CBCentralManager,
+            peripheral: &CBPeripheral,
+        ){
+            info!("did connect peripheral is called.");
+            let retained_peripheral = Retained::from(peripheral);
+            let peripheral_wrapper = RetainedCBPeripheral::new(retained_peripheral);
+            let _ = self.ivars().send(CentralManagerDelegateEvent::DidConnectPeripheral { peripheral: peripheral_wrapper });
+        }
+
+        #[unsafe(method(centralManager:didFailToConnectPeripheral:error:))]
+        unsafe fn central_manager_did_fail_to_connect_peripheral_error(
+            &self,
+            _central: &CBCentralManager,
+            _peripheral: &CBPeripheral,
+            error: Option<&NSError>,
+        ){
+            info!("did connect peripheral error {error:?}.");
+            let _ = self.ivars().send(CentralManagerDelegateEvent::DidConnectPeripheralError { error: L2capConnectionError::FailedToConnect });
         }
     }
 );
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum CentralManagerDelegateEvent {
     StateUpdated { state: CBManagerState },
     DidDiscoverPeripheral { peripheral: Peripheral },
+    DidConnectPeripheral { peripheral: RetainedCBPeripheral },
+    DidConnectPeripheralError { error: L2capConnectionError },
 }
 
 impl CentralManagerDelegate {
-    pub(crate) fn new(sender: Sender<CentralManagerDelegateEvent>) -> Retained<Self> {
+    pub(crate) fn new(sender: broadcast::Sender<CentralManagerDelegateEvent>) -> Retained<Self> {
         let this = CentralManagerDelegate::alloc().set_ivars(sender);
         // SAFETY:
         // 1. `init` is a valid method on `NSObject` (the superclass of `CentralManagerDelegate`).

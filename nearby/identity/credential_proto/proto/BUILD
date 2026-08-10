@@ -26,6 +26,7 @@ proto_library(
         "credential.proto",
         "credential_book.proto",
         "metadata.proto",
+        "saved_device_record.proto",
     ],
     strip_import_prefix = "/third_party/beto_core/nearby/identity/credential_proto/proto",
 )

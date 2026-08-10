@@ -27,13 +27,14 @@ use uuid::Uuid;
 use super::BleLibError;
 
 /// Represents a unique identifier for a Bluetooth device.
-/// Apple does not provide Bluetooth address, instead, it assigns a unique identifier when the first time a local manager encounters a peer device.
+/// Apple does not provide Bluetooth address, instead, it assigns a unique identifier when the first
+/// time a local manager encounters a peer device.
 /// See <https://developer.apple.com/documentation/corebluetooth/cbpeer/identifier?language=objc>
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Identifier {
-    #[cfg(target_vendor = "apple")]
+    #[cfg(all(target_vendor = "apple", not(feature = "jni")))]
     uuid: Uuid,
-    #[cfg(not(target_vendor = "apple"))]
+    #[cfg(any(not(target_vendor = "apple"), feature = "jni"))]
     address: BleAddress,
 }
 
@@ -50,54 +51,53 @@ pub enum IdentifierType {
     BleAddress,
 }
 
-/// TODO: Remove this after fully merged the ble library
-#[allow(unused)]
-impl Identifier {
-    /// Returns the raw bytes representing the `Identifier`.
-    pub fn as_bytes(&self) -> Vec<u8> {
-        #[cfg(target_vendor = "apple")]
-        {
-            self.uuid.as_bytes().to_vec()
+// TODO: Remove this after fully merged the ble library
+cfg_if::cfg_if! {
+    if #[cfg(all(target_vendor = "apple", not(feature = "jni")))] {
+        #[allow(unused)]
+        impl Identifier {
+            /// Returns the raw bytes representing the `Identifier`.
+            pub fn as_bytes(&self) -> Vec<u8> {
+                self.uuid.as_bytes().to_vec()
+            }
+
+            /// Returns the type of `Identifier`.
+            pub fn get_type() -> IdentifierType {
+                IdentifierType::Uuid
+            }
+
+            /// Return a Identifier.
+            pub fn new(uuid: Uuid) -> Self {
+                Self { uuid }
+            }
+
+            fn get_identifier(&self) -> Uuid {
+                self.uuid
+            }
         }
-        #[cfg(not(target_vendor = "apple"))]
-        {
-            self.address.as_bytes().to_vec()
+    } else {
+        #[allow(unused)]
+        impl Identifier {
+            /// Returns the raw bytes representing the `Identifier`.
+            pub fn as_bytes(&self) -> Vec<u8> {
+                self.address.as_bytes().to_vec()
+            }
+
+            /// Returns the type of `Identifier`.
+            pub fn get_type() -> IdentifierType {
+                IdentifierType::BleAddress
+            }
+
+            /// Gets the BLE address associated with the identifier.
+            pub fn ble_address(&self) -> BleAddress {
+                self.address
+            }
+
+            /// Creates an identifier from BLE address.
+            pub fn new(address: BleAddress) -> Self {
+                Self { address }
+            }
         }
-    }
-
-    /// Returns the type of `Identifier`.
-    pub fn get_type() -> IdentifierType {
-        #[cfg(target_vendor = "apple")]
-        {
-            IdentifierType::Uuid
-        }
-        #[cfg(not(target_vendor = "apple"))]
-        {
-            IdentifierType::BleAddress
-        }
-    }
-
-    /// Return a Identifier.
-    #[cfg(target_vendor = "apple")]
-    pub fn new(uuid: Uuid) -> Self {
-        Self { uuid }
-    }
-
-    #[cfg(target_vendor = "apple")]
-    fn get_identifier(&self) -> Uuid {
-        self.uuid
-    }
-
-    /// Gets the BLE address associated with the identifier.
-    #[cfg(not(target_vendor = "apple"))]
-    pub fn ble_address(&self) -> BleAddress {
-        self.address
-    }
-
-    /// Creates an identifier from BLE address.
-    #[cfg(not(target_vendor = "apple"))]
-    pub fn new(address: BleAddress) -> Self {
-        Self { address }
     }
 }
 
@@ -151,6 +151,13 @@ impl BleAddress {
     pub fn to_ble_address_string(&self) -> String {
         let parts: Vec<String> = self.val.iter().map(|byte| format!("{byte:02X}")).collect();
         parts.join(":")
+    }
+
+    /// Returns the BLE Address as a 64-bit integer.
+    pub fn to_u64(&self) -> u64 {
+        let mut bytes = [0u8; 8];
+        bytes[2..8].copy_from_slice(&self.val);
+        u64::from_be_bytes(bytes)
     }
 }
 

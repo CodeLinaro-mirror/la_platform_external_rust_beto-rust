@@ -22,30 +22,30 @@
 
 //! This module provides the public API for the Nearby Device-to-Device (D2D) connection system.
 //!
-//! The main entry point is the [`crate::DeviceToDeviceInteractionClient`] trait, which provides
+//! The main entry point is the [`DeviceToDeviceInteractionClient`] trait, which provides
 //! methods for discovering nearby devices, registering services for discovery, and
 //! establishing secure communication channels.
 //!
 //! # Main Components
-//! - [`crate::DeviceToDeviceInteractionClient`]: The primary interface for all D2D operations.
+//! - [`DeviceToDeviceInteractionClient`]: The primary interface for all D2D operations.
 //! - [`DeviceInfo`]: Represents a discovered nearby device.
 //! - [`Session`]: Represents an established connection with a device (Client or Server side).
-//! - [`crate::ServiceConfig`]: Configuration for registering a local service.
-//! - [`crate::SessionConfig`]: Configuration for a discovery or connection session.
+//! - [`ServiceConfig`]: Configuration for registering a local service.
+//! - [`SessionConfig`]: Configuration for a discovery or connection session.
 
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
-mod coap;
 mod discovery;
 mod http;
 mod registration;
 mod session;
 
-pub use crate::service_v2;
+pub use crate::service;
 use async_trait::async_trait;
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
-pub use coap::*;
 pub use discovery::*;
 pub use http::*;
+use identity_manager::{
+    api::SettingsChangesReceiver,
+    types::{IdentityProviderConfig, Settings},
+};
 pub use registration::*;
 pub use session::*;
 use std::fmt::Debug;
@@ -79,30 +79,60 @@ pub trait DeviceToDeviceInteractionClient: Send + Sync {
     ) -> Result<Box<dyn DiscoveredDeviceHandler>, DeviceToDeviceError>;
 }
 
-/// Data extracted from a QR code, used for out-of-band authentication.
+/// Client for managing identity operations in V2.
+#[async_trait]
+pub trait IdentityManagerClient: Send + Sync {
+    /// Registers an identity provider.
+    fn register_identity_provider(
+        &self,
+        provider: Box<dyn identity_provider::api::IdentityProvider>,
+        config: IdentityProviderConfig,
+    );
+
+    /// Unregisters an identity provider.
+    async fn unregister_identity_provider(
+        &self,
+        provider_name: unified_protocol_common::ProviderName,
+    );
+
+    /// Updates the local settings.
+    async fn set_settings(&self, settings: Settings) -> Result<(), crate::BetoCoreError>;
+
+    /// Gets the local settings.
+    fn get_settings(&self) -> Result<Settings, crate::BetoCoreError>;
+
+    /// Subscribes to settings change updates stream.
+    /// Returns an asynchronous channel changes receiver. When this receiver is dropped, the subscription closes safely.
+    fn subscribe_to_settings_changes(&self) -> SettingsChangesReceiver;
+
+    /// Forgets a peer device by its unique record ID.
+    async fn forget_saved_device(&self, record_id: u64) -> Result<(), crate::BetoCoreError>;
+}
+
+/// Data exchanged via out-of-band channels, used for out-of-band authentication.
 ///
-/// QR codes can be used to simplify the connection process by providing a secure
-/// way to exchange initial connection parameters (like public keys) out-of-band.
+/// Out-of-band discovery payloads can be used to simplify the connection process by providing a secure
+/// way to exchange initial connection parameters (like public keys) out-of-band over mediums like QR code or NFC.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QrCodeData {
-    /// The raw payload of the QR code.
+pub struct OutOfBandDiscoveryPayload {
+    /// The raw payload exchanged out-of-band.
     payload: Vec<u8>,
-    /// The timestamp when the QR code was generated or scanned.
+    /// The timestamp when the out-of-band payload was generated or scanned.
     timestamp: SystemTime,
 }
 
-impl QrCodeData {
-    /// Creates a new `QrCodeData` instance.
-    pub fn new(payload: Vec<u8>, timestamp: SystemTime) -> QrCodeData {
-        QrCodeData { payload, timestamp }
+impl OutOfBandDiscoveryPayload {
+    /// Creates a new `OutOfBandDiscoveryPayload` instance.
+    pub fn new(payload: Vec<u8>, timestamp: SystemTime) -> OutOfBandDiscoveryPayload {
+        OutOfBandDiscoveryPayload { payload, timestamp }
     }
 
-    /// Returns the raw payload of the QR code.
+    /// Returns the raw payload.
     pub fn payload(&self) -> &[u8] {
         &self.payload
     }
 
-    /// Returns the timestamp associated with the QR code.
+    /// Returns the timestamp associated with the payload.
     pub fn timestamp(&self) -> SystemTime {
         self.timestamp
     }
@@ -118,20 +148,28 @@ pub struct DeviceInfo {
     /// An optional URL to an image representing the device.
     profile_image_url: Option<String>,
     /// Form factor of the device (e.g., Phone, Tablet, Laptop).
-    form_factor: FormFactor,
+    form_factor: DeviceType,
+    /// The visibility scope of the device.
+    visibility_scope: VisibilityScope,
 }
 
 impl DeviceInfo {
     /// Creates a new Device instance.
-    #[allow(unused)]
-    pub(crate) fn new(
+    pub fn new(
         id: u64,
         name: String,
         is_name_truncated: bool,
         profile_image_url: Option<String>,
-        form_factor: FormFactor,
+        form_factor: DeviceType,
+        visibility_scope: VisibilityScope,
     ) -> Self {
-        Self { id, name: DeviceName::new(name, is_name_truncated), profile_image_url, form_factor }
+        Self {
+            id,
+            name: DeviceName::new(name, is_name_truncated),
+            profile_image_url,
+            form_factor,
+            visibility_scope,
+        }
     }
 
     /// Returns the unique identifier of the device.
@@ -149,9 +187,26 @@ impl DeviceInfo {
         self.profile_image_url.as_deref()
     }
 
-    /// Returns the type of the device.
-    pub fn form_factor(&self) -> FormFactor {
+    /// Returns the form factor of the device.
+    pub fn form_factor(&self) -> DeviceType {
         self.form_factor
+    }
+
+    /// Returns the visibility scope of the device.
+    pub fn visibility_scope(&self) -> VisibilityScope {
+        self.visibility_scope
+    }
+}
+
+impl Default for DeviceInfo {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: Default::default(),
+            profile_image_url: None,
+            form_factor: Default::default(),
+            visibility_scope: VisibilityScope::SelfScope,
+        }
     }
 }
 
@@ -164,4 +219,13 @@ pub enum DeviceToDeviceError {
     /// Failed to register a service.
     #[error("failed to register service: {0}")]
     ServiceRegistrationFailure(String),
+    /// Failed to establish or update a connection.
+    #[error("connection failure: {0}")]
+    ConnectionFailure(String),
+    /// Operation was cancelled by the caller.
+    #[error("Operation cancelled")]
+    Cancelled,
+    /// Failed in transport layer.
+    #[error("Transport failure: {0}")]
+    TransportFailure(String),
 }

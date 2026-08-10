@@ -17,13 +17,13 @@
 
 use crate::analytics::AnalyticsEvent;
 use log::warn;
-use std::time::Instant;
 use tokio::sync::broadcast;
 
 #[derive(Clone, Debug)]
 pub(crate) struct AnalyticsLoggerRecord {
     pub event: AnalyticsEvent,
-    pub time: Instant,
+    /// The wall-clock UTC date-time when the event occurred.
+    pub time: chrono::DateTime<chrono::Utc>,
 }
 
 /// The logger that modules can use to log analytics events. It creates a broadcast channel internally.
@@ -51,7 +51,7 @@ impl AnalyticsLogger {
     pub(crate) fn log(&self, event: AnalyticsEvent) {
         // A send can fail if there are no active receivers. This is not a critical
         // error for a fire-and-forget logger, so we just log a warning.
-        if self.sender.send(AnalyticsLoggerRecord { event, time: Instant::now() }).is_err() {
+        if self.sender.send(AnalyticsLoggerRecord { event, time: chrono::Utc::now() }).is_err() {
             warn!("Analytics event not sent: no active receivers.");
         }
     }

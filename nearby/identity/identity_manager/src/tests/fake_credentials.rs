@@ -22,8 +22,8 @@ use unified_protocol_common::ProviderName;
 // limitations under the License.
 //
 //
-use crate::identity_storage::credentials_database::CredentialsDatabase;
-use credential_proto::proto::{LocalCredentialBook, RemoteCredentialBook};
+use crate::identity_storage::credentials_database::{CredentialsDatabase, SavedDevicesDatabase};
+use credential_proto::proto::{LocalCredentialBook, RemoteCredentialBook, SavedDeviceRecordBook};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use storage::StorageError;
@@ -31,6 +31,7 @@ pub(crate) struct FakeCredentialsStorage {
     local_creds: Mutex<HashMap<ProviderName, LocalCredentialBook>>,
     remote_creds: Mutex<HashMap<ProviderName, RemoteCredentialBook>>,
     consumed_salts: Mutex<HashMap<ProviderName, ConsumedSaltsBook>>,
+    saved_devices: Mutex<SavedDeviceRecordBook>,
 }
 
 impl FakeCredentialsStorage {
@@ -39,7 +40,27 @@ impl FakeCredentialsStorage {
             local_creds: Mutex::new(HashMap::new()),
             remote_creds: Mutex::new(HashMap::new()),
             consumed_salts: Mutex::new(HashMap::new()),
+            saved_devices: Mutex::new(SavedDeviceRecordBook::new()),
         }
+    }
+}
+
+impl SavedDevicesDatabase for FakeCredentialsStorage {
+    fn insert_saved_device_records(
+        &self,
+        saved_device_records: SavedDeviceRecordBook,
+    ) -> Result<(), StorageError> {
+        *self.saved_devices.lock().unwrap() = saved_device_records;
+        Ok(())
+    }
+
+    fn get_saved_device_records(&self) -> Result<SavedDeviceRecordBook, StorageError> {
+        Ok(self.saved_devices.lock().unwrap().clone())
+    }
+
+    fn delete_all_records(&self) -> Result<(), StorageError> {
+        *self.saved_devices.lock().unwrap() = SavedDeviceRecordBook::new();
+        Ok(())
     }
 }
 
@@ -65,10 +86,8 @@ impl CredentialsDatabase for FakeCredentialsStorage {
     fn get_remote_credentials(
         &self,
         provider_name: &ProviderName,
-    ) -> Result<RemoteCredentialBook, StorageError> {
-        self.remote_creds.lock().unwrap().get(provider_name).cloned().ok_or(
-            StorageError::FileBasedStorageError("credential not found in fake storage".to_string()),
-        )
+    ) -> Result<Option<RemoteCredentialBook>, StorageError> {
+        Ok(self.remote_creds.lock().unwrap().get(provider_name).cloned())
     }
 
     fn insert_remote_credentials(

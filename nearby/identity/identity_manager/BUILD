@@ -21,20 +21,9 @@ package(
     default_visibility = ["//third_party/beto_core/nearby:__subpackages__"],
 )
 
-config_setting(
-    name = "tidepool_enabled",
-    flag_values = {"//third_party/beto_core/nearby:enable_tidepool": "True"},
-)
-
-config_setting(
-    name = "encrypted_identity_enabled",
-    flag_values = {"//third_party/beto_core/nearby:enable_encrypted_identity": "True"},
-)
-
 _COMMON_DEPS = [
     # go/keep-sorted start
     "//third_party/beto_core/common/device_info",
-    "//third_party/beto_core/common/storage",
     "//third_party/beto_core/nearby/common",
     "//third_party/beto_core/nearby/crypto/crypto_provider",
     "//third_party/beto_core/nearby/identity/credential_proto",
@@ -42,6 +31,7 @@ _COMMON_DEPS = [
     "//third_party/beto_core/nearby/presence/ldt_np_adv",
     "//third_party/beto_core/nearby/presence/np_hkdf",
     "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
+    "//third_party/beto_core/nearby/unified_protocol/ssh_filter",
     "//third_party/beto_core/nearby/unified_protocol/up_adv",
     "//third_party/protobuf/rust:protobuf",
     "//third_party/rust/arc_swap/v1:arc_swap",
@@ -54,7 +44,8 @@ _COMMON_DEPS = [
     "//third_party/rust/serde_json/v1:serde_json",
     "//third_party/rust/thiserror/v2:thiserror",
     "//third_party/rust/tokio/v1:tokio",
-    "//third_party/rust/xorfilter_rs/v0_5:xorfilter",
+    "//third_party/rust/url/v2:url",
+    "//third_party/rust/xxhash_rust/v0_8:xxhash_rust",
     # go/keep-sorted end
 ]
 
@@ -64,20 +55,13 @@ rust_library(
     crate_features = [
         "raw_private_key_permit",
         "std",
-        "test-fake",
-        "blaze",
-    ] + select({
-        ":tidepool_enabled": ["tidepool"],
-        "//conditions:default": [],
-    }) + select({
-        ":encrypted_identity_enabled": ["encrypted_identity"],
-        "//conditions:default": [],
-    }),
+    ],
     proc_macro_deps = [
         "//third_party/rust/async_trait/v0_1:async_trait",
         "//third_party/rust/serde_derive/v1:serde_derive",
     ],
     deps = _COMMON_DEPS + [
+        "//third_party/beto_core/common/storage",
         "//third_party/beto_core/nearby/identity/identity_provider",
     ],
 )
@@ -87,6 +71,7 @@ rust_library(
     testonly = True,
     srcs = glob(["src/**/*.rs"]),
     aliases = {
+        "//third_party/beto_core/common/storage:storage_test_fake": "storage",
         "//third_party/beto_core/nearby/identity/identity_provider:identity_provider_test_utils": "identity_provider",
     },
     crate_features = [
@@ -94,19 +79,13 @@ rust_library(
         "std",
         "test-utils",
         "test-fake",
-        "blaze",
-    ] + select({
-        ":tidepool_enabled": ["tidepool"],
-        "//conditions:default": [],
-    }) + select({
-        ":encrypted_identity_enabled": ["encrypted_identity"],
-        "//conditions:default": [],
-    }),
+    ],
     proc_macro_deps = [
         "//third_party/rust/async_trait/v0_1:async_trait",
         "//third_party/rust/serde_derive/v1:serde_derive",
     ],
     deps = _COMMON_DEPS + [
+        "//third_party/beto_core/common/storage:storage_test_fake",
         "//third_party/beto_core/nearby/crypto/crypto_provider_default",
         "//third_party/beto_core/nearby/identity/identity_provider:identity_provider_test_utils",
         "//third_party/rust/hex_literal/v0_4:hex_literal",
@@ -121,6 +100,40 @@ rust_library(
 rust_test(
     name = "identity_manager_test",
     crate = ":identity_manager_test_utils",
+    crate_features = [
+        "raw_private_key_permit",
+        "std",
+        "test-utils",
+        "test-fake",
+    ],
+)
+
+rust_test(
+    name = "identity_manager_integration_test",
+    srcs = ["tests/integration_tests.rs"],
+    aliases = {
+        ":identity_manager_test_utils": "identity_manager",
+        "//third_party/beto_core/nearby/identity/identity_provider:identity_provider_test_utils": "identity_provider",
+    },
+    crate_features = [
+        "raw_private_key_permit",
+        "std",
+        "test-utils",
+        "test-fake",
+        "blaze",
+    ],
+    proc_macro_deps = [
+        "//third_party/rust/async_trait/v0_1:async_trait",
+    ],
+    deps = _COMMON_DEPS + [
+        ":identity_manager_test_utils",
+        "//third_party/beto_core/nearby/crypto/crypto_provider_default",
+        "//third_party/beto_core/nearby/identity/identity_provider:identity_provider_test_utils",
+        "//third_party/rust/anyhow/v1:anyhow",
+        "//third_party/rust/env_logger/v0_11:env_logger",
+        "//third_party/rust/rstest/v0_17:rstest",
+        "//third_party/rust/serial_test/v3:serial_test",
+    ],
 )
 
 build_test(

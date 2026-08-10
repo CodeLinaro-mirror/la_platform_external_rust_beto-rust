@@ -1,10 +1,10 @@
-// Copyright 2023 Google LLC
+// Copyright 2026 Google LLC
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
 //
-//     https://www.apache.org/licenses/LICENSE-2.0
+//      http://www.apache.org/licenses/LICENSE-2.0
 //
 // Unless required by applicable law or agreed to in writing, software
 // distributed under the License is distributed on an "AS IS" BASIS,
@@ -12,107 +12,89 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::{credentials::EncryptedMetadata, errors::CredentialsError, types::IdentityHandle};
-use credential_proto::proto::BroadcastCredential;
+use super::providers::TlsAuthProvider;
+use crate::credentials::{EncryptedMetadata, KEY_SEED_LEN};
+use crate::errors::CredentialsError;
+use crate::types::{CredentialDomain, CredentialScope, IdentityHandle};
 use credential_proto::proto::DiscoveryCredential;
-use credential_proto::proto::LocalCredentialBook;
-use ldt_np_adv::{V0IdentityToken, V0Salt};
-use std::{collections::HashMap, sync::Arc};
+use crypto_provider::CryptoProvider;
+use ldt_np_adv::V0Salt;
+use std::marker::PhantomData;
+use std::sync::{Arc, RwLock};
 use tokio::sync::{broadcast, watch};
 use unified_protocol_common::{ProviderName, VisibilityScope};
 use up_adv::credential::{
-    book::PrecalculatedOwnedCredentialBookWithId, v0::V0BroadcastCredential,
-    v1::V1BroadcastCredential,
+    book::{CredentialBookBuilder, PrecalculatedOwnedCredentialBookWithId},
+    fixed, standard, MatchableCredential,
 };
+use up_adv::v0::identity_hint::IdentityHint;
 
-/// A trait to manage the lifecycle of credentials, store and cache credential materials,
-/// and fetch credentials in a prepared state for encoding, decoding, and authentication.
-pub(crate) trait CredentialManager: Send + Sync {
-    /// Fetch a V0 Broadcast Credential prepared for `up_adv` V0 serialization.
-    fn get_v0_broadcast_credential_with_salt(
+/// Manager orchestrating multiple credential and authentication providers.
+pub trait CredentialManager: Send + Sync {
+    /// Retrieves a Fixed broadcast credential prepared for Fixed serialization.
+    ///
+    /// Returns a tuple containing the `BroadcastCredential` and its associated `V0Salt`.
+    fn get_fixed_broadcast_credential_with_salt(
         &self,
-        visibility: VisibilityScope,
-    ) -> Result<(V0BroadcastCredential, V0Salt), CredentialsError>;
+        scope: &CredentialScope,
+    ) -> Result<(fixed::FixedBroadcastCredential, V0Salt), CredentialsError>;
 
-    /// Fetch all of the active V1 broadcast credentials prepared for `up_adv` V1 serialization.
-    fn get_v1_broadcast_credentials(
+    /// Retrieves all active broadcast credentials prepared for serialization.
+    /// Only returns non-temporary credentials.
+    fn get_broadcast_credentials(
         &self,
-        visibility: &VisibilityScope,
-    ) -> Result<Vec<V1BroadcastCredential>, CredentialsError>;
+        scope: &CredentialScope,
+    ) -> Result<Vec<standard::BroadcastCredential>, CredentialsError>;
 
-    /// Fetch the private group discovery credential book (includes self + family scope credentials).
-    fn get_private_group_discovery_credential_book(
+    /// Retrieves the key seeds used for remote FIH derivation.
+    fn get_remote_fih_key_seeds(&self) -> Result<Vec<[u8; KEY_SEED_LEN]>, CredentialsError>;
+
+    /// Retrieves the primary discovery credential book.
+    fn get_primary_discovery_credential_book(
         &self,
     ) -> Result<Arc<PrecalculatedOwnedCredentialBookWithId<EncryptedMetadata>>, CredentialsError>;
 
-    /// Fetch a frequently used contact discovery credential book (LRU cache).
+    /// Retrieves a frequently used contact discovery credential book (LRU cache).
     fn get_frequent_contact_discovery_credential_book(
         &self,
     ) -> Result<Arc<PrecalculatedOwnedCredentialBookWithId<EncryptedMetadata>>, CredentialsError>;
 
-    /// Fetch an on-demand contact discovery credential book prepared for `up_adv` deserialization.
+    /// Retrieves an on-demand contact discovery credential book.
     fn get_on_demand_contact_discovery_credential_book(
         &self,
     ) -> Result<crate::credentials::lazy_book::LazyDiscoveryCredentialBook, CredentialsError>;
 
-    /// Notify that a contact credential with the given ID successfully decrypted an advertisement.
-    fn notify_contact_credential_used(&self, id: i64);
-
-    /// Update the remote downloaded remote credentials for the associated identity provider.
-    /// This is called during a remote credentials sync event from a registered identity provider.
-    fn update_remote_credentials(
-        &self,
-        provider_name: &ProviderName,
-        credentials: Vec<DiscoveryCredential>,
-    ) -> Result<(), CredentialsError>;
-
-    //// Wipeout all credentials for the associated identity provider + optional visibility scope.
-    fn wipeout_credentials(
-        &self,
-        provider_name: &ProviderName,
-        visibility_scope: Option<VisibilityScope>,
-    ) -> Result<(), CredentialsError>;
-
-    /// Replenish a full set of credentials for the associated identity provider + optional visibility scope.
-    fn replenish_credentials(
-        &self,
-        provider_name: &ProviderName,
-        visibility_scope: Option<VisibilityScope>,
-    ) -> Result<(), CredentialsError>;
-
-    /// Update storage and cache with the local credential book which has been "primed" with signing keys by the respective identity provider.
-    /// These credentials will now be used for advertisement encryption and connection signing.
-    fn save_primed_credentials(
-        &self,
-        provider_name: &ProviderName,
-        local_credential_book: LocalCredentialBook,
-    ) -> Result<(), CredentialsError>;
-
-    /// Subscribe to broadcast credential changes.
-    fn subscribe_broadcast_credential_changes(&self) -> broadcast::Receiver<VisibilityScope>;
-
-    /// Subscribe to local discovery credential changes.
-    fn subscribe_local_discovery_credential_changes(
-        &self,
-    ) -> broadcast::Receiver<LocalDiscoveryCredentials>;
-
-    /// Subscribe to remote discovery credential changes.
-    fn subscribe_remote_discovery_credential_changes(&self) -> watch::Receiver<()>;
-
-    /// Derive an identity handle from the decrypted discovery credential ID.
+    /// Looks up the identity handle associated with the decrypted discovery credential ID.
     fn get_identity_handle_from_id(&self, id: i64) -> Option<IdentityHandle>;
 
-    /// Fetch the active local public key matching the provider name and visibility scope.
+    /// Retrieves the public key associated with the given peer identity handle.
+    fn get_remote_public_key(&self, handle: &IdentityHandle) -> Result<Vec<u8>, CredentialsError>;
+
+    /// Retrieves all active local identities.
+    ///
+    /// Returns a list of tuples containing the `IdentityHandle` and the serialized public key.
+    fn get_active_local_identities(
+        &self,
+    ) -> Result<Vec<(IdentityHandle, Vec<u8>)>, CredentialsError>;
+
+    /// Retrieves all active remote identities associated with the given provider.
+    ///
+    /// Returns a list of tuples containing the `IdentityHandle`, the serialized public key, and the start time of the associated credential.
+    fn get_active_remote_identities(
+        &self,
+        provider_name: &ProviderName,
+    ) -> Result<Vec<(IdentityHandle, Vec<u8>, i64)>, CredentialsError>;
+
+    /// Retrieves the active local public key associated with the given provider name and visibility scope.
     fn get_active_local_public_key(
         &self,
         provider_name: &ProviderName,
         visibility_scope: VisibilityScope,
     ) -> Result<Vec<u8>, CredentialsError>;
 
-    /// Fetch the specific remote peer's public key from the remote credential book.
-    fn get_remote_public_key(&self, handle: &IdentityHandle) -> Result<Vec<u8>, CredentialsError>;
-}
+    /// Subscribe to changes in the broadcast credentials.
+    fn subscribe_broadcast_credential_changes(&self) -> broadcast::Receiver<VisibilityScope>;
 
-/// Local discovery credentials.
-#[derive(Debug, Clone)]
-pub(crate) struct LocalDiscoveryCredentials(pub(crate) (ProviderName, LocalCredentialBook));
+    /// Subscribe to changes in the remote discovery credentials.
+    fn subscribe_remote_discovery_credential_changes(&self) -> watch::Receiver<()>;
+}

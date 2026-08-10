@@ -24,7 +24,6 @@ package(
 
 ANDROID_DEPENDENCIES = [
     "//third_party/rust/android_logger/v0_13:android_logger",
-    "//third_party/rust/jni/v0_21:jni",
 ]
 
 rust_library(

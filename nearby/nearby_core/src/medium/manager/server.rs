@@ -41,11 +41,7 @@ use ble::api::{
     BleApi, GattCharacteristic, GattCharacteristicPermissions, GattCharacteristicProperties,
     GattServer, GattServerEvent, GattService, L2capConnection, L2capServer,
 };
-#[allow(unused_imports)]
-use ip_network::api::{
-    BluetoothL2capServerOptions, BluetoothOptions, NetworkApi, NetworkError, NetworkHandle,
-    NetworkRequest, NetworkState, NetworkTransport,
-};
+
 use log::{error, info, warn};
 use std::collections::HashMap;
 use std::mem;
@@ -56,7 +52,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 use tokio::task;
 use tokio::task::JoinHandle;
-use unified_protocol_common::get_network_io;
+use unified_protocol_common::IOContext;
 
 struct L2capIncomingConnectionListener {
     l2cap_server: Option<Box<dyn L2capServer>>,
@@ -140,26 +136,40 @@ pub(super) struct ServerState {
     udp_server_state: AsyncMutex<UdpServerState>,
     incoming_active_socket_receiver:
         Mutex<Option<mpsc::Receiver<Box<dyn IncomingConnectionListener>>>>,
+    supported_server_types: Vec<ConnectionServerType>,
 }
 
 impl ServerState {
-    /// Creates a new `ServerState` instance.
-    pub(super) fn new(ble_api: Arc<dyn BleApi>, _network_api: Option<Arc<dyn NetworkApi>>) -> Self {
-        let (incoming_active_socket_sender, incoming_active_socket_receiver) =
-            mpsc::channel(INCOMING_SOCKET_BUFFER_SIZE);
+    pub(super) fn new(
+        ble_api: Arc<dyn BleApi>,
+        io_context: IOContext,
+        incoming_active_socket_sender: mpsc::Sender<Box<dyn IncomingConnectionListener>>,
+        incoming_active_socket_receiver: mpsc::Receiver<Box<dyn IncomingConnectionListener>>,
+        is_wifi_aware_supported: bool,
+    ) -> Self {
         let l2cap_server_state =
             L2capServerState::new(ble_api.clone(), incoming_active_socket_sender.clone());
         let gatt_server_state =
             GattServerState::new(ble_api.clone(), incoming_active_socket_sender.clone());
 
+        let mut supported_server_types = vec![
+            ConnectionServerType::L2cap,
+            ConnectionServerType::Gatt,
+            ConnectionServerType::Udp(ConnectionMedium::WifiLan),
+        ];
+        if is_wifi_aware_supported {
+            supported_server_types.push(ConnectionServerType::Udp(ConnectionMedium::WifiAware));
+        }
+
         Self {
             l2cap_server_state: AsyncMutex::new(l2cap_server_state),
             gatt_server_state: AsyncMutex::new(gatt_server_state),
             udp_server_state: AsyncMutex::new(UdpServerState::new(
-                incoming_active_socket_sender.clone(),
+                io_context,
+                incoming_active_socket_sender,
             )),
-
             incoming_active_socket_receiver: Mutex::new(Some(incoming_active_socket_receiver)),
+            supported_server_types,
         }
     }
 
@@ -202,10 +212,8 @@ impl ServerState {
         }
 
         // Handle UDP server requests.
-        let udp_server_ids =
-            Self::get_server_configs_by_type(&server_configs, ConnectionServerType::Udp);
-        if let Ok(id_udp_socket_map) =
-            self.udp_server_state.lock().await.update(udp_server_ids).await
+        let udp_servers = Self::get_udp_server_configs(&server_configs);
+        if let Ok(id_udp_socket_map) = self.udp_server_state.lock().await.update(udp_servers).await
         {
             server_info_map.extend(id_udp_socket_map.into_iter())
         }
@@ -215,8 +223,7 @@ impl ServerState {
 
     /// Returns a slice of `ConnectionServerType`s supported by this `ServerState`.
     pub(super) fn supported_connection_server_types(&self) -> &[ConnectionServerType] {
-        // TODO: Read from system state.
-        &[ConnectionServerType::L2cap, ConnectionServerType::Gatt, ConnectionServerType::Udp]
+        &self.supported_server_types
     }
 
     pub(super) fn active_server_sockets(
@@ -243,6 +250,18 @@ impl ServerState {
                     }
                 },
             )
+            .collect()
+    }
+
+    fn get_udp_server_configs(
+        server_configs: &HashMap<ConnectionServerId, ConnectionServerType>,
+    ) -> HashMap<ConnectionServerId, ConnectionMedium> {
+        server_configs
+            .iter()
+            .filter_map(|(k, server_type)| match server_type {
+                ConnectionServerType::Udp(medium) => Some((*k, *medium)),
+                _ => None,
+            })
             .collect()
     }
 
@@ -609,6 +628,7 @@ impl L2capServerState {
 /// and creating `PhysicalSocket` instances for each new peer.
 #[derive(Debug)]
 pub(super) struct UdpServerState {
+    io_context: IOContext,
     active_sockets: HashMap<ConnectionServerId, UdpServerInfo>,
     incoming_active_socket_sender: mpsc::Sender<Box<dyn IncomingConnectionListener>>,
 }
@@ -622,9 +642,10 @@ struct UdpServerInfo {
 impl UdpServerState {
     /// Creates a new `UdpServerState`.
     pub(super) fn new(
+        io_context: IOContext,
         incoming_active_socket_sender: mpsc::Sender<Box<dyn IncomingConnectionListener>>,
     ) -> Self {
-        Self { active_sockets: HashMap::new(), incoming_active_socket_sender }
+        Self { io_context, active_sockets: HashMap::new(), incoming_active_socket_sender }
     }
 
     /// Starts new UDP servers for the given `server_ids` and stops any that are no longer in the set.
@@ -633,35 +654,40 @@ impl UdpServerState {
     /// started server.
     pub(super) async fn update(
         &mut self,
-        mut server_ids: Vec<ConnectionServerId>,
+        mut server_ids: HashMap<ConnectionServerId, ConnectionMedium>,
     ) -> Result<HashMap<ConnectionServerId, ConnectionServerInfo>, MediumError> {
         let mut active_sockets = mem::take(&mut self.active_sockets);
         for (id, server_info) in active_sockets.drain() {
-            if let Some(pos) = server_ids.iter().position(|&x| x == id) {
-                let _ = server_ids.remove(pos);
+            if server_ids.contains_key(&id) {
                 let _ = self.active_sockets.insert(id, server_info);
+                let _ = server_ids.remove(&id);
             } else {
                 info!("Stop UDP server at port {}", server_info.port);
                 let _ = server_info.active_state_sender.send(false);
             }
         }
 
-        let mut errors = false;
+        let mut failed_medium = None;
         // Start new servers
-        for server_id in server_ids {
-            let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
-            match get_network_io().bind_udp_socket(addr).await {
+        for (server_id, medium) in server_ids {
+            let addr = match medium {
+                ConnectionMedium::WifiAware => {
+                    SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED), 0)
+                }
+                _ => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+            };
+            match self.io_context.network_io().bind_udp_socket(addr) {
                 Ok(socket) => match socket.local_addr() {
                     Ok(addr) => {
                         let port = addr.port();
-                        info!("UDP server is opened at port {port}",);
+                        info!("UDP server is opened at port {port} for medium {medium:?}",);
                         let (active_state_sender, active_state) = watch::channel(true);
                         let server_info = UdpServerInfo { port, active_state_sender };
                         let _ = self
                             .incoming_active_socket_sender
                             .send(Box::new(DefaultIncomingConnectionListener {
                                 server_socket: Some(ServerSocket::Udp(socket)),
-                                medium: ConnectionMedium::WifiLan,
+                                medium,
                                 active_state,
                             }))
                             .await;
@@ -669,12 +695,16 @@ impl UdpServerState {
                     }
                     Err(e) => {
                         error!("Failed to get local addr for UDP server {}: {e}", server_id.0);
-                        errors = true;
+                        if failed_medium.is_none() {
+                            failed_medium = Some(medium);
+                        }
                     }
                 },
                 Err(e) => {
                     error!("Failed to bind UDP socket for server {}: {e}", server_id.0);
-                    errors = true;
+                    if failed_medium.is_none() {
+                        failed_medium = Some(medium);
+                    }
                 }
             }
         }
@@ -686,8 +716,8 @@ impl UdpServerState {
                 (*server_id, ConnectionServerInfo::Udp { server_port: server_info.port })
             })
             .collect();
-        if errors && results.is_empty() {
-            Err(MediumError::ServerStartFailure(ConnectionServerType::Udp))
+        if let (Some(medium), true) = (failed_medium, results.is_empty()) {
+            Err(MediumError::ServerStartFailure(ConnectionServerType::Udp(medium)))
         } else {
             Ok(results)
         }

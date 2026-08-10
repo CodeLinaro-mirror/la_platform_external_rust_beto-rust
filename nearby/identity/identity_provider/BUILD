@@ -29,6 +29,7 @@ rust_library(
     deps = [
         "//third_party/beto_core/nearby/identity/credential_proto",
         "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
+        "//third_party/rust/log/v0_4:log",
         "//third_party/rust/thiserror/v2:thiserror",
         "//third_party/rust/tokio/v1:tokio",
     ],
@@ -45,6 +46,7 @@ rust_library(
     deps = [
         "//third_party/beto_core/nearby/identity/credential_proto",
         "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
+        "//third_party/rust/log/v0_4:log",
         "//third_party/rust/mockall/v0_13:mockall",
         "//third_party/rust/thiserror/v2:thiserror",
         "//third_party/rust/tokio/v1:tokio",

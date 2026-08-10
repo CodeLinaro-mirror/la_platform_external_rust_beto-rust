@@ -22,6 +22,7 @@
 
 mod test_utils;
 
-mod integration_tests_v1;
-
+#[cfg(feature = "blaze")]
+mod auth_tests;
 mod integration_tests_v2;
+mod throughput_tests;

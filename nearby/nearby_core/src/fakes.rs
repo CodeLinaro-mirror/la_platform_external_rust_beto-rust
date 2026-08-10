@@ -20,60 +20,14 @@
 //
 //
 // High-fidelity fakes for integration testing.
-#[cfg(any(test, feature = "test-util"))]
-pub mod medium;
-#[cfg(any(test, feature = "test-util"))]
-pub mod protocol;
-#[cfg(any(test, feature = "test-util"))]
-#[cfg(any(test, feature = "test-util"))]
-pub mod virtual_env;
-#[cfg(any(test, feature = "test-util"))]
-use crate::discovery::{DeviceProperties, DeviceUniqueId, DiscoveredDeviceInfo};
+
 use crate::medium::utils::AsyncWriter;
 use crate::medium::{ConnectionMedium, MediumReader, MediumWriter, MockPhysicalSocket};
-use crate::{DeviceInfo, DeviceType, NearbyDevice, ServiceId, VisibilityScope};
 use ble::api::identifier::Identifier;
-use identity_manager::types::StableDeviceId;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::io::{Error, Read, Write};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Mutex as AsyncMutex;
-pub fn presence_device_info(
-    id: u128,
-    service_id: ServiceId,
-) -> (DeviceUniqueId, DiscoveredDeviceInfo) {
-    let mut service_id_map = HashMap::new();
-    service_id_map.insert(service_id, (vec![], None));
-    let mut identity_map = HashMap::new();
-    identity_map.insert(VisibilityScope::SelfScope, None);
-    let device_unique_id = DeviceUniqueId::Stable(StableDeviceId::new(id.to_be_bytes()));
-    let device_info = DiscoveredDeviceInfo {
-        device_properties: Some(DeviceProperties {
-            device_name: format!("Device {id}"),
-            form_factor: DeviceType::Unknown,
-            device_image_url: None,
-            is_device_name_truncated: false,
-            service_id_de_capability_mapping: service_id_map,
-            identity_handle_map: identity_map,
-        }),
-        connection_info_list: vec![],
-    };
-    (device_unique_id, device_info)
-}
-/// Creates a standard `NearbyDevice` for use in tests.
-pub fn create_test_device() -> NearbyDevice {
-    NearbyDevice {
-        device_id: 0,
-        device_info: DeviceInfo::Presence {
-            name: "device".to_string(),
-            is_name_truncated: false,
-            image_url: None,
-            device_type: DeviceType::Unknown,
-            data_elements: Default::default(),
-            visibility_scope: VisibilityScope::Everyone,
-        },
-    }
-}
 #[allow(dead_code)]
 #[cfg(target_vendor = "apple")]
 pub fn ble_identifier() -> Identifier {
@@ -89,6 +43,7 @@ pub fn ble_identifier() -> Identifier {
 }
 pub enum MockReadResult {
     Data(Vec<u8>),
+    #[allow(dead_code)]
     Error(Error),
 }
 pub struct MockReader {
@@ -126,6 +81,7 @@ impl MockWriter {
     pub fn new(error_on_write: bool, error_on_flush: bool) -> Self {
         Self { data: Arc::new(Mutex::new(Vec::new())), error_on_write, error_on_flush }
     }
+    #[allow(dead_code)]
     pub fn written_data(&self) -> Vec<u8> {
         self.data.lock().unwrap().clone()
     }
@@ -151,16 +107,14 @@ pub fn create_mock_socket() -> MockPhysicalSocket {
     let data = b"some data".to_vec();
     let mock_reader = MockReader::new(vec![MockReadResult::Data(data.clone())]);
     let async_reader = crate::medium::utils::AsyncReader::new(Box::new(mock_reader));
-    socket
-        .expect_reader()
-        .return_once(|| MediumReader(Arc::new(AsyncMutex::new(Box::new(async_reader)))));
     let mock_writer = MockWriter::new(false, false);
     let async_writer = AsyncWriter::new(Box::new(mock_writer));
     socket
+        .expect_reader()
+        .return_once(move || MediumReader(Arc::new(AsyncMutex::new(Box::new(async_reader)))));
+    socket
         .expect_writer()
-        .return_once(|| MediumWriter(Arc::new(AsyncMutex::new(Box::new(async_writer)))));
+        .return_once(move || MediumWriter(Arc::new(AsyncMutex::new(Box::new(async_writer)))));
     socket.expect_medium().return_const(ConnectionMedium::BleL2cap);
     socket
 }
-pub mod simulator;
-pub mod virtual_mediums;

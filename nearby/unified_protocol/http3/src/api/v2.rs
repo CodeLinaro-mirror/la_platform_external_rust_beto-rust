@@ -13,10 +13,33 @@
 // limitations under the License.
 //
 
-use crate::{Http3Error, HttpRequest, HttpResponse, PeerInfo};
+use crate::{
+    AuthStatus, Http3Error, HttpRequest, HttpResponse, PacketReceiver, PacketSender, PeerInfo,
+};
 use async_trait::async_trait;
+use std::net::SocketAddr;
+
+/// A path-migration result event on the server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PathEvent {
+    /// The peer migrated to a new network path.
+    PeerMigrated {
+        /// The local socket address of the new path.
+        local_addr: SocketAddr,
+        /// The peer socket address of the new path.
+        peer_addr: SocketAddr,
+    },
+    /// Path validation failed or timed out for a candidate new path.
+    FailedValidation {
+        /// The local socket address of the candidate new path that failed validation.
+        local_addr: SocketAddr,
+        /// The peer socket address of the candidate new path that failed validation.
+        peer_addr: SocketAddr,
+    },
+}
 
 /// An event for the HTTP/3 client.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Http3ClientEvent {
     /// The client is disconnected.
     OnDisconnected {
@@ -33,6 +56,8 @@ pub enum Http3ServerEvent {
     OnPeerConnected {
         /// Similar to ServerSession, for a connection to a HTTP3 client.
         peer_connection: Box<dyn PeerConnection>,
+        /// The authentication status of the connection.
+        auth_status: AuthStatus,
     },
     /// The QUIC connection is closed.
     OnPeerDisconnected {
@@ -75,6 +100,13 @@ pub enum PeerConnectionEvent {
     },
     /// A control message was received.
     ControlMessageReceived(Vec<u8>),
+    /// A path state change event (e.g. peer migrated, validation failed).
+    PathEvent(PathEvent),
+    /// The peer connection is disconnected.
+    OnDisconnected {
+        /// Reason for disconnection.
+        reason: Option<Vec<u8>>,
+    },
 }
 
 /// A handler for sending an HTTP response back to the client.
@@ -96,7 +128,7 @@ pub trait Http3Client: Send + Sync {
     /// * `reason` - An optional human-readable reason for the closure.
     async fn close(&self, reason: Option<&[u8]>) -> Result<(), Http3Error>;
     /// Connects to the server.
-    async fn connect(&self) -> Result<(), Http3Error>;
+    async fn connect(&self) -> Result<AuthStatus, Http3Error>;
     /// Sends a request.
     ///
     /// If the returned `Future` is dropped before completion, the underlying stream is
@@ -116,6 +148,19 @@ pub trait Http3Client: Send + Sync {
         out_len: usize,
         label: &str,
     ) -> Result<Vec<u8>, Http3Error>;
+
+    /// Migrates the active QUIC connection path to a new physical link/socket.
+    ///
+    /// Initiates QUIC path validation (PATH_CHALLENGE / PATH_RESPONSE) on the new path.
+    /// Returns `Ok(())` if the new path is validated and promoted to active, or
+    /// `Err(Http3Error::PathMigrationFailed)` if path validation fails or times out.
+    async fn migrate_path(
+        &self,
+        new_packet_sender: Box<dyn PacketSender>,
+        new_packet_receiver: Box<dyn PacketReceiver>,
+        new_local_addr: SocketAddr,
+        new_peer_addr: SocketAddr,
+    ) -> Result<(), Http3Error>;
 }
 
 /// A trait for an HTTP/3 server.
@@ -139,4 +184,20 @@ pub trait Http3Server: Send + Sync {
     /// **Warning**: Similar to `Http3Client::next_event`, this method must be polled
     /// concurrently to avoid deadlocks in the server's connection worker.
     async fn next_event(&self) -> Option<Http3ServerEvent>;
+
+    /// Registers a new packet I/O channel for receiving and sending QUIC datagrams.
+    async fn add_packet_io(
+        &self,
+        new_packet_sender: Box<dyn PacketSender>,
+        new_packet_receiver: Box<dyn PacketReceiver>,
+        local_addr: SocketAddr,
+    ) -> Result<(), Http3Error>;
+
+    /// Deregisters a packet I/O channel on the server.
+    ///
+    /// The specified local address is placed in a draining state where new incoming
+    /// connection handshakes are rejected, while existing connections continue uninterrupted.
+    /// Once all active connections on this address migrate or close, the packet I/O handles
+    /// and background receiver tasks are automatically dropped.
+    async fn remove_packet_io(&self, local_addr: SocketAddr) -> Result<(), Http3Error>;
 }

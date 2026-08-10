@@ -15,9 +15,8 @@
 //
 
 use crate::api::{ServiceId, VisibilityScope};
-use crate::service_registration::scheme_encoder::SchemeEncoderV2;
+use crate::service_registration::scheme_encoder::{SchemeEncoderV2, LEGACY_SERVICE_ID_LIMIT};
 use crate::service_registration::ServiceInfo;
-use identity_codec::api_v2::SHORT_FORMAT_SERVICE_ID_LIMIT;
 use std::collections::HashMap;
 
 fn create_service_info(id: u128) -> ServiceInfo {
@@ -28,9 +27,9 @@ fn create_service_info(id: u128) -> ServiceInfo {
 fn test_public_encoding_legacy_vs_extended() {
     let mut requests = HashMap::new();
     // Legacy ID
-    let legacy_id = SHORT_FORMAT_SERVICE_ID_LIMIT - 1;
+    let legacy_id = LEGACY_SERVICE_ID_LIMIT - 1;
     // Extended ID
-    let extended_id = SHORT_FORMAT_SERVICE_ID_LIMIT + 1;
+    let extended_id = LEGACY_SERVICE_ID_LIMIT;
 
     let _ = requests.insert(
         VisibilityScope::Everyone,
@@ -43,7 +42,7 @@ fn test_public_encoding_legacy_vs_extended() {
     // Legacy public should only have the legacy ID
     let legacy_public = scheme.legacy_public.unwrap();
     let section = legacy_public.get(&VisibilityScope::Everyone).unwrap();
-    if let identity_codec::api_v2::SectionEncoding::Normal { service_info_map } = section {
+    if let identity_codec::api::SectionEncoding::Normal { service_info_map } = section {
         assert!(service_info_map.contains_key(&ServiceId::from_u128(legacy_id)));
         assert!(!service_info_map.contains_key(&ServiceId::from_u128(extended_id)));
     }
@@ -51,7 +50,7 @@ fn test_public_encoding_legacy_vs_extended() {
     // Extended public should have both
     let extended_public = scheme.extended_public.unwrap();
     let section = extended_public.get(&VisibilityScope::Everyone).unwrap();
-    if let identity_codec::api_v2::SectionEncoding::Normal { service_info_map } = section {
+    if let identity_codec::api::SectionEncoding::Normal { service_info_map } = section {
         assert!(service_info_map.contains_key(&ServiceId::from_u128(legacy_id)));
         assert!(service_info_map.contains_key(&ServiceId::from_u128(extended_id)));
     }

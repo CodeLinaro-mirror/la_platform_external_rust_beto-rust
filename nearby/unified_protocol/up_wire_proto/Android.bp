@@ -31,5 +31,6 @@ rust_library_rlib {
     rustlibs: [
         "libprotobuf_google",
         "libup_wire_rust_proto",
+        "libup_wire_v0_3_rust_proto",
     ],
 }

@@ -21,9 +21,9 @@
 //
 
 use common::data_elements::CoreDataElement;
-use identity_manager::types::{BroadcastSessionId, IdentityHandle, StableDeviceId};
+use identity_manager::types::{BroadcastSessionId, IdentityHandle, StableDeviceId, TempDeviceId};
 use std::collections::HashMap;
-use unified_protocol_common::{FormFactor, VisibilityScope};
+use unified_protocol_common::{DeviceType, ServiceId, VisibilityScope};
 
 /// Nearby advertisement format.
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]
@@ -71,6 +71,8 @@ pub enum EncodingRequest {
 pub struct AdvertisementServiceData {
     /// Service data bytes.
     pub data: Vec<u8>,
+    /// Sections that failed to encode (e.g. due to missing credentials).
+    pub failed_sections: Option<HashMap<VisibilityScope, SectionEncoding>>,
 }
 
 /// A hint indicating the format of the advertisement content in a scanned result.
@@ -146,7 +148,7 @@ pub struct DecodedDeviceInfo {
     /// Device image url of the discovered device.
     pub device_image_url: Option<String>,
     /// Form factor of the discovered device.
-    pub form_factor: FormFactor,
+    pub device_type: DeviceType,
     /// Optional identity handle for connection authentication handshake.
     /// Identity handles are not available for non-authenticated connections.
     pub identity_handle: Option<IdentityHandle>,
@@ -172,4 +174,22 @@ pub enum DeviceUniqueId {
         /// Dedupe byte.
         dedup_byte: u8,
     },
+    /// Discovered device via temporary credential (no stable ID or session ID).
+    TempId(TempDeviceId),
+}
+
+/// Opaque service-specific data associated with a `ServiceId`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceSpecificInfo(pub Vec<u8>);
+
+/// Encoding information for a section of an advertisement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SectionEncoding {
+    /// A standard broadcast section containing active services.
+    Normal {
+        /// A non-empty map of service IDs to their associated data.
+        service_info_map: HashMap<ServiceId, Option<ServiceSpecificInfo>>,
+    },
+    /// Indicates that all services within the visibility scope have been stopped.
+    OnLost,
 }

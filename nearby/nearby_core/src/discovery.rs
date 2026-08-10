@@ -24,22 +24,17 @@
 //! and manage discovery sessions.
 
 pub(crate) mod engine;
-pub(crate) mod engine_v2;
-pub(crate) mod fast_init_adv;
 pub(crate) mod manager;
-pub(crate) mod manager_v2;
 pub(crate) mod wakeup;
-use crate::api::DeviceInfo;
-use crate::medium::{ConnectionInfo, MediumError, Rssi};
-use crate::{
-    DataElement, DeviceCapability, DiscoveryHandle, DiscoveryProtocol, DiscoveryRequest,
-    FormFactor, NearbyDevice, VisibilityScope,
-};
+use crate::api::{DeviceInfo, OutOfBandDiscoveryPayload, VisibilityScope};
+use crate::medium::{ConnectionInfo, MediumError};
+use crate::DeviceType;
 use async_trait::async_trait;
-use common::data_elements::ServiceId;
-use std::collections::{HashMap, HashSet};
+use identity_codec::errors::{DecodingWithVisibilityError, EncodingWithVisibilityError};
+use std::collections::HashMap;
+use std::time::Instant;
 use thiserror::Error;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
 /// A specialized `Result` type for discovery operations.
 pub(crate) type Result<T> = std::result::Result<T, DiscoveryError>;
@@ -47,29 +42,13 @@ pub(crate) type Result<T> = std::result::Result<T, DiscoveryError>;
 pub(crate) type DeviceUniqueId = identity_codec::types::DeviceUniqueId;
 
 pub(crate) type IdentityHandle = identity_manager::types::IdentityHandle;
-
-/// Manages discovery sessions, allowing clients to register and unregister for device
-/// discovery. This is the primary entry point for the discovery feature.
-#[cfg_attr(test, mockall::automock)]
-#[async_trait]
-pub(crate) trait DiscoveryManager: Send + Sync {
-    /// Creates a new discovery handle for a given `DiscoveryRequest`.
-    /// One handle can only actively use each discovery protocol at a time.
-    async fn new_handle(&self, request: DiscoveryRequest) -> Result<Box<dyn DiscoveryHandle>>;
-
-    /// Looks up the necessary information to establish a connection to a discovered device.
-    /// This is used by the `ConnectionManager` to bridge discovery and connection.
-    fn lookup_connection_prerequisites(
-        &self,
-        device: &NearbyDevice,
-    ) -> Option<ConnectionPrerequisites>;
-}
+pub(crate) type CredentialDomain = identity_manager::types::CredentialDomain;
 
 /// Manages discovery sessions for the new API (V2).
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
-/// Trait for the V2 discovery manager.
-pub(crate) trait DiscoveryManagerV2: Send + Sync {
+/// Trait for the discovery manager.
+pub(crate) trait DiscoveryManager: Send + Sync {
     /// Starts a discovery session based on the new public API configuration.
     /// Returns a [`tokio::sync::watch::Receiver`] for the registry of devices found by this session.
     async fn start_discovery(
@@ -79,6 +58,19 @@ pub(crate) trait DiscoveryManagerV2: Send + Sync {
 
     /// Starts a discovery session based on the service ID.
     async fn stop_discovery(&self, service_id: crate::api::ServiceId);
+
+    /// Generates an out-of-band discovery payload for this discovery session.
+    async fn get_out_of_band_discovery_payload(
+        &self,
+        service_id: crate::api::ServiceId,
+    ) -> Result<OutOfBandDiscoveryPayload>;
+
+    /// Notifies the discovery session that an out-of-band discovery payload from a target has been received locally.
+    async fn on_out_of_band_discovery_payload(
+        &self,
+        service_id: crate::api::ServiceId,
+        data: OutOfBandDiscoveryPayload,
+    ) -> Result<()>;
 }
 
 /// Holds both public device info and internal connection details for a discovery session.
@@ -91,56 +83,14 @@ pub(crate) struct DiscoveredDeviceRegistry {
     /// The optional identity handle of the discovery device.
     pub(crate) identity_handle: Option<IdentityHandle>,
     pub(crate) service_specific_info: Option<Vec<u8>>,
-}
-
-/// Contains the necessary information for the `ConnectionManager` to initiate a connection
-/// to a device found via discovery.
-#[derive(Debug, Clone)]
-pub(crate) struct ConnectionPrerequisites {
-    /// The unique identifier for the discovered device.
-    pub(crate) device_unique_id: DeviceUniqueId,
-    /// The discovery protocol through which the device was found.
-    pub(crate) protocol: DiscoveryProtocol,
-    /// The optional identity handle of the discovery device.
-    pub(crate) identity_handle: Option<IdentityHandle>,
-}
-
-/// An abstraction for the underlying discovery technology (e.g., BLE scanner).
-/// It performs the actual device scanning and reports discovered devices.
-#[cfg_attr(test, mockall::automock)]
-#[async_trait]
-pub(super) trait DiscoveryEngine: Send + Sync {
-    /// Sets the aggregated scan priority. The engine uses this to determine how
-    /// aggressively to scan (e.g., power consumption vs. latency).
-    async fn set_priority(&self, priority: DiscoveryEnginePriority) -> Result<()>;
-
-    /// Returns a `watch::Receiver` that provides the current list of discovered devices.
-    /// Clients can subscribe to this to receive updates as devices are found or lost.
-    fn discovered_device_info_list(
-        &self,
-    ) -> watch::Receiver<HashMap<DeviceUniqueId, DiscoveredDeviceInfo>>;
-
-    /// Retrieves the RSSI (Received Signal Strength Indication) for a specific device.
-    fn rssi_for_device(&self, device_unique_id: &DeviceUniqueId) -> Option<mpsc::Receiver<Rssi>>;
-}
-
-/// Defines the priority levels for the `DiscoveryEngine`, balancing power and latency.
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
-pub enum DiscoveryEnginePriority {
-    /// Discovery is turned off.
-    Off,
-    /// Passive scanning, lowest power consumption.
-    Passive,
-    /// A balance between power and discovery latency.
-    Ambient,
-    /// Active scanning, highest power consumption for lowest latency.
-    Active,
+    pub(crate) discovery_time: Instant,
+    pub(crate) medium: crate::medium::ScanMedium,
 }
 
 /// Defines the priority levels for the `DiscoveryEngineV2`.
 #[allow(dead_code)]
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
-pub enum DiscoveryEnginePriorityV2 {
+pub enum DiscoveryEnginePriority {
     /// Discovery is turned off.
     Off,
     /// Passive scanning, lowest power consumption.
@@ -152,14 +102,23 @@ pub enum DiscoveryEnginePriorityV2 {
 /// An abstraction for the underlying discovery technology for the new API (V2).
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
-pub(super) trait DiscoveryEngineV2: Send + Sync {
+pub(super) trait DiscoveryEngine: Send + Sync {
     /// Sets the aggregated scan priority.
-    async fn set_priority(&self, priority: DiscoveryEnginePriorityV2) -> Result<()>;
+    async fn set_priority(&self, priority: DiscoveryEnginePriority) -> Result<()>;
 
     /// Returns a `watch::Receiver` providing the latest set of discovered devices.
     fn discovered_device_info_list(
         &self,
-    ) -> watch::Receiver<HashMap<DeviceUniqueId, DiscoveredDeviceInfoV2>>;
+    ) -> watch::Receiver<HashMap<DeviceUniqueId, DiscoveredDeviceInfo>>;
+
+    /// Detects a specific 7-byte migration session ID advertisement within the given timeout,
+    /// returning the BLE identifier if discovered.
+    #[allow(dead_code)]
+    async fn detect_session_id(
+        &self,
+        session_id: [u8; 7],
+        timeout: std::time::Duration,
+    ) -> Result<Option<crate::medium::BleIdentifier>>;
 }
 
 /// A container for all information discovered about a remote device.
@@ -170,12 +129,25 @@ pub(super) struct DiscoveredDeviceInfo {
 
     /// Information needed to establish a connection to the device.
     pub(super) connection_info_list: Vec<ConnectionInfo>,
+    pub(super) discovery_time: Instant,
+    pub(super) discovery_medium: crate::medium::ScanMedium,
 }
 
-/// Used to store service id and its associated data elements, and capabilities.
-pub(crate) type ServiceIdDeCapabilitiesMapping =
-    HashMap<ServiceId, (Vec<DataElement>, Option<HashSet<DeviceCapability>>)>;
+/// Scope of a discovered device credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum DiscoveryCredentialScope {
+    Identity(VisibilityScope),
+    Temporary,
+}
 
+impl DiscoveryCredentialScope {
+    pub(super) fn to_visibility_scope(self) -> VisibilityScope {
+        match self {
+            DiscoveryCredentialScope::Identity(scope) => scope,
+            DiscoveryCredentialScope::Temporary => VisibilityScope::Contacts,
+        }
+    }
+}
 /// Properties of a device discovered via the Presence protocol.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub(super) struct DeviceProperties {
@@ -186,36 +158,9 @@ pub(super) struct DeviceProperties {
     /// An optional URL for the device's image.
     pub(super) device_image_url: Option<String>,
     /// The type of the device (e.g., phone, tablet).
-    pub(super) form_factor: FormFactor,
+    pub(super) device_type: DeviceType,
     /// Identity handles for different visibility scopes.
-    pub(super) identity_handle_map: HashMap<VisibilityScope, Option<IdentityHandle>>,
-    /// A mapping from presence service ids to their associated data elements and optional capabilities.
-    pub(super) service_id_de_capability_mapping: ServiceIdDeCapabilitiesMapping,
-}
-
-/// A container for all information discovered about a remote device.
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub(super) struct DiscoveredDeviceInfoV2 {
-    /// Properties related to the device's presence, if available.
-    pub(super) device_properties: Option<DevicePropertiesV2>,
-
-    /// Information needed to establish a connection to the device.
-    pub(super) connection_info_list: Vec<ConnectionInfo>,
-}
-
-/// Properties of a device discovered via the Presence protocol.
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub(super) struct DevicePropertiesV2 {
-    /// The name of the device.
-    pub(super) device_name: String,
-    /// Whether the device name was truncated in the advertisement.
-    pub(super) is_device_name_truncated: bool,
-    /// An optional URL for the device's image.
-    pub(super) device_image_url: Option<String>,
-    /// The form factor of the device (e.g., phone, tablet).
-    pub(super) form_factor: FormFactor,
-    /// Identity handles for different visibility scopes.
-    pub(super) identity_handle_map: HashMap<crate::api::VisibilityScope, Option<IdentityHandle>>,
+    pub(super) identity_handle_map: HashMap<DiscoveryCredentialScope, Option<IdentityHandle>>,
     /// A mapping from presence service ids to their associated service specific info.
     pub(super) service_id_specific_info_mapping: HashMap<crate::api::ServiceId, Option<Vec<u8>>>,
 }
@@ -224,15 +169,24 @@ pub(super) struct DevicePropertiesV2 {
 #[allow(unused)]
 #[derive(Debug, Error)]
 pub(crate) enum DiscoveryError {
-    /// An attempt was made to start discovery with a protocol that is already in use.
-    #[error("Another client is actively discovering with the same protocol: {protocol:?}")]
-    ExistingProtocol { protocol: DiscoveryProtocol },
     /// An attempt was made to start discovery with a service ID that is already in use.
     #[error("Another client is actively discovering with the same service ID: {service_id:?}")]
     ExistingServiceId { service_id: crate::api::ServiceId },
     /// The underlying medium (e.g., BLE) failed to process a scan request.
     #[error("Failed to update the medium scan request: {0:?}")]
     MediumRequestFailure(#[source] MediumError),
+    /// An error occurred during Out-Of-Band payload encoding or decoding.
+    #[error("Failed to create Out-Of-Band payload: {0}")]
+    IdentityCodec(#[from] EncodingWithVisibilityError),
+    /// An error occurred during Out-Of-Band payload decoding.
+    #[error("Failed to decode Out-Of-Band payload: {0}")]
+    DecodingIdentityCodec(#[from] DecodingWithVisibilityError),
+    /// The OOB payload is not valid UTF-8.
+    #[error("OOB payload is not valid UTF-8")]
+    InvalidUtf8Payload,
+    /// The specified discovery session was not found.
+    #[error("Discovery session not found for service: {0:?}")]
+    NotFound(crate::api::ServiceId),
 }
 
 #[allow(unused_results)]

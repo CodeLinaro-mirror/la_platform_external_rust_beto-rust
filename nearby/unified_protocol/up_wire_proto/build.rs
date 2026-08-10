@@ -22,7 +22,7 @@
 //
 
 fn main() {
-    let proto_files = vec!["up_signaling.proto", "control_frame.proto"];
+    let proto_files = vec!["control_frame.proto", "control_frame_v0_3.proto"];
 
     #[allow(clippy::expect_used)]
     protobuf_codegen::CodeGen::new()

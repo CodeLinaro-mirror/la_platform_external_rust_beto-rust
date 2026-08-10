@@ -89,19 +89,19 @@ fn test_select_optimal_wifi_frequency_prefers_less_busy_frequency() {
 }
 
 #[test]
-fn test_select_optimal_wifi_frequency_prefers_scc_on_local_device() {
+fn test_select_optimal_wifi_frequency_prefers_scc_on_host_device() {
     // Shared: [2412, 2437].
     // Both devices are connected to different frequencies.
-    // Expect that the local SCC frequency is selected.
+    // Expect that the host device's SCC frequency is selected.
     let result = WifiMediumApi::select_optimal_wifi_frequency(
         FREQUENCIES_2G,
         FREQUENCIES_2G,
-        Some(2412), // local AP frequency
-        Some(2437), // remote AP frequency
+        Some(2412), // client AP frequency
+        Some(2437), // host AP frequency
         None,
     )
     .expect("Should find a frequency");
-    assert_eq!(result, 2412);
+    assert_eq!(result, 2437);
 }
 
 #[test]

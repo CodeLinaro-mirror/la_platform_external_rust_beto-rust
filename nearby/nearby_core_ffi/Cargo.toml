@@ -6,24 +6,35 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-nearby_core = { path = "../nearby_core", default-features = false, features = ["session_v1", "rustcrypto"] }
+nearby_core = { path = "../nearby_core", default-features = false, features = ["rustcrypto",] }
+core_analytics_proto = { path = "../nearby_core/src/analytics/proto" }
+protobuf = { workspace = true }
 credential_proto = { workspace = true }
 identity_provider = { workspace = true }
 async-trait = { workspace = true }
+anyhow = { workspace = true }
 uniffi = { workspace = true, features = ["tokio"] }
 tokio = { workspace = true, features = ["full"] }
+tokio-util = { workspace = true }
 thiserror.workspace = true
 log.workspace = true
 ble.workspace = true
 mdns.workspace = true
-ip_network.workspace = true
 wifi_direct.workspace = true
 wifi_utilities.workspace = true
 wifi_aware.workspace = true
-storage = { workspace = true }
-identity_manager = { workspace = true }
+storage = { workspace = true, features = ["sqlite"] }
+identity_manager = { workspace = true, default-features = false }
 crypto_provider_rustcrypto = { workspace = true, features = ["std"] }
+keystore = { workspace = true }
+crypto_provider = { workspace = true }
+crypto_provider_default = { workspace = true }
+url.workspace = true
 unified_protocol_common = { workspace = true }
+tempfile = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+shm_ringbuffer = { path = "../unified_protocol/shm_ringbuffer" }
+libc = { version = "0.2" }
 
 [build-dependencies]
 uniffi = { workspace = true, features = ["build"] }
@@ -31,19 +42,20 @@ uniffi = { workspace = true, features = ["build"] }
 [dev-dependencies]
 env_logger.workspace = true
 ble = { workspace = true }
-ip_network = { workspace = true }
 wifi_direct.workspace = true
 wifi_utilities.workspace = true
 wifi_aware.workspace = true
+identity_manager = { workspace = true, default-features = false, features = ["test-utils", "test-fake"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni.workspace = true
 android_logger.workspace = true
 async-trait.workspace = true
-unified_protocol_common.workspace = true
+unified_protocol_common = { workspace = true }
+nearby_nfc.workspace = true
 
 [features]
-encrypted_identity = ["nearby_core/encrypted_identity", "identity_manager/encrypted_identity"]
+v0_3 = ["nearby_core/v0_3"]
 default = []
 
 [lints]
@@ -52,3 +64,6 @@ workspace = true
 [lib]
 name = "betocore"
 crate-type = ["lib", "staticlib", "cdylib"]
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+env_logger.workspace = true

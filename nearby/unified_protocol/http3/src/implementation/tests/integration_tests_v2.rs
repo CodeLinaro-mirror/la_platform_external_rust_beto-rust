@@ -28,21 +28,38 @@
 
 use super::test_utils::*;
 
-use crate::v2::{new_client, new_client_with_socket, new_server, new_server_with_socket};
+use crate::implementation::client_v2::QuicheHttp3Client;
+use crate::implementation::server_v2::QuicheHttp3Server;
+use crate::v2::{
+    new_client, new_client_with_socket, new_server, new_server_with_socket, Http3Client,
+    Http3ClientEvent, Http3ServerEvent, PathEvent, PeerConnectionEvent,
+};
+use crate::{
+    AuthError, AuthMode, AuthStatus, ClientAuthDelegate, ClientAuthOffers,
+    ClientConnectionAuthSession, Content, Http3Error, HttpRequest, HttpResponse, Method,
+    PacketSender, PskIdentity, PublicKeyIdentities, SubjectPublicKeyInfo,
+};
+use async_trait::async_trait;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use tokio::io::AsyncReadExt;
 use tokio::net::UdpSocket;
+use tokio::sync::mpsc;
 use tokio::time::{timeout, Duration};
 
 // TODO: Fix the test on macOS.
 #[tokio::test]
 #[ignore]
 async fn test_handshake_with_socket_address() {
-    use crate::v2::Http3ServerEvent;
+    init_logger();
 
     let server_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9005);
-    let server = new_server(server_addr, crate::AuthMode::Unauthenticated).await.unwrap();
-    let client = new_client(server_addr, None, crate::AuthMode::Unauthenticated).await.unwrap();
+    let io_context = unified_protocol_common::IOContext::default();
+    let server = new_server(&io_context, server_addr, crate::AuthMode::Unauthenticated).unwrap();
+    let client =
+        new_client(&io_context, server_addr, None, crate::AuthMode::Unauthenticated).unwrap();
 
     let client = Arc::new(client);
     let client_clone = client.clone();
@@ -65,7 +82,7 @@ async fn test_handshake_with_socket_address() {
 #[tokio::test]
 #[ignore]
 async fn test_handshake_with_udp_socket() {
-    use crate::v2::Http3ServerEvent;
+    init_logger();
 
     let server_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let server_addr = server_socket.local_addr().unwrap();
@@ -99,8 +116,6 @@ async fn test_handshake_with_udp_socket() {
 
 #[tokio::test]
 async fn test_handshake_with_mock_packet_io() {
-    use crate::v2::Http3ServerEvent;
-
     let (server, client) = setup_server_and_client_v2();
 
     let server = std::sync::Arc::new(server);
@@ -130,10 +145,6 @@ async fn test_handshake_with_mock_packet_io() {
 
 #[tokio::test]
 async fn test_single_get_request() {
-    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
-    use crate::{Content, HttpRequest, HttpResponse, Method};
-    use std::sync::Arc;
-
     let (server, client) = setup_server_and_client_v2();
     let server = Arc::new(server);
     let server_clone = server.clone();
@@ -206,10 +217,6 @@ async fn test_single_get_request() {
 
 #[tokio::test]
 async fn test_single_post_request_with_body() {
-    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
-    use crate::{Content, HttpRequest, HttpResponse, Method};
-    use std::sync::Arc;
-
     let (server, client) = setup_server_and_client_v2();
     let server = Arc::new(server);
     let server_clone = server.clone();
@@ -291,10 +298,6 @@ async fn test_single_post_request_with_body() {
 
 #[tokio::test]
 async fn test_multiple_requests_same_client() {
-    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
-    use crate::{Content, HttpRequest, HttpResponse, Method};
-    use std::sync::Arc;
-
     let (server, client) = setup_server_and_client_v2();
     let server = Arc::new(server);
     let server_clone = server.clone();
@@ -411,8 +414,6 @@ async fn test_multiple_requests_same_client() {
 
 #[tokio::test]
 async fn test_client_close() {
-    use crate::v2::{Http3ClientEvent, Http3ServerEvent};
-
     let (server, client) = setup_server_and_client_v2();
     let close_reason = "client close";
 
@@ -432,10 +433,15 @@ async fn test_client_close() {
     });
 
     let server_event = server_task.await.unwrap();
-    match server_event {
-        Http3ServerEvent::OnPeerConnected { peer_connection: _, .. } => {}
+    let peer_connection = match server_event {
+        Http3ServerEvent::OnPeerConnected { peer_connection, .. } => peer_connection,
         _ => panic!("Expected OnPeerConnected"),
-    }
+    };
+    let peer_conn_task = tokio::spawn(async move {
+        let ev = timeout(Duration::from_secs(1), peer_connection.next_event()).await;
+        (ev, peer_connection)
+    });
+
     client_task.await.unwrap();
 
     client.close(Some(close_reason.as_bytes())).await.unwrap();
@@ -451,6 +457,16 @@ async fn test_client_close() {
         _ => panic!("Expected OnDisconnected"),
     }
 
+    let (peer_event, peer_connection) = peer_conn_task.await.unwrap();
+    let peer_event = peer_event
+        .expect("Timeout waiting for peer connection event")
+        .expect("Expected peer connection event");
+    match peer_event {
+        PeerConnectionEvent::OnDisconnected { reason: _ } => {}
+        _ => panic!("Expected PeerConnectionEvent::OnDisconnected"),
+    }
+    assert!(peer_connection.next_event().await.is_none());
+
     let server_event = timeout(Duration::from_secs(1), server.next_event())
         .await
         .expect("Timeout waiting for server disconnect event")
@@ -465,8 +481,6 @@ async fn test_client_close() {
 
 #[tokio::test]
 async fn test_server_close() {
-    use crate::v2::{Http3ClientEvent, Http3ServerEvent};
-
     let (server, client1, client2) = setup_server_and_two_clients_v2();
     let close_reason = "client close";
 
@@ -554,13 +568,6 @@ async fn test_server_close() {
 }
 #[tokio::test]
 async fn test_file_transfer_over_http_request() {
-    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
-    use crate::{Content, HttpRequest, HttpResponse, Method};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::Arc;
-    use std::time::Duration;
-    use tokio::io::AsyncReadExt;
-
     let (server, client) = setup_server_and_client_v2();
 
     let mut file_content = vec![0u8; 1024 * 100];
@@ -616,10 +623,12 @@ async fn test_file_transfer_over_http_request() {
                 PeerConnectionEvent::ControlMessageReceived(message) => {
                     assert_eq!(message, b"interleaved".to_vec());
                     ctrl_msg_received = true;
-                    if body_handle.is_some() {
-                        break;
-                    }
                 }
+                PeerConnectionEvent::PathEvent(_) => {}
+                PeerConnectionEvent::OnDisconnected { .. } => {}
+            }
+            if ctrl_msg_received && body_handle.is_some() {
+                break;
             }
         }
 
@@ -691,13 +700,6 @@ async fn test_file_transfer_over_http_request() {
 
 #[tokio::test]
 async fn test_file_transfer_over_http_response() {
-    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
-    use crate::{Content, HttpRequest, HttpResponse, Method};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::Arc;
-    use std::time::Duration;
-    use tokio::io::AsyncReadExt;
-
     let (server, client) = setup_server_and_client_v2();
 
     let mut file_content = vec![0u8; 1024 * 100];
@@ -819,12 +821,6 @@ async fn test_file_transfer_over_http_response() {
 
 #[tokio::test]
 async fn test_long_polling() {
-    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
-    use crate::{Content, HttpRequest, HttpResponse, Method};
-    use std::sync::Arc;
-    use std::time::Duration;
-    use tokio::io::AsyncReadExt;
-
     let (server, client) = setup_server_and_client_v2();
 
     let server = Arc::new(server);
@@ -961,11 +957,6 @@ async fn test_long_polling() {
 
 #[tokio::test]
 async fn test_server_sends_control_message_to_client() {
-    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
-    use crate::{Content, HttpRequest, HttpResponse, Method};
-    use std::sync::Arc;
-    use tokio::io::AsyncReadExt;
-
     let (server, client) = setup_server_and_client_v2();
 
     let server = Arc::new(server);
@@ -1074,11 +1065,6 @@ async fn test_server_sends_control_message_to_client() {
 
 #[tokio::test]
 async fn test_client_sends_control_message_to_server() {
-    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
-    use crate::{Content, HttpRequest, HttpResponse, Method};
-    use std::sync::Arc;
-    use tokio::io::AsyncReadExt;
-
     let (server, client) = setup_server_and_client_v2();
 
     let server = Arc::new(server);
@@ -1187,9 +1173,6 @@ async fn test_client_sends_control_message_to_server() {
 
 #[tokio::test]
 async fn test_client_send_connect_request_fails() {
-    use crate::Http3Error;
-    use crate::{HttpRequest, Method};
-
     let (_server, client) = setup_server_and_client_v2();
 
     let request = HttpRequest {
@@ -1206,9 +1189,6 @@ async fn test_client_send_connect_request_fails() {
 
 #[tokio::test]
 async fn test_control_message_coalescing() {
-    use crate::v2::{Http3ServerEvent, PeerConnectionEvent};
-    use std::sync::Arc;
-
     let (server, client) = setup_server_and_client_v2();
 
     let server = Arc::new(server);
@@ -1251,9 +1231,6 @@ async fn test_control_message_coalescing() {
 
 #[tokio::test]
 async fn test_control_message_fragmentation() {
-    use crate::v2::{Http3ServerEvent, PeerConnectionEvent};
-    use std::sync::Arc;
-
     let (server, client) = setup_server_and_client_v2();
 
     let size = 2000;
@@ -1296,9 +1273,6 @@ async fn test_control_message_fragmentation() {
 
 #[tokio::test]
 async fn test_control_message_interleaved() {
-    use crate::v2::{Http3ServerEvent, PeerConnectionEvent};
-    use std::sync::Arc;
-
     let (server, client) = setup_server_and_client_v2();
 
     let size = 1500;
@@ -1352,8 +1326,6 @@ async fn test_control_message_interleaved() {
 
 #[tokio::test]
 async fn test_client_send_control_message_too_large() {
-    use crate::Http3Error;
-
     let (_server, client) = setup_server_and_client_v2();
 
     let size = 3000;
@@ -1369,10 +1341,6 @@ async fn test_client_send_control_message_too_large() {
 
 #[tokio::test]
 async fn test_server_send_control_message_too_large() {
-    use crate::v2::Http3ServerEvent;
-    use crate::Http3Error;
-    use std::sync::Arc;
-
     let (server, client) = setup_server_and_client_v2();
 
     let server = Arc::new(server);
@@ -1407,10 +1375,6 @@ async fn test_server_send_control_message_too_large() {
 }
 #[tokio::test]
 async fn test_client_request_queueing_max_streams() {
-    use crate::v2::{Http3ClientEvent, Http3ServerEvent, PeerConnectionEvent};
-    use crate::{HttpRequest, HttpResponse, Method};
-    use std::sync::Arc;
-
     let (server, client) = setup_server_and_client_v2();
 
     let num_requests = 150; // MAX_CONCURRENT_STREAM_SIZE is 100
@@ -1481,14 +1445,23 @@ async fn test_client_request_queueing_max_streams() {
     server_task.await.unwrap();
 }
 
+// TODO: Move export_tls_keying_material tests to auth_tests.rs.
 #[cfg(not(feature = "soong"))]
 #[tokio::test]
 async fn test_handshake_unauthenticated_exports_tls_keying_material_v2() {
-    use crate::v2::Http3ServerEvent;
-    use std::sync::Arc;
-
     let server_auth = crate::AuthMode::Unauthenticated;
     let client_auth = crate::AuthMode::Unauthenticated;
+
+    #[cfg(feature = "blaze")]
+    let expected_identity = PskIdentity(
+        crate::implementation::auth::DerivedPsk::derive(
+            unified_protocol_common::WELL_KNOWN_PSK_SEED,
+        )
+        .unwrap()
+        .identity,
+    );
+    #[cfg(not(feature = "blaze"))]
+    let expected_identity = PskIdentity([0u8; 8]);
 
     let (server, client) = setup_server_and_client_with_auth_v2(server_auth, client_auth);
 
@@ -1497,7 +1470,11 @@ async fn test_handshake_unauthenticated_exports_tls_keying_material_v2() {
 
     let server_task = tokio::spawn(async move {
         match server_clone.next_event().await {
-            Some(Http3ServerEvent::OnPeerConnected { peer_connection }) => {
+            Some(Http3ServerEvent::OnPeerConnected { peer_connection, auth_status }) => {
+                assert_eq!(
+                    auth_status,
+                    AuthStatus::PskAuthenticated { selected_identity: expected_identity }
+                );
                 peer_connection.export_tls_keying_material(32, "DDP_PinBinder").await.unwrap()
             }
             _ => panic!("Expected OnPeerConnected"),
@@ -1508,7 +1485,103 @@ async fn test_handshake_unauthenticated_exports_tls_keying_material_v2() {
     let client_clone = client.clone();
 
     let client_task = tokio::spawn(async move {
-        client_clone.connect().await.unwrap();
+        let status = client_clone.connect().await.unwrap();
+        assert_eq!(status, AuthStatus::PskAuthenticated { selected_identity: expected_identity });
+        client_clone.export_tls_keying_material(32, "DDP_PinBinder").await.unwrap()
+    });
+
+    let server_keying_material = server_task.await.unwrap();
+    let client_keying_material = client_task.await.unwrap();
+
+    assert!(!server_keying_material.is_empty(), "Server keying material is empty");
+    assert!(!client_keying_material.is_empty(), "Client keying material is empty");
+    assert_eq!(server_keying_material, client_keying_material, "TLS keying materials do not match");
+}
+
+// TODO: Delete this test along with `AuthMode::PreSharedKey` deletion.
+#[cfg(feature = "blaze")]
+#[tokio::test]
+async fn test_handshake_preshared_key_v2() {
+    let key_seed = vec![0x42; 32];
+    let server_auth = crate::AuthMode::PreSharedKey { key_seed: key_seed.clone() };
+    let client_auth = crate::AuthMode::PreSharedKey { key_seed: key_seed.clone() };
+
+    let label = crate::implementation::auth::DerivedPsk::derive(&key_seed).unwrap().identity;
+
+    let (server, client) = setup_server_and_client_with_auth_v2(server_auth, client_auth);
+
+    let server = Arc::new(server);
+    let server_clone = server.clone();
+
+    let server_task = tokio::spawn(async move {
+        match server_clone.next_event().await {
+            Some(Http3ServerEvent::OnPeerConnected { peer_connection, auth_status }) => {
+                assert_eq!(
+                    auth_status,
+                    AuthStatus::PskAuthenticated { selected_identity: PskIdentity(label) }
+                );
+                peer_connection.export_tls_keying_material(32, "DDP_PinBinder").await.unwrap()
+            }
+            _ => panic!("Expected OnPeerConnected"),
+        }
+    });
+
+    let client = Arc::new(client);
+    let client_clone = client.clone();
+
+    let client_task = tokio::spawn(async move {
+        let status = client_clone.connect().await.unwrap();
+        assert_eq!(status, AuthStatus::PskAuthenticated { selected_identity: PskIdentity(label) });
+        client_clone.export_tls_keying_material(32, "DDP_PinBinder").await.unwrap()
+    });
+
+    let server_keying_material = server_task.await.unwrap();
+    let client_keying_material = client_task.await.unwrap();
+
+    assert!(!server_keying_material.is_empty(), "Server keying material is empty");
+    assert!(!client_keying_material.is_empty(), "Client keying material is empty");
+    assert_eq!(server_keying_material, client_keying_material, "TLS keying materials do not match");
+}
+
+// TODO: Delete this test along with `AuthMode::Unauthenticated` deletion.
+#[cfg(feature = "blaze")]
+#[tokio::test]
+async fn test_handshake_unauthenticated_well_known_psk_v2() {
+    let server_auth = crate::AuthMode::PreSharedKey {
+        key_seed: unified_protocol_common::WELL_KNOWN_PSK_SEED.to_vec(),
+    };
+    let client_auth = crate::AuthMode::Unauthenticated;
+
+    let label = crate::implementation::auth::DerivedPsk::derive(
+        unified_protocol_common::WELL_KNOWN_PSK_SEED,
+    )
+    .unwrap()
+    .identity;
+
+    let (server, client) = setup_server_and_client_with_auth_v2(server_auth, client_auth);
+
+    let server = Arc::new(server);
+    let server_clone = server.clone();
+
+    let server_task = tokio::spawn(async move {
+        match server_clone.next_event().await {
+            Some(Http3ServerEvent::OnPeerConnected { peer_connection, auth_status }) => {
+                assert_eq!(
+                    auth_status,
+                    AuthStatus::PskAuthenticated { selected_identity: PskIdentity(label) }
+                );
+                peer_connection.export_tls_keying_material(32, "DDP_PinBinder").await.unwrap()
+            }
+            _ => panic!("Expected OnPeerConnected"),
+        }
+    });
+
+    let client = Arc::new(client);
+    let client_clone = client.clone();
+
+    let client_task = tokio::spawn(async move {
+        let status = client_clone.connect().await.unwrap();
+        assert_eq!(status, AuthStatus::PskAuthenticated { selected_identity: PskIdentity(label) });
         client_clone.export_tls_keying_material(32, "DDP_PinBinder").await.unwrap()
     });
 
@@ -1522,7 +1595,6 @@ async fn test_handshake_unauthenticated_exports_tls_keying_material_v2() {
 
 #[tokio::test]
 async fn test_client_connect_twice_fails() {
-    use crate::Http3Error;
     let (server, client) = setup_server_and_client_v2();
     let client = Arc::new(client);
     let client_clone1 = client.clone();
@@ -1547,29 +1619,984 @@ async fn test_client_connect_twice_fails() {
 }
 
 #[tokio::test]
-async fn test_client_connect_failure_by_close() {
-    use crate::Http3Error;
-    let (server, client) = setup_server_and_client_v2();
-    let client = Arc::new(client);
-    let client_clone = client.clone();
+async fn test_client_close_before_handshake_start() {
+    let (arrived_tx, mut arrived_rx) = mpsc::channel(10);
+    let (proceed_tx, proceed_rx) = mpsc::channel(10);
 
-    // Pump server events so it doesn't drop the channel
+    let (server, client) =
+        setup_server_and_client_v2_with_controllable_receiver(arrived_tx, proceed_rx);
+
     let _server_task = tokio::spawn(async move { while server.next_event().await.is_some() {} });
 
+    let client = Arc::new(client);
+    let client_clone = client.clone();
     let connect_task = tokio::spawn(async move { client_clone.connect().await });
 
-    // We yield a tiny bit so the worker is spawned but likely hasn't finished the full QUIC handshake.
-    // If it *has* finished, close() still terminates the worker loop cleanly.
-    tokio::time::sleep(Duration::from_millis(10)).await;
+    // Wait for 1st packet to arrive at client receiver.
+    // At this point, client worker has processed 0 packets.
+    let pkt_num = arrived_rx.recv().await.unwrap();
+    assert_eq!(pkt_num, 1);
 
-    // Explicitly cancel/close the client while it's connecting
-    let _ = client.close(Some(b"cancel")).await;
+    // Call close.
+    client.close(Some(b"cancel")).await.unwrap();
 
-    // The connect task should exit. If the handshake hadn't completed, it returns an error.
-    let res = connect_task.await.unwrap();
-    // In CI this is a race between Quiche handshake completing in 10ms vs close().
-    // We just want to ensure it doesn't deadlock or panic. If it finishes first, it's Ok.
-    if let Err(e) = res {
-        assert!(matches!(e, Http3Error::ConnectError(_) | Http3Error::ProtocolSpecificError(_)));
+    // Release the packet so receiver task can try to send it (and fail/exit)
+    let _ = proceed_tx.send(()).await;
+
+    // Verify connect_task finishes with error (no hang)
+    let res = timeout(Duration::from_secs(1), connect_task).await.unwrap().unwrap();
+    assert!(matches!(res, Err(Http3Error::ConnectError(_))));
+}
+
+#[tokio::test]
+async fn test_max_idle_timeout() {
+    struct DropPacketSender {
+        inner: Box<MockPacketSender>,
+        drop_packets: Arc<AtomicBool>,
     }
+
+    #[async_trait]
+    impl PacketSender for DropPacketSender {
+        async fn send_to(
+            &self,
+            buf: &[u8],
+            target: std::net::SocketAddr,
+        ) -> std::io::Result<usize> {
+            if self.drop_packets.load(Ordering::SeqCst) {
+                // Silently drop
+                Ok(buf.len())
+            } else {
+                self.inner.send_to(buf, target).await
+            }
+        }
+    }
+
+    let client_addr: SocketAddr = "127.0.0.1:2345".parse().unwrap();
+    let server_addr: SocketAddr = "127.0.0.1:6789".parse().unwrap();
+
+    let (client_tx, server_rx) = tokio::sync::mpsc::channel(100);
+    let (server_tx, client_rx) = tokio::sync::mpsc::channel(100);
+
+    let drop_packets = Arc::new(AtomicBool::new(false));
+
+    let client_sender = Box::new(DropPacketSender {
+        inner: Box::new(MockPacketSender {
+            peers: std::collections::HashMap::from([(server_addr, client_tx)]),
+            source_addr: client_addr,
+        }),
+        drop_packets: drop_packets.clone(),
+    });
+    let client_receiver = Box::new(MockPacketReceiver::new(client_rx));
+
+    let server_sender = Box::new(DropPacketSender {
+        inner: Box::new(MockPacketSender {
+            peers: std::collections::HashMap::from([(client_addr, server_tx)]),
+            source_addr: server_addr,
+        }),
+        drop_packets: drop_packets.clone(),
+    });
+    let server_receiver = Box::new(MockPacketReceiver::new(server_rx));
+
+    let server = crate::v2::new_server_with_packet_io(
+        server_sender,
+        server_receiver,
+        server_addr,
+        crate::AuthMode::Unauthenticated,
+    )
+    .unwrap();
+
+    let client = crate::v2::new_client_with_packet_io(
+        client_sender,
+        client_receiver,
+        client_addr,
+        server_addr,
+        crate::AuthMode::Unauthenticated,
+    )
+    .unwrap();
+
+    let (client_connected_tx, client_connected_rx) = tokio::sync::oneshot::channel();
+    let (server_connected_tx, server_connected_rx) = tokio::sync::oneshot::channel();
+
+    let server = std::sync::Arc::new(server);
+    let server_clone = server.clone();
+    let server_task = tokio::spawn(async move {
+        // Wait for connection
+        let _peer_connection = match server_clone.next_event().await {
+            Some(Http3ServerEvent::OnPeerConnected { peer_connection, .. }) => peer_connection,
+            _ => panic!("Expected OnPeerConnected"),
+        };
+        let _ = server_connected_tx.send(());
+        // Wait for disconnect
+        match server_clone.next_event().await {
+            Some(Http3ServerEvent::OnPeerDisconnected { .. }) => {}
+            _ => panic!("Expected OnPeerDisconnected"),
+        }
+    });
+
+    let client = std::sync::Arc::new(client);
+    let client_clone = client.clone();
+    let client_task = tokio::spawn(async move {
+        client_clone.connect().await.unwrap();
+        let _ = client_connected_tx.send(());
+        // Wait for disconnect
+        match client_clone.next_event().await {
+            Some(Http3ClientEvent::OnDisconnected { .. }) => {}
+            _ => panic!("Expected OnDisconnected"),
+        }
+    });
+
+    // Wait for both client and server to be fully connected
+    client_connected_rx.await.unwrap();
+    server_connected_rx.await.unwrap();
+
+    // Wait 300ms passing in real wall-clock time to ensure a ping (at 250ms) is sent
+    // and both sides stay alive because pings are NOT dropped yet.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // Now drop all packets
+    drop_packets.store(true, Ordering::SeqCst);
+
+    // Sleep 750ms in real wall-clock time, which triggers the 600ms max idle timeout
+    tokio::time::sleep(Duration::from_millis(750)).await;
+
+    // Await tasks to ensure they both see the disconnect events
+    client_task.await.unwrap();
+    server_task.await.unwrap();
+}
+
+#[tokio::test]
+async fn test_server_outbound_stall_on_cancel_stream_v2() {
+    let client_addr: SocketAddr = "127.0.0.1:2345".parse().unwrap();
+    let server_addr: SocketAddr = "127.0.0.1:6789".parse().unwrap();
+
+    let (client_tx, server_rx) = tokio::sync::mpsc::channel(100);
+    let (server_tx, client_rx) = tokio::sync::mpsc::channel(100);
+    let (server_notify_tx, mut server_notify_rx) = tokio::sync::mpsc::channel(100);
+
+    // Flag to control when the server receiver should stall (block processing incoming packets).
+    let server_stalled = Arc::new(AtomicBool::new(false));
+
+    // Client uses standard mock sender/receiver.
+    let client_sender = Box::new(MockPacketSender {
+        peers: std::collections::HashMap::from([(server_addr, client_tx)]),
+        source_addr: client_addr,
+    });
+    let client_receiver = Box::new(MockPacketReceiver::new(client_rx));
+
+    // Server uses NotifyingPacketSender to intercept and notify when packets are sent,
+    // and StallablePacketReceiver to simulate network/processing stalls.
+    let server_sender = Box::new(NotifyingPacketSender {
+        inner: MockPacketSender {
+            peers: std::collections::HashMap::from([(client_addr, server_tx)]),
+            source_addr: server_addr,
+        },
+        notify_tx: server_notify_tx,
+    });
+    let server_receiver = Box::new(StallablePacketReceiver {
+        inner: MockPacketReceiver::new(server_rx),
+        stalled: server_stalled.clone(),
+    });
+
+    let (server, client) = setup_server_and_client_with_io_v2(
+        server_sender,
+        server_receiver,
+        client_sender,
+        client_receiver,
+        crate::AuthMode::Unauthenticated,
+        crate::AuthMode::Unauthenticated,
+    );
+
+    let server = Arc::new(server);
+    let server_clone = server.clone();
+    let (hold_tx, hold_rx) = tokio::sync::oneshot::channel();
+
+    // Spawn server task to handle the connection and request.
+    let server_task = tokio::spawn(async move {
+        let peer_connection = match server_clone.next_event().await {
+            Some(Http3ServerEvent::OnPeerConnected { peer_connection, .. }) => peer_connection,
+            _ => panic!("Expected OnPeerConnected"),
+        };
+        if let Some(PeerConnectionEvent::Request { request, responder }) =
+            peer_connection.next_event().await
+        {
+            assert_eq!(request.method, Method::Get);
+            // Hold the response until signaled.
+            let _ = hold_rx.await;
+            // Dropping the responder triggers CancelStream.
+            drop(responder);
+        }
+    });
+
+    let client = Arc::new(client);
+    let client_clone = client.clone();
+    client_clone.connect().await.unwrap();
+
+    let request = HttpRequest {
+        method: Method::Get,
+        uri: "/cancel_test".to_string(),
+        headers: crate::Headers::new(),
+        body: None,
+    };
+
+    // Client sends request in background.
+    tokio::spawn(async move {
+        let _ = client_clone.send_request(request).await;
+    });
+
+    // Wait for handshake and request transmission to settle.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Clear any packets sent during handshake/request phase.
+    while server_notify_rx.try_recv().is_ok() {}
+
+    // Stall the server receiver so it cannot process any incoming packets (e.g. ACKs from client).
+    server_stalled.store(true, Ordering::SeqCst);
+    // Unblock the server task to drop the responder (triggering CancelStream).
+    let _ = hold_tx.send(());
+
+    // Verify that the server immediately sends a packet (CancelStream/RST_STREAM)
+    // despite the server receiver being stalled. If it stalls, it means CancelStream
+    // did not flush egress immediately and is waiting for some other event (which won't
+    // happen because the receiver is stalled).
+    let packet_len = tokio::time::timeout(Duration::from_millis(300), server_notify_rx.recv())
+        .await
+        .expect("Outbound stall: CancelStream did not flush peer egress immediately");
+    assert!(packet_len.unwrap() > 0);
+
+    // Cleanup.
+    server_stalled.store(false, Ordering::SeqCst);
+    server_task.abort();
+}
+
+#[derive(Debug)]
+struct DummyClientAuthDelegate;
+impl ClientAuthDelegate for DummyClientAuthDelegate {
+    fn verify_server_identity(
+        &self,
+        _server_public_key: &SubjectPublicKeyInfo,
+        _public_key_identities: &PublicKeyIdentities,
+    ) -> Result<(), AuthError> {
+        unimplemented!()
+    }
+    fn resolve_client_identity(
+        &self,
+        _public_key_identities: &PublicKeyIdentities,
+    ) -> Result<(Arc<dyn ClientConnectionAuthSession>, SubjectPublicKeyInfo), AuthError> {
+        unimplemented!()
+    }
+    fn get_auth_offers(&self) -> ClientAuthOffers {
+        unimplemented!()
+    }
+}
+
+#[test]
+fn test_worker_init_failure_cleans_up_thread_v2() {
+    let auth_mode = AuthMode::Client(Arc::new(DummyClientAuthDelegate));
+    let addr = "127.0.0.1:0".parse().unwrap();
+    let (_tx, rx) = mpsc::channel(10);
+
+    let server_res = QuicheHttp3Server::new(
+        Box::new(MockPacketSender { peers: HashMap::new(), source_addr: addr }),
+        Box::new(MockPacketReceiver::new(rx)),
+        addr,
+        auth_mode,
+    );
+    match server_res {
+        Err(Http3Error::AuthenticationFailed(AuthError::TlsProtocolError(_))) => {}
+        _ => panic!("Expected AuthenticationFailed"),
+    }
+}
+
+#[tokio::test]
+async fn test_client_connect_cancellation_safety_v2() {
+    let auth_mode = AuthMode::Unauthenticated;
+    let client_addr: SocketAddr = "127.0.0.1:1111".parse().unwrap();
+    let server_addr: SocketAddr = "127.0.0.1:2222".parse().unwrap();
+    let (tx, rx) = mpsc::channel(10);
+
+    let client = QuicheHttp3Client::new(
+        Box::new(MockPacketSender {
+            peers: HashMap::from([(server_addr, tx)]),
+            source_addr: client_addr,
+        }),
+        Box::new(MockPacketReceiver::new(rx)),
+        client_addr,
+        server_addr,
+        auth_mode,
+    )
+    .unwrap();
+
+    let res = timeout(Duration::from_millis(50), client.connect()).await;
+    assert!(res.is_err(), "Expected timeout during connect handshake");
+
+    client.shutdown();
+}
+
+#[tokio::test]
+async fn test_client_path_migration_success() {
+    init_logger();
+
+    let client_addr_1 = random_ipv6_addr();
+    let server_addr_1 = random_ipv6_addr();
+    let client_addr_2 = random_ipv6_addr();
+    let server_addr_2 = random_ipv6_addr();
+
+    let (
+        server,
+        client,
+        old_client_sender_dropped,
+        old_client_receiver_dropped,
+        old_server_sender_dropped,
+        old_server_receiver_dropped,
+    ) = setup_tracked_server_and_tracked_client_with_addrs_v2(client_addr_1, server_addr_1);
+    let server = Arc::new(server);
+    let client = Arc::new(client);
+
+    assert!(
+        !old_client_sender_dropped.load(Ordering::SeqCst),
+        "Initial client sender should not be dropped"
+    );
+    assert!(
+        !old_client_receiver_dropped.load(Ordering::SeqCst),
+        "Initial client receiver should not be dropped"
+    );
+    assert!(
+        !old_server_sender_dropped.load(Ordering::SeqCst),
+        "Initial server sender should not be dropped"
+    );
+    assert!(
+        !old_server_receiver_dropped.load(Ordering::SeqCst),
+        "Initial server receiver should not be dropped"
+    );
+
+    let client_clone = client.clone();
+    let client_connect_task = tokio::spawn(async move {
+        client_clone.connect().await.unwrap();
+    });
+
+    let server_clone = server.clone();
+    let server_conn_task = tokio::spawn(async move {
+        match server_clone.next_event().await {
+            Some(Http3ServerEvent::OnPeerConnected { peer_connection, .. }) => peer_connection,
+            _ => panic!("Expected OnPeerConnected"),
+        }
+    });
+
+    let peer_connection = server_conn_task.await.unwrap();
+    client_connect_task.await.unwrap();
+
+    // 1. Send an HTTP request over Path 1 before migration.
+    let peer_conn = Arc::new(peer_connection);
+    let peer_conn_clone = peer_conn.clone();
+    let server_req1_task = tokio::spawn(async move {
+        match peer_conn_clone.next_event().await {
+            Some(PeerConnectionEvent::Request { request, responder }) => {
+                assert_eq!(request.uri, "/before-migration");
+                responder
+                    .respond(HttpResponse {
+                        status: 200,
+                        headers: crate::Headers::new(),
+                        body: Some(Content::Bytes(b"response-1".to_vec())),
+                    })
+                    .await
+                    .unwrap();
+            }
+            _ => panic!("Expected Request before migration"),
+        }
+    });
+
+    let response1 = client
+        .send_request(HttpRequest {
+            method: Method::Get,
+            uri: "/before-migration".to_string(),
+            headers: crate::Headers::new(),
+            body: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(response1.status, 200);
+    server_req1_task.await.unwrap();
+
+    // 2. Setup Socket Pair 2 with distinct random IPv6 addresses.
+    let (client2_tx, server2_rx) = mpsc::channel(100);
+    let (server2_tx, client2_rx) = mpsc::channel(100);
+
+    let server_sender_2 = Box::new(MockPacketSender {
+        peers: HashMap::from([(client_addr_2, server2_tx)]),
+        source_addr: server_addr_2,
+    });
+    let server_receiver_2 = Box::new(MockPacketReceiver::new(server2_rx));
+
+    let client_sender_2 = Box::new(MockPacketSender {
+        peers: HashMap::from([(server_addr_2, client2_tx)]),
+        source_addr: client_addr_2,
+    });
+    let client_receiver_2 = Box::new(MockPacketReceiver::new(client2_rx));
+
+    // Register new packet I/O on server
+    server.add_packet_io(server_sender_2, server_receiver_2, server_addr_2).await.unwrap();
+
+    // Server waits for PathEvent::PeerMigrated
+    let peer_conn_clone = peer_conn.clone();
+    let server_migrate_task = tokio::spawn(async move {
+        match peer_conn_clone.next_event().await {
+            Some(PeerConnectionEvent::PathEvent(PathEvent::PeerMigrated {
+                local_addr,
+                peer_addr,
+            })) => {
+                assert_eq!(local_addr, server_addr_2);
+                assert_eq!(peer_addr, client_addr_2);
+            }
+            _ => panic!("Expected PeerMigrated"),
+        }
+    });
+
+    // Client initiates path migration
+    let migration_result =
+        client.migrate_path(client_sender_2, client_receiver_2, client_addr_2, server_addr_2).await;
+    assert!(migration_result.is_ok(), "Path migration failed: {migration_result:?}");
+
+    server_migrate_task.await.unwrap();
+
+    // Old client sender should be dropped immediately after migration switch.
+    assert!(
+        old_client_sender_dropped.load(Ordering::SeqCst),
+        "Old client packet sender should be dropped immediately after migration"
+    );
+
+    // 3. Server removes old Path 1 packet I/O.
+    server.remove_packet_io(server_addr_1).await.unwrap();
+
+    // Since connection migrated to Path 2, active connections on Path 1 is 0,
+    // so server-side Path 1 handles should be dropped.
+    timeout(Duration::from_secs(1), async {
+        while !old_server_sender_dropped.load(Ordering::SeqCst)
+            || !old_server_receiver_dropped.load(Ordering::SeqCst)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Old server packet IO must be dropped after remove_packet_io");
+
+    assert!(
+        old_server_sender_dropped.load(Ordering::SeqCst),
+        "Old server packet sender must be dropped after remove_packet_io"
+    );
+    assert!(
+        old_server_receiver_dropped.load(Ordering::SeqCst),
+        "Old server packet receiver must be dropped after remove_packet_io"
+    );
+
+    // 4. Send an HTTP request over Path 2 after migration.
+    let peer_conn_clone = peer_conn.clone();
+    let server_req2_task = tokio::spawn(async move {
+        match peer_conn_clone.next_event().await {
+            Some(PeerConnectionEvent::Request { request, responder }) => {
+                assert_eq!(request.uri, "/after-migration");
+                responder
+                    .respond(HttpResponse {
+                        status: 200,
+                        headers: crate::Headers::new(),
+                        body: Some(Content::Bytes(b"response-2".to_vec())),
+                    })
+                    .await
+                    .unwrap();
+            }
+            _ => panic!("Expected Request after migration"),
+        }
+    });
+
+    let response2 = client
+        .send_request(HttpRequest {
+            method: Method::Get,
+            uri: "/after-migration".to_string(),
+            headers: crate::Headers::new(),
+            body: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(response2.status, 200);
+    server_req2_task.await.unwrap();
+
+    // 5. Verify old client path receiver is finally dropped after client draining period.
+    timeout(Duration::from_secs(2), async {
+        while !old_client_receiver_dropped.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("Old client packet receiver should be dropped finally after draining period");
+
+    assert!(
+        old_client_receiver_dropped.load(Ordering::SeqCst),
+        "Old client path receiver must be dropped finally"
+    );
+}
+
+#[tokio::test]
+async fn test_client_path_migration_failure_fallback() {
+    init_logger();
+
+    let client_addr_1 = random_ipv6_addr();
+    let server_addr_1 = random_ipv6_addr();
+    let dead_client_addr = random_ipv6_addr();
+    let dead_server_addr = random_ipv6_addr();
+
+    let (server, client) = setup_server_and_client_with_addrs_v2(client_addr_1, server_addr_1);
+    let server = Arc::new(server);
+    let client = Arc::new(client);
+
+    let client_clone = client.clone();
+    tokio::spawn(async move {
+        client_clone.connect().await.unwrap();
+    });
+
+    let peer_connection = match server.next_event().await {
+        Some(Http3ServerEvent::OnPeerConnected { peer_connection, .. }) => peer_connection,
+        _ => panic!("Expected OnPeerConnected"),
+    };
+    let peer_conn = Arc::new(peer_connection);
+
+    // Setup an unreachable mock socket pair on client
+    let (_dead_tx, dead_rx) = mpsc::channel(10);
+    let (dead_client_sender_notifier, dead_client_sender_dropped) = DropNotifier::new();
+    let (dead_client_receiver_notifier, dead_client_receiver_dropped) = DropNotifier::new();
+
+    let dead_client_sender = Box::new(TrackedPacketSender {
+        inner: MockPacketSender { peers: HashMap::new(), source_addr: dead_client_addr },
+        _drop_notifier: dead_client_sender_notifier,
+    });
+    let dead_client_receiver = Box::new(TrackedPacketReceiver {
+        inner: MockPacketReceiver::new(dead_rx),
+        _drop_notifier: dead_client_receiver_notifier,
+    });
+
+    // Also register candidate dead socket on server with tracked drop notifiers
+    let (dead_server_tx, _dead_server_rx) = mpsc::channel(10);
+    let (dead_server_sender_notifier, dead_server_sender_dropped) = DropNotifier::new();
+    let (dead_server_receiver_notifier, dead_server_receiver_dropped) = DropNotifier::new();
+
+    let dead_server_sender = Box::new(TrackedPacketSender {
+        inner: MockPacketSender {
+            peers: HashMap::from([(dead_client_addr, dead_server_tx)]),
+            source_addr: dead_server_addr,
+        },
+        _drop_notifier: dead_server_sender_notifier,
+    });
+    let dead_server_receiver = Box::new(TrackedPacketReceiver {
+        inner: MockPacketReceiver::new(_dead_server_rx),
+        _drop_notifier: dead_server_receiver_notifier,
+    });
+
+    server.add_packet_io(dead_server_sender, dead_server_receiver, dead_server_addr).await.unwrap();
+
+    assert!(
+        !dead_client_sender_dropped.load(Ordering::SeqCst),
+        "Candidate client sender should not be dropped before migration"
+    );
+    assert!(
+        !dead_client_receiver_dropped.load(Ordering::SeqCst),
+        "Candidate client receiver should not be dropped before migration"
+    );
+    assert!(
+        !dead_server_sender_dropped.load(Ordering::SeqCst),
+        "Candidate server sender should not be dropped before migration"
+    );
+    assert!(
+        !dead_server_receiver_dropped.load(Ordering::SeqCst),
+        "Candidate server receiver should not be dropped before migration"
+    );
+
+    // Client attempts migration to unreachable path
+    let res = client
+        .migrate_path(dead_client_sender, dead_client_receiver, dead_client_addr, dead_server_addr)
+        .await;
+    assert!(res.is_err(), "Expected migration to fail on unreachable path");
+
+    // Client drops candidate sender and receiver on failure
+    assert!(
+        dead_client_sender_dropped.load(Ordering::SeqCst),
+        "New candidate client sender must be dropped after migration failure"
+    );
+    assert!(
+        dead_client_receiver_dropped.load(Ordering::SeqCst),
+        "New candidate client receiver must be dropped after migration failure"
+    );
+
+    // Server removes candidate dead socket
+    server.remove_packet_io(dead_server_addr).await.unwrap();
+    timeout(Duration::from_secs(1), async {
+        while !dead_server_sender_dropped.load(Ordering::SeqCst)
+            || !dead_server_receiver_dropped.load(Ordering::SeqCst)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Candidate server IO must be dropped after remove_packet_io");
+
+    assert!(
+        dead_server_sender_dropped.load(Ordering::SeqCst),
+        "Candidate server sender must be dropped after remove_packet_io"
+    );
+    assert!(
+        dead_server_receiver_dropped.load(Ordering::SeqCst),
+        "Candidate server receiver must be dropped after remove_packet_io"
+    );
+
+    // Verify existing path 1 is still operational
+    let peer_conn_clone = peer_conn.clone();
+    let server_task = tokio::spawn(async move {
+        match peer_conn_clone.next_event().await {
+            Some(PeerConnectionEvent::Request { request, responder }) => {
+                assert_eq!(request.uri, "/still-alive");
+                responder
+                    .respond(HttpResponse {
+                        status: 200,
+                        headers: crate::Headers::new(),
+                        body: Some(Content::Bytes(b"ok".to_vec())),
+                    })
+                    .await
+                    .unwrap();
+            }
+            _ => panic!("Expected Request"),
+        }
+    });
+
+    let response = client
+        .send_request(HttpRequest {
+            method: Method::Get,
+            uri: "/still-alive".to_string(),
+            headers: crate::Headers::new(),
+            body: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(response.status, 200);
+    server_task.await.unwrap();
+}
+
+#[tokio::test]
+async fn test_server_multi_client_independent_migration() {
+    init_logger();
+
+    let client1_addr = random_ipv6_addr();
+    let client2_addr = random_ipv6_addr();
+    let server_addr = random_ipv6_addr();
+
+    let client1_addr_2 = random_ipv6_addr();
+    let server_addr_2 = random_ipv6_addr();
+
+    let (server_tx, client1_rx) = mpsc::channel(100);
+    let (server_tx2, client2_rx) = mpsc::channel(100);
+    let (clients_to_server_tx, server_rx) = mpsc::channel(100);
+
+    let (server_sender_notifier, server_sender_dropped) = DropNotifier::new();
+    let (server_receiver_notifier, server_receiver_dropped) = DropNotifier::new();
+
+    let server_sender = Box::new(TrackedPacketSender {
+        inner: MockPacketSender {
+            peers: HashMap::from([(client1_addr, server_tx), (client2_addr, server_tx2)]),
+            source_addr: server_addr,
+        },
+        _drop_notifier: server_sender_notifier,
+    });
+    let server_receiver = Box::new(TrackedPacketReceiver {
+        inner: MockPacketReceiver::new(server_rx),
+        _drop_notifier: server_receiver_notifier,
+    });
+
+    let client1_sender = Box::new(MockPacketSender {
+        peers: HashMap::from([(server_addr, clients_to_server_tx.clone())]),
+        source_addr: client1_addr,
+    });
+    let client1_receiver = Box::new(MockPacketReceiver::new(client1_rx));
+
+    let client2_sender = Box::new(MockPacketSender {
+        peers: HashMap::from([(server_addr, clients_to_server_tx)]),
+        source_addr: client2_addr,
+    });
+    let client2_receiver = Box::new(MockPacketReceiver::new(client2_rx));
+
+    let server = crate::v2::new_server_with_packet_io(
+        server_sender,
+        server_receiver,
+        server_addr,
+        AuthMode::Unauthenticated,
+    )
+    .unwrap();
+    let client1 = crate::v2::new_client_with_packet_io(
+        client1_sender,
+        client1_receiver,
+        client1_addr,
+        server_addr,
+        AuthMode::Unauthenticated,
+    )
+    .unwrap();
+    let client2 = crate::v2::new_client_with_packet_io(
+        client2_sender,
+        client2_receiver,
+        client2_addr,
+        server_addr,
+        AuthMode::Unauthenticated,
+    )
+    .unwrap();
+
+    let server = Arc::new(server);
+    let client1 = Arc::new(client1);
+    let client2 = Arc::new(client2);
+
+    let c1 = client1.clone();
+    tokio::spawn(async move {
+        c1.connect().await.unwrap();
+    });
+    let c2 = client2.clone();
+    tokio::spawn(async move {
+        c2.connect().await.unwrap();
+    });
+
+    let mut peer_conns = HashMap::new();
+    for _ in 0..2 {
+        if let Some(Http3ServerEvent::OnPeerConnected { peer_connection, .. }) =
+            server.next_event().await
+        {
+            peer_conns.insert(peer_connection.peer_info().addr, Arc::new(peer_connection));
+        }
+    }
+
+    let peer1 = peer_conns.remove(&client1_addr).unwrap();
+    let peer2 = peer_conns.remove(&client2_addr).unwrap();
+
+    // Register Path 2 on the server
+    let (c1_mig_tx, s_mig_rx) = mpsc::channel(100);
+    let (s_mig_tx, c1_mig_rx) = mpsc::channel(100);
+
+    let server_sender_2 = Box::new(MockPacketSender {
+        peers: HashMap::from([(client1_addr_2, s_mig_tx)]),
+        source_addr: server_addr_2,
+    });
+    let server_receiver_2 = Box::new(MockPacketReceiver::new(s_mig_rx));
+
+    let client1_sender_2 = Box::new(MockPacketSender {
+        peers: HashMap::from([(server_addr_2, c1_mig_tx)]),
+        source_addr: client1_addr_2,
+    });
+    let client1_receiver_2 = Box::new(MockPacketReceiver::new(c1_mig_rx));
+
+    server.add_packet_io(server_sender_2, server_receiver_2, server_addr_2).await.unwrap();
+
+    // Migrate client 1 to path 2
+    let peer1_clone = peer1.clone();
+    let server_migrate_task = tokio::spawn(async move {
+        match peer1_clone.next_event().await {
+            Some(PeerConnectionEvent::PathEvent(PathEvent::PeerMigrated {
+                local_addr,
+                peer_addr,
+            })) => {
+                assert_eq!(local_addr, server_addr_2);
+                assert_eq!(peer_addr, client1_addr_2);
+            }
+            _ => panic!("Expected PeerMigrated on peer1"),
+        }
+    });
+
+    client1
+        .migrate_path(client1_sender_2, client1_receiver_2, client1_addr_2, server_addr_2)
+        .await
+        .unwrap();
+    server_migrate_task.await.unwrap();
+
+    // Server marks Path 1 as draining
+    server.remove_packet_io(server_addr).await.unwrap();
+
+    // Server should NOT drop Path 1 yet, because Client 2 is still actively connected on Path 1!
+    assert!(
+        !server_sender_dropped.load(Ordering::SeqCst),
+        "Server sender 1 must not be dropped while client 2 is active"
+    );
+    assert!(
+        !server_receiver_dropped.load(Ordering::SeqCst),
+        "Server receiver 1 must not be dropped while client 2 is active"
+    );
+
+    // Verify client 1 (migrated to path 2) and client 2 (still on draining path 1) both work simultaneously
+    let p1 = peer1.clone();
+    let s1_task = tokio::spawn(async move {
+        if let Some(PeerConnectionEvent::Request { responder, .. }) = p1.next_event().await {
+            responder
+                .respond(HttpResponse {
+                    status: 200,
+                    headers: crate::Headers::new(),
+                    body: Some(Content::Bytes(b"c1-ok".to_vec())),
+                })
+                .await
+                .unwrap();
+        }
+    });
+
+    let p2 = peer2.clone();
+    let s2_task = tokio::spawn(async move {
+        if let Some(PeerConnectionEvent::Request { responder, .. }) = p2.next_event().await {
+            responder
+                .respond(HttpResponse {
+                    status: 200,
+                    headers: crate::Headers::new(),
+                    body: Some(Content::Bytes(b"c2-ok".to_vec())),
+                })
+                .await
+                .unwrap();
+        }
+    });
+
+    let r1 = client1
+        .send_request(HttpRequest {
+            method: Method::Get,
+            uri: "/c1".to_string(),
+            headers: crate::Headers::new(),
+            body: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(r1.status, 200);
+
+    let r2 = client2
+        .send_request(HttpRequest {
+            method: Method::Get,
+            uri: "/c2".to_string(),
+            headers: crate::Headers::new(),
+            body: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(r2.status, 200);
+
+    s1_task.await.unwrap();
+    s2_task.await.unwrap();
+
+    // Now Client 2 closes/disconnects
+    let c2_disconnect_server_task = tokio::spawn(async move {
+        match server.next_event().await {
+            Some(Http3ServerEvent::OnPeerDisconnected { peer_info, .. }) => {
+                assert_eq!(peer_info.addr, client2_addr);
+            }
+            _ => panic!("Expected OnPeerDisconnected for client 2"),
+        }
+    });
+
+    client2.close(None).await.unwrap();
+    c2_disconnect_server_task.await.unwrap();
+
+    // Once Client 2 disconnected, active connections on Path 1 reached 0,
+    // so Server Path 1 handles must now be dropped automatically!
+    timeout(Duration::from_secs(1), async {
+        while !server_sender_dropped.load(Ordering::SeqCst)
+            || !server_receiver_dropped.load(Ordering::SeqCst)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Server path 1 IO must be dropped after all clients on it depart");
+
+    assert!(
+        server_sender_dropped.load(Ordering::SeqCst),
+        "Server sender 1 must be dropped after all clients on it depart"
+    );
+    assert!(
+        server_receiver_dropped.load(Ordering::SeqCst),
+        "Server receiver 1 must be dropped after all clients on it depart"
+    );
+}
+
+#[tokio::test]
+async fn test_migration_to_draining_socket_rejected() {
+    init_logger();
+
+    let client_addr_1 = random_ipv6_addr();
+    let server_addr_1 = random_ipv6_addr();
+    let client_addr_2 = random_ipv6_addr();
+    let server_addr_2 = random_ipv6_addr();
+    let client1_migrated_addr = random_ipv6_addr();
+
+    // 1. Setup Client 1 and Server Socket 1
+    let (server, client1) = setup_server_and_client_with_addrs_v2(client_addr_1, server_addr_1);
+    let server = Arc::new(server);
+    let client1 = Arc::new(client1);
+
+    let client1_clone = client1.clone();
+    tokio::spawn(async move {
+        client1_clone.connect().await.unwrap();
+    });
+
+    let peer_conn1 = match server.next_event().await {
+        Some(Http3ServerEvent::OnPeerConnected { peer_connection, .. }) => peer_connection,
+        _ => panic!("Expected OnPeerConnected for client 1"),
+    };
+    let _peer_conn1 = Arc::new(peer_conn1);
+
+    // 2. Setup Client 2 and Server Socket 2
+    let (server2_input_tx, server2_input_rx) = mpsc::channel(100);
+    let (client2_input_tx, client2_input_rx) = mpsc::channel(100);
+    let (client1_migrated_input_tx, client1_migrated_input_rx) = mpsc::channel(100);
+
+    let server_sender_2 = Box::new(MockPacketSender {
+        peers: HashMap::from([
+            (client_addr_2, client2_input_tx),
+            (client1_migrated_addr, client1_migrated_input_tx),
+        ]),
+        source_addr: server_addr_2,
+    });
+    let server_receiver_2 = Box::new(MockPacketReceiver::new(server2_input_rx));
+
+    let client_sender_2 = Box::new(MockPacketSender {
+        peers: HashMap::from([(server_addr_2, server2_input_tx.clone())]),
+        source_addr: client_addr_2,
+    });
+    let client_receiver_2 = Box::new(MockPacketReceiver::new(client2_input_rx));
+
+    server.add_packet_io(server_sender_2, server_receiver_2, server_addr_2).await.unwrap();
+
+    let client2 = Arc::new(
+        QuicheHttp3Client::new(
+            client_sender_2,
+            client_receiver_2,
+            client_addr_2,
+            server_addr_2,
+            AuthMode::Unauthenticated,
+        )
+        .unwrap(),
+    );
+
+    let client2_clone = client2.clone();
+    tokio::spawn(async move {
+        client2_clone.connect().await.unwrap();
+    });
+
+    let peer_conn2 = match server.next_event().await {
+        Some(Http3ServerEvent::OnPeerConnected { peer_connection, .. }) => peer_connection,
+        _ => panic!("Expected OnPeerConnected for client 2"),
+    };
+    let _peer_conn2 = Arc::new(peer_conn2);
+
+    // 3. Mark Socket 2 as draining. It has client 2 active, so it remains in server.
+    server.remove_packet_io(server_addr_2).await.unwrap();
+
+    // 4. Try to migrate Client 1 to Socket 2.
+    let client1_migrated_sender = Box::new(MockPacketSender {
+        peers: HashMap::from([(server_addr_2, server2_input_tx.clone())]),
+        source_addr: client1_migrated_addr,
+    });
+    let client1_migrated_receiver = Box::new(MockPacketReceiver::new(client1_migrated_input_rx));
+
+    let migration_result = client1
+        .migrate_path(
+            client1_migrated_sender,
+            client1_migrated_receiver,
+            client1_migrated_addr,
+            server_addr_2,
+        )
+        .await;
+
+    // This should FAIL because Socket 2 is draining.
+    assert!(migration_result.is_err(), "Migration to draining socket should fail");
 }

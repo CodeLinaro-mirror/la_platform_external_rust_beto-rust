@@ -20,9 +20,11 @@ use alloc::vec::Vec;
 #[cfg(any(test, feature = "alloc"))]
 use crypto_provider::CryptoProvider;
 
+use crate::credential::fixed::Fixed;
 #[cfg(any(test, feature = "alloc"))]
 use crate::credential::metadata::{decrypt_metadata_with_nonce, encrypt_metadata};
-use crate::credential::{v0::V0, v1::V1, ProtocolVersion};
+use crate::credential::standard::Standard;
+use crate::credential::ProtocolVersion;
 use core::{convert::Infallible, fmt::Debug};
 use ldt_np_adv::V0IdentityToken;
 
@@ -231,7 +233,7 @@ impl MatchedCredential for KeySeedMatchedCredential {
     }
 }
 
-/// Common trait to deserialized, decrypted V0 advs and V1 sections which
+/// Common trait to deserialized, decrypted Fixed advs and Standard sections which
 /// exposes relevant data about matched identities.
 pub trait HasIdentityMatch {
     /// The protocol version for which this advertisement
@@ -244,14 +246,14 @@ pub trait HasIdentityMatch {
 }
 
 impl HasIdentityMatch for V0IdentityToken {
-    type Version = V0;
+    type Version = Fixed;
     fn identity_token(&self) -> Self {
         *self
     }
 }
 
-impl HasIdentityMatch for crate::extended::V1IdentityToken {
-    type Version = V1;
+impl HasIdentityMatch for crate::v0::IdentityToken {
+    type Version = Standard;
     fn identity_token(&self) -> Self {
         *self
     }

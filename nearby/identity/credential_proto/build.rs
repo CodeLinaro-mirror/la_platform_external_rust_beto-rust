@@ -18,6 +18,7 @@ fn main() {
         "credential_book.proto",
         "broadcast_credential.proto",
         "metadata.proto",
+        "saved_device_record.proto",
     ];
 
     #[allow(clippy::expect_used)]

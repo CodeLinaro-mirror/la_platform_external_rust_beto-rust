@@ -29,19 +29,12 @@ pub enum EncodingWithVisibilityError {
     /// Unsupport API request.
     #[error("Unsupported API request")]
     UnsupportedApiRequest,
-    /// Invalid V0 encoding request.
-    #[error("Invalid V0 encoding request: insufficient advertising space.")]
-    InvalidV0EncodingRequest {
-        /// Error conversion from up_adv::legacy::serialize::AddDataElementError.
+    /// Invalid encoding request.
+    #[error("Invalid encoding request")]
+    InvalidEncodingRequest {
+        /// Encoding failure.
         #[from]
-        source: up_adv::legacy::serialize::AddDataElementError,
-    },
-    /// Invalid V1 encoding request.
-    #[error("Invalid V1 encoding request")]
-    InvalidV1EncodingRequest {
-        /// V1 encoding failure.
-        #[from]
-        source: InvalidV1EncodingRequest,
+        source: InvalidEncodingRequest,
     },
     /// Tx power out of range.
     #[error("Tx power out of range.")]
@@ -56,30 +49,12 @@ pub enum EncodingWithVisibilityError {
         /// Error conversion from up_adv::shared_data::DeviceInfoMalformed.
         error: up_adv::shared_data::DeviceInfoMalformed,
     },
-    /// Unencrypted encoding error for V0 advertisements.
-    #[error("Unencrypted encoding error for V0 advertisements")]
-    LegacyUnencryptedEncodeError,
-    /// Ldt encoding error.
-    #[error("Ldt encoding error")]
-    LdtEncodeError {
-        /// Error conversion from up_adv::legacy::serialize::LdtEncodeError.
-        error: up_adv::legacy::serialize::LdtEncodeError,
-    },
-    /// Unencrypted encode error.
-    #[error("Unencrypted encoding error")]
-    UnencryptedEncodeError {
-        /// Error conversion from up_adv::legacy::serialize::UnencryptedEncodeError.
-        error: up_adv::legacy::serialize::UnencryptedEncodeError,
-    },
-    /// Unsupported V0 action.
-    #[error("Unsupported V0 action: {0}")]
-    UnsupportedV0Action(u32),
-    /// V1 Service ID error.
-    #[error("V1 Service ID error")]
-    V1ServiceIdEncodingError {
+    /// Service ID error.
+    #[error("Service ID error")]
+    ServiceIdEncodingError {
         /// Service ID error.
         #[from]
-        source: up_adv::extended::data_elements::ServiceIdError,
+        source: up_adv::v0::data_elements::ServiceIdError,
     },
     /// Credentials error.
     #[error("Credentials error")]
@@ -87,17 +62,20 @@ pub enum EncodingWithVisibilityError {
     /// Encrypted identity feature is not enabled.
     #[error("Encrypted identity feature is not enabled.")]
     EncryptedIdentityFeatureNotEnabled,
+    /// Serialization error.
+    #[error("Serialization error")]
+    SerializationError,
 }
 
-/// Invalid V1 encoding request error type for identity manager.
+/// Invalid encoding request error type for identity manager.
 #[derive(Error, Debug)]
-pub enum InvalidV1EncodingRequest {
-    /// Insufficient V1 advertising space.
-    #[error("Insufficient V1 advertising space.")]
-    V1AdvError(#[from] up_adv::extended::serialize::AddDataElementError),
-    /// Add V1 section error.
+pub enum InvalidEncodingRequest {
+    /// Insufficient advertising space.
+    #[error("Insufficient advertising space.")]
+    AdvError(#[from] up_adv::v0::serialize::AddDataElementError),
+    /// Add section error.
     #[error("Section error.")]
-    SectionError(#[from] up_adv::extended::serialize::AddSectionError),
+    SectionError(#[from] up_adv::v0::serialize::AddSectionError),
     /// Context sync sequence number is out of range.
     #[error("Context sync sequence number is out of range.")]
     ContextSeqError {
@@ -112,24 +90,24 @@ pub enum InvalidV1EncodingRequest {
     InvalidConnectivityInfoDataElement(String),
 }
 
-impl From<up_adv::extended::serialize::AddDataElementError> for EncodingWithVisibilityError {
-    fn from(source: up_adv::extended::serialize::AddDataElementError) -> Self {
-        let invalid_v1_error = InvalidV1EncodingRequest::from(source);
-        EncodingWithVisibilityError::InvalidV1EncodingRequest { source: invalid_v1_error }
+impl From<up_adv::v0::serialize::AddDataElementError> for EncodingWithVisibilityError {
+    fn from(source: up_adv::v0::serialize::AddDataElementError) -> Self {
+        let invalid_error = InvalidEncodingRequest::from(source);
+        EncodingWithVisibilityError::InvalidEncodingRequest { source: invalid_error }
     }
 }
 
-impl From<up_adv::extended::serialize::AddSectionError> for EncodingWithVisibilityError {
-    fn from(source: up_adv::extended::serialize::AddSectionError) -> Self {
-        let invalid_v1_error = InvalidV1EncodingRequest::from(source);
-        EncodingWithVisibilityError::InvalidV1EncodingRequest { source: invalid_v1_error }
+impl From<up_adv::v0::serialize::AddSectionError> for EncodingWithVisibilityError {
+    fn from(source: up_adv::v0::serialize::AddSectionError) -> Self {
+        let invalid_error = InvalidEncodingRequest::from(source);
+        EncodingWithVisibilityError::InvalidEncodingRequest { source: invalid_error }
     }
 }
 
 impl From<up_adv::shared_data::ContextSyncSeqNumOutOfRange> for EncodingWithVisibilityError {
     fn from(source: up_adv::shared_data::ContextSyncSeqNumOutOfRange) -> Self {
-        let invalid_v1_error = InvalidV1EncodingRequest::ContextSeqError { error: source };
-        EncodingWithVisibilityError::InvalidV1EncodingRequest { source: invalid_v1_error }
+        let invalid_error = InvalidEncodingRequest::ContextSeqError { error: source };
+        EncodingWithVisibilityError::InvalidEncodingRequest { source: invalid_error }
     }
 }
 
@@ -155,30 +133,24 @@ pub enum DecodingWithVisibilityError {
     /// Supported services deserialization error.
     #[error("Supported services deserialization error")]
     SupportedServicesDeserializationError {
-        /// Conversion for up_adv::extended::data_elements::service_info::SupportedServicesDeserializationError.
-        error: up_adv::extended::data_elements::service_info::SupportedServicesDeserializationError,
+        /// Conversion for up_adv::v0::data_elements::service_info::SupportedServicesDeserializationError.
+        error: up_adv::v0::data_elements::service_info::SupportedServicesDeserializationError,
     },
-    /// V1 Data element deserialization error.
-    #[error("V1 Data element deserialization error")]
-    V1DataElementDeserializationError(#[from] V1DataElementDeserializationError),
     /// Data element deserialization error.
     #[error("Data element deserialization error")]
-    DataElementDeserializeError {
-        /// Error conversion from up_adv::legacy::data_elements::DataElementDeserializeError
-        error: up_adv::legacy::data_elements::DataElementDeserializeError,
-    },
+    DataElementDeserializationError(#[from] DataElementDeserializationError),
     /// Data element parse error
     #[error("Data element parse error")]
     DataElementParseError {
-        /// Error conversion from up_adv::extended::deserialize::data_element::DataElementParseError.
+        /// Error conversion from up_adv::v0::deserialize::data_element::DataElementParseError.
         #[from]
-        source: up_adv::extended::deserialize::data_element::DataElementParseError,
+        source: up_adv::v0::deserialize::data_element::DataElementParseError,
     },
     /// TxPower malformed error.
     #[error("Tx power malformed")]
     TxPowerMalformed {
-        /// Error conversion from up_adv::extended::data_elements::TxPowerMalformed.
-        error: up_adv::extended::data_elements::TxPowerMalformed,
+        /// Error conversion from up_adv::v0::data_elements::TxPowerMalformed.
+        error: up_adv::v0::data_elements::TxPowerMalformed,
     },
     /// Failed to retrieve encrypted metadata for decryption.
     #[error("Metadata retrieval failed: {0}")]
@@ -202,68 +174,73 @@ pub enum DecodingWithVisibilityError {
     /// Missing broadcast session ID.
     #[error("Missing broadcast session ID.")]
     MissingBroadcastSessionId,
-    /// Public V1 section illegally chained with other V1 sections.
-    #[error("Invalid public V1 frame chained with other V1 sections.")]
-    InvalidPublicV1Frame,
+    /// Public section illegally chained with other sections.
+    #[error("Invalid public frame chained with other sections.")]
+    InvalidPublicFrame,
     /// Invalid advertisement format for the current decoding mode.
     #[error("Invalid advertisement format: {0}")]
     InvalidAdvertisementFormat(String),
     /// BLE L2CAP PSM malformed.
     #[error("BLE L2CAP PSM malformed")]
     BleL2capPsmMalformed {
-        /// Conversion for up_adv::extended::data_elements::BleL2capPsmMalformed.
-        error: up_adv::extended::data_elements::BleL2capPsmMalformed,
+        /// Conversion for up_adv::v0::data_elements::BleL2capPsmMalformed.
+        error: up_adv::v0::data_elements::BleL2capPsmMalformed,
     },
     /// Wi-Fi Aware supported malformed.
     #[error("Wi-Fi Aware supported malformed")]
     WifiAwareSupportedMalformed {
-        /// Conversion for up_adv::extended::data_elements::WifiAwareSupportedMalformed.
-        error: up_adv::extended::data_elements::WifiAwareSupportedMalformed,
+        /// Conversion for up_adv::v0::data_elements::WifiAwareSupportedMalformed.
+        error: up_adv::v0::data_elements::WifiAwareSupportedMalformed,
     },
     /// Service information deserialization error.
     #[error("Service information deserialization error")]
     ServiceInformationDeserializationError {
-        /// Conversion for up_adv::extended::data_elements::service_info::ServiceInformationDeserializationError.
-        error:
-            up_adv::extended::data_elements::service_info::ServiceInformationDeserializationError,
+        /// Conversion for up_adv::v0::data_elements::service_info::ServiceInformationDeserializationError.
+        error: up_adv::v0::data_elements::service_info::ServiceInformationDeserializationError,
     },
     /// Idenitity manager error.
     #[error("Identity manager error")]
     IdentityManagerError(#[from] IdentityManagerError),
+    /// The OOB payload format is invalid.
+    #[error("Invalid OOB format")]
+    InvalidOobFormat,
+    /// Ephemeral Public Key Data Element (0x0B) is missing.
+    #[error("Missing ephemeral public key Data Element 0x0B")]
+    MissingPublicKeyDE,
 }
 
-/// V1 data element deserialization error.
+/// Data element deserialization error.
 #[derive(Error, Debug)]
-pub enum V1DataElementDeserializationError {
+pub enum DataElementDeserializationError {
     /// Failed to deserialize connectivity info.
     #[error("Failed to deserialize connectivity info")]
     ConnectivityInfo {
-        /// Conversion for up_adv::extended::data_elements::ConnectivityInfoDeserializationError.
-        error: up_adv::extended::data_elements::ConnectivityInfoDeserializationError,
+        /// Conversion for up_adv::v0::data_elements::ConnectivityInfoDeserializationError.
+        error: up_adv::v0::data_elements::ConnectivityInfoDeserializationError,
     },
     /// Failed to deserialize context sync seq num.
     #[error("Failed to deserialize context sync seq num")]
     ContextSyncSeqNum {
-        /// Conversion for up_adv::extended::data_elements::ContextSyncSeqNumMalformed.
-        error: up_adv::extended::data_elements::ContextSyncSeqNumMalformed,
+        /// Conversion for up_adv::v0::data_elements::ContextSyncSeqNumMalformed.
+        error: up_adv::v0::data_elements::ContextSyncSeqNumMalformed,
     },
     /// Failed to deserialize cast id.
     #[error("Failed to deserialize cast id")]
     CastId {
-        /// Conversion for up_adv::extended::data_elements::CastIdDeserializationError.
-        error: up_adv::extended::data_elements::CastIdDeserializationError,
+        /// Conversion for up_adv::v0::data_elements::CastIdDeserializationError.
+        error: up_adv::v0::data_elements::CastIdDeserializationError,
     },
     /// Failed to deserialize media dedupe id.
     #[error("Failed to deserialize media dedupe id")]
     MediaDeduplicationId {
-        /// Conversion for up_adv::extended::data_elements::MediaDeduplicationIdDeserializationError.
-        error: up_adv::extended::data_elements::MediaDeduplicationIdDeserializationError,
+        /// Conversion for up_adv::v0::data_elements::MediaDeduplicationIdDeserializationError.
+        error: up_adv::v0::data_elements::MediaDeduplicationIdDeserializationError,
     },
     /// Failed to deserialize broadcast session ID.
     #[error("Failed to deserialize broadcast session ID")]
     BroadcastSessionId {
-        /// Conversion for up_adv::extended::data_elements::BroadcastSessionIdMalformed.
-        error: up_adv::extended::data_elements::BroadcastSessionIdMalformed,
+        /// Conversion for up_adv::v0::data_elements::BroadcastSessionIdMalformed.
+        error: up_adv::v0::data_elements::BroadcastSessionIdMalformed,
     },
     /// Failed to deserialize capability bitset.
     #[error("Failed to deserialize capability bitset")]
@@ -274,107 +251,104 @@ pub enum V1DataElementDeserializationError {
     /// Device info deserialization error.
     #[error("Device information deserialization error")]
     DeviceInformationDeserializationError {
-        /// Conversion for up_adv::extended::data_elements::DeviceInformationDeserializationError.
-        error: up_adv::extended::data_elements::DeviceInformationDeserializationError,
+        /// Conversion for up_adv::v0::data_elements::DeviceInformationDeserializationError.
+        error: up_adv::v0::data_elements::DeviceInformationDeserializationError,
     },
     /// Discovery type deserialization error.
     #[error("Discovery type deserialization error")]
     DiscoveryTypeDeserializationError {
-        /// Conversion for up_adv::extended::data_elements::DiscoveryTypeDeserializationError.
-        error: up_adv::extended::data_elements::DiscoveryTypeMalformed,
+        /// Conversion for up_adv::v0::data_elements::DiscoveryTypeDeserializationError.
+        error: up_adv::v0::data_elements::DiscoveryTypeMalformed,
     },
     /// Device type deserialization error.
     #[error("Device type deserialization error")]
     DeviceTypeDeserializationError {
-        /// Conversion for up_adv::extended::data_elements::DeviceTypeDeserializationError.
-        error: up_adv::extended::data_elements::DeviceTypeDeserializationError,
+        /// Conversion for up_adv::v0::data_elements::DeviceTypeDeserializationError.
+        error: up_adv::v0::data_elements::DeviceTypeDeserializationError,
+    },
+    /// Failed to deserialize saved device filter.
+    #[error("Failed to deserialize saved device filter")]
+    SavedDeviceFilter {
+        /// Conversion for up_adv::v0::data_elements::saved_device_filter::SavedDeviceFilterDeserializationError.
+        error:
+            up_adv::v0::data_elements::saved_device_filter::SavedDeviceFilterDeserializationError,
     },
 }
 
-impl From<up_adv::extended::data_elements::service_info::ServiceInformationDeserializationError>
+impl From<up_adv::v0::data_elements::service_info::ServiceInformationDeserializationError>
     for DecodingWithVisibilityError
 {
     fn from(
-        source: up_adv::extended::data_elements::service_info::ServiceInformationDeserializationError,
+        source: up_adv::v0::data_elements::service_info::ServiceInformationDeserializationError,
     ) -> Self {
         DecodingWithVisibilityError::ServiceInformationDeserializationError { error: source }
     }
 }
 
-impl From<up_adv::extended::data_elements::BleL2capPsmMalformed> for DecodingWithVisibilityError {
-    fn from(source: up_adv::extended::data_elements::BleL2capPsmMalformed) -> Self {
+impl From<up_adv::v0::data_elements::BleL2capPsmMalformed> for DecodingWithVisibilityError {
+    fn from(source: up_adv::v0::data_elements::BleL2capPsmMalformed) -> Self {
         DecodingWithVisibilityError::BleL2capPsmMalformed { error: source }
     }
 }
 
-impl From<up_adv::extended::data_elements::WifiAwareSupportedMalformed>
-    for DecodingWithVisibilityError
-{
-    fn from(source: up_adv::extended::data_elements::WifiAwareSupportedMalformed) -> Self {
+impl From<up_adv::v0::data_elements::WifiAwareSupportedMalformed> for DecodingWithVisibilityError {
+    fn from(source: up_adv::v0::data_elements::WifiAwareSupportedMalformed) -> Self {
         DecodingWithVisibilityError::WifiAwareSupportedMalformed { error: source }
     }
 }
 
-impl From<up_adv::extended::data_elements::TxPowerMalformed> for DecodingWithVisibilityError {
-    fn from(source: up_adv::extended::data_elements::TxPowerMalformed) -> Self {
+impl From<up_adv::v0::data_elements::TxPowerMalformed> for DecodingWithVisibilityError {
+    fn from(source: up_adv::v0::data_elements::TxPowerMalformed) -> Self {
         DecodingWithVisibilityError::TxPowerMalformed { error: source }
     }
 }
 
-impl From<up_adv::extended::data_elements::service_info::SupportedServicesDeserializationError>
+impl From<up_adv::v0::data_elements::service_info::SupportedServicesDeserializationError>
     for DecodingWithVisibilityError
 {
     fn from(
-        source: up_adv::extended::data_elements::service_info::SupportedServicesDeserializationError,
+        source: up_adv::v0::data_elements::service_info::SupportedServicesDeserializationError,
     ) -> Self {
         DecodingWithVisibilityError::SupportedServicesDeserializationError { error: source }
     }
 }
 
-impl From<up_adv::extended::data_elements::ConnectivityInfoDeserializationError>
+impl From<up_adv::v0::data_elements::ConnectivityInfoDeserializationError>
     for DecodingWithVisibilityError
 {
-    fn from(source: up_adv::extended::data_elements::ConnectivityInfoDeserializationError) -> Self {
-        let v1_error = V1DataElementDeserializationError::ConnectivityInfo { error: source };
-        DecodingWithVisibilityError::from(v1_error)
+    fn from(source: up_adv::v0::data_elements::ConnectivityInfoDeserializationError) -> Self {
+        let error = DataElementDeserializationError::ConnectivityInfo { error: source };
+        DecodingWithVisibilityError::from(error)
     }
 }
 
-impl From<up_adv::extended::data_elements::ContextSyncSeqNumMalformed>
-    for DecodingWithVisibilityError
-{
-    fn from(source: up_adv::extended::data_elements::ContextSyncSeqNumMalformed) -> Self {
-        let v1_error = V1DataElementDeserializationError::ContextSyncSeqNum { error: source };
-        DecodingWithVisibilityError::from(v1_error)
+impl From<up_adv::v0::data_elements::ContextSyncSeqNumMalformed> for DecodingWithVisibilityError {
+    fn from(source: up_adv::v0::data_elements::ContextSyncSeqNumMalformed) -> Self {
+        let error = DataElementDeserializationError::ContextSyncSeqNum { error: source };
+        DecodingWithVisibilityError::from(error)
     }
 }
 
-impl From<up_adv::extended::data_elements::CastIdDeserializationError>
-    for DecodingWithVisibilityError
-{
-    fn from(source: up_adv::extended::data_elements::CastIdDeserializationError) -> Self {
-        let v1_error = V1DataElementDeserializationError::CastId { error: source };
-        DecodingWithVisibilityError::from(v1_error)
+impl From<up_adv::v0::data_elements::CastIdDeserializationError> for DecodingWithVisibilityError {
+    fn from(source: up_adv::v0::data_elements::CastIdDeserializationError) -> Self {
+        let error = DataElementDeserializationError::CastId { error: source };
+        DecodingWithVisibilityError::from(error)
     }
 }
 
-impl From<up_adv::extended::data_elements::MediaDeduplicationIdDeserializationError>
+impl From<up_adv::v0::data_elements::MediaDeduplicationIdDeserializationError>
     for DecodingWithVisibilityError
 {
-    fn from(
-        source: up_adv::extended::data_elements::MediaDeduplicationIdDeserializationError,
-    ) -> Self {
-        let v1_error = V1DataElementDeserializationError::MediaDeduplicationId { error: source };
-        DecodingWithVisibilityError::from(v1_error)
+    fn from(source: up_adv::v0::data_elements::MediaDeduplicationIdDeserializationError) -> Self {
+        let error = DataElementDeserializationError::MediaDeduplicationId { error: source };
+        DecodingWithVisibilityError::from(error)
     }
 }
 
-impl From<up_adv::extended::data_elements::BroadcastSessionIdMalformed>
-    for DecodingWithVisibilityError
-{
-    fn from(source: up_adv::extended::data_elements::BroadcastSessionIdMalformed) -> Self {
-        let v1_error = V1DataElementDeserializationError::BroadcastSessionId { error: source };
-        DecodingWithVisibilityError::from(v1_error)
+impl From<up_adv::v0::data_elements::BroadcastSessionIdMalformed> for DecodingWithVisibilityError {
+    fn from(source: up_adv::v0::data_elements::BroadcastSessionIdMalformed) -> Self {
+        let error = DataElementDeserializationError::BroadcastSessionId { error: source };
+        DecodingWithVisibilityError::from(error)
     }
 }
 
@@ -382,38 +356,47 @@ impl From<up_adv::shared_data::CapabilityBitsetDeserializationError>
     for DecodingWithVisibilityError
 {
     fn from(source: up_adv::shared_data::CapabilityBitsetDeserializationError) -> Self {
-        let v1_error = V1DataElementDeserializationError::CapabilityBitset { error: source };
-        DecodingWithVisibilityError::from(v1_error)
+        let error = DataElementDeserializationError::CapabilityBitset { error: source };
+        DecodingWithVisibilityError::from(error)
     }
 }
 
-impl From<up_adv::extended::data_elements::DeviceInformationDeserializationError>
+impl From<up_adv::v0::data_elements::DeviceInformationDeserializationError>
+    for DecodingWithVisibilityError
+{
+    fn from(source: up_adv::v0::data_elements::DeviceInformationDeserializationError) -> Self {
+        let error = DataElementDeserializationError::DeviceInformationDeserializationError {
+            error: source,
+        };
+        DecodingWithVisibilityError::from(error)
+    }
+}
+
+impl From<up_adv::v0::data_elements::DiscoveryTypeMalformed> for DecodingWithVisibilityError {
+    fn from(source: up_adv::v0::data_elements::DiscoveryTypeMalformed) -> Self {
+        let error =
+            DataElementDeserializationError::DiscoveryTypeDeserializationError { error: source };
+        DecodingWithVisibilityError::from(error)
+    }
+}
+
+impl From<up_adv::v0::data_elements::DeviceTypeDeserializationError>
+    for DecodingWithVisibilityError
+{
+    fn from(source: up_adv::v0::data_elements::DeviceTypeDeserializationError) -> Self {
+        let error =
+            DataElementDeserializationError::DeviceTypeDeserializationError { error: source };
+        DecodingWithVisibilityError::from(error)
+    }
+}
+
+impl From<up_adv::v0::data_elements::saved_device_filter::SavedDeviceFilterDeserializationError>
     for DecodingWithVisibilityError
 {
     fn from(
-        source: up_adv::extended::data_elements::DeviceInformationDeserializationError,
+        source: up_adv::v0::data_elements::saved_device_filter::SavedDeviceFilterDeserializationError,
     ) -> Self {
-        let v1_error = V1DataElementDeserializationError::DeviceInformationDeserializationError {
-            error: source,
-        };
-        DecodingWithVisibilityError::from(v1_error)
-    }
-}
-
-impl From<up_adv::extended::data_elements::DiscoveryTypeMalformed> for DecodingWithVisibilityError {
-    fn from(source: up_adv::extended::data_elements::DiscoveryTypeMalformed) -> Self {
-        let v1_error =
-            V1DataElementDeserializationError::DiscoveryTypeDeserializationError { error: source };
-        DecodingWithVisibilityError::from(v1_error)
-    }
-}
-
-impl From<up_adv::extended::data_elements::DeviceTypeDeserializationError>
-    for DecodingWithVisibilityError
-{
-    fn from(source: up_adv::extended::data_elements::DeviceTypeDeserializationError) -> Self {
-        let v1_error =
-            V1DataElementDeserializationError::DeviceTypeDeserializationError { error: source };
-        DecodingWithVisibilityError::from(v1_error)
+        let error = DataElementDeserializationError::SavedDeviceFilter { error: source };
+        DecodingWithVisibilityError::from(error)
     }
 }

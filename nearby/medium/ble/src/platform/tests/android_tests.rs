@@ -22,7 +22,7 @@
 
 use crate::api::identifier::{BleAddress, BleAddressType, Identifier};
 use crate::api::uuids::{BleUuid, BleUuidType, TypedBleUuid};
-use crate::api::{ScanFilter, ScanPriority, ScanRequest};
+use crate::api::{AdvertiseRequest, ScanFilter, ScanPriority, ScanRequest};
 use crate::platform::android::ffi::{
     ScanDataType, ScanEventFfi, ScanPriorityFfi, ScanRequestFfi, ScanResultFfi,
 };
@@ -54,6 +54,7 @@ async fn test_start_scan_discover_and_stop() {
             scan_filter: ScanFilter {
                 uuid: TypedBleUuid { uuid: ble_uuid, uuid_type: BleUuidType::ServiceDataUuid },
                 allow_extended_adv: false,
+                ..ScanFilter::default()
             },
             scan_priority: ScanPriority::LowLatency,
         })

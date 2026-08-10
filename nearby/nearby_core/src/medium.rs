@@ -22,35 +22,41 @@
 //! This module defines the traits and data structures for the medium layer, which
 //! is responsible for managing all physical communication mediums (e.g., BLE,
 //! Wi-Fi).
+pub mod adhoc_network;
+#[cfg(target_os = "android")]
+pub mod android_ge_provider;
+pub mod ble_network;
 mod manager;
+/// Native NFC provider module.
+pub mod native_nfc_provider;
+pub mod nfc;
 pub mod utils;
-use crate::{AlreadySubscribed, UserResolvableError};
+
+use crate::AlreadySubscribed;
 use async_trait::async_trait;
 use ble::api::identifier::Identifier;
 use identity_codec::types::AdvertisementFormat;
 use log::info;
-#[allow(unused_imports)]
-use mdns::api::{
-    MdnsDiscoveryError, MdnsDiscoveryHandle, MdnsDiscoveryRequest, MdnsRegistrationError,
-    MdnsRegistrationHandle, MdnsRegistrationRequest,
-};
-#[cfg(any(test, feature = "test-util"))]
-use mockall::automock;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::Instant;
 use thiserror::Error;
+use tokio::io;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use unified_protocol_common::UdpSocket;
+
 pub type MediumManagerImpl = manager::MediumManagerImpl;
 pub type ContentTypeHint = identity_codec::types::ContentTypeHint;
+pub use ble::api::identifier::Identifier as BleIdentifier;
+
 /// Manages all physical communication mediums (e.g., BLE, Wi-Fi).
 #[async_trait]
-#[cfg_attr(any(test, feature = "test-util"), automock)]
+#[cfg_attr(test, mockall::automock)]
 pub trait MediumManager: Send + Sync {
     /// Updates the ongoing broadcasts across various mediums.
     async fn update_broadcast(
@@ -83,32 +89,34 @@ pub trait MediumManager: Send + Sync {
         &self,
         priority: MediumScanPriority,
         mediums: HashSet<ScanMedium>,
+        fixed_identity_hashes: Option<Vec<identity_codec::api::FixedIdentityHash>>,
     ) -> Result<(), MediumError>;
     /// Returns the next scan event.
     async fn scan_event(&self) -> Option<ScanEvent>;
     /// All discovery mediums supported by the device.
     fn supported_discovery_mediums(&self) -> &[ScanMedium];
-    /// Returns a receiver for observing user-resolvable errors that occur in the mediums.
-    #[allow(unused)]
-    fn user_resolvable_error(&self) -> watch::Receiver<Arc<HashSet<UserResolvableError>>>;
+
+    /// Returns true if Wi-Fi Aware R4 is supported by the platform.
+    fn is_wifi_aware_supported(&self) -> bool;
+
     /// Initializes connection to a remote device.
     async fn connect(
         &self,
         connection_request: MediumConnectionRequest,
         cancellation_token: CancellationToken,
     ) -> Result<Box<dyn PhysicalSocket>, MediumError>;
-    /// Initiates hosting an adhoc network.
-    async fn host_network(
+
+    /// Initializes connection to a remote device through BLE and returns it as a network.
+    #[allow(dead_code)]
+    async fn connect_as_network(
         &self,
-        config: NetworkHostConfig,
+        connection_request: MediumConnectionRequest,
         cancellation_token: CancellationToken,
     ) -> Result<Box<dyn Network>, MediumError>;
-    /// Joins an existing adhoc network.
-    async fn join_network(
-        &self,
-        config: NetworkClientConfig,
-        cancellation_token: CancellationToken,
-    ) -> Result<Box<dyn Network>, MediumError>;
+
+    /// Returns the adhoc network manager.
+    #[allow(dead_code)]
+    fn adhoc_network_manager(&self) -> Arc<dyn adhoc_network::AdhocNetworkManager>;
     /// Returns a receiver for observing active server sockets.
     fn active_server_sockets(
         &self,
@@ -184,6 +192,13 @@ pub struct BroadcastMediumRequest {
     pub content_type_hint: ContentTypeHint,
     pub server_info: Option<ConnectionServerInfo>,
 }
+/// The generic service name used for Wi-Fi Aware publishing and subscribing.
+pub const WIFI_AWARE_SERVICE_NAME: &str = "_up._udp";
+
+// TODO: Derive password from identity by public method. Using a hardcoded passphrase
+// is insecure and must be addressed before production use, especially for R4 pairing.
+pub const WIFI_AWARE_PAIRING_PASSPHRASE: &str = "UP_AWARE_PASSPHRASE_123";
+
 /// The type of connection server to create.
 #[derive(Debug, Eq, PartialEq, Copy, Clone, Hash)]
 pub enum ConnectionServerType {
@@ -193,7 +208,9 @@ pub enum ConnectionServerType {
     /// A BLE L2CAP server.
     L2cap,
     /// A UDP server.
-    Udp,
+    Udp(ConnectionMedium),
+    /// NFC.
+    Nfc,
 }
 
 /// A unique identifier for a connection server.
@@ -219,6 +236,15 @@ pub enum ConnectionInfo {
         ip_addr: IpAddr,
         port: u16,
     },
+    /// NFC connection details.
+    #[allow(unused)]
+    Nfc,
+    /// Wi-Fi Aware connection details.
+    #[allow(dead_code)]
+    WifiAware {
+        peer_handle: wifi_aware::WifiAwarePeer,
+        port: u16,
+    },
 }
 
 /// Information required to establish a connection to a remote device.
@@ -228,6 +254,12 @@ pub enum MediumConnectionRequest {
     BleGatt { identifier: Identifier },
     /// BLE L2CAP connection details.
     BleL2cap { identifier: Identifier, psm: u16 },
+    /// NFC connection details.
+    #[allow(unused)]
+    Nfc,
+    /// Wi-Fi Aware connection details.
+    #[allow(dead_code)]
+    WifiAware { peer_handle: wifi_aware::WifiAwarePeer, port: u16 },
 }
 
 impl ConnectionInfo {
@@ -237,6 +269,8 @@ impl ConnectionInfo {
             ConnectionInfo::BleGatt { .. } => ConnectionMedium::BleGatt,
             ConnectionInfo::BleL2cap { .. } => ConnectionMedium::BleL2cap,
             ConnectionInfo::Udp { .. } => ConnectionMedium::WifiLan,
+            ConnectionInfo::Nfc => ConnectionMedium::Nfc,
+            ConnectionInfo::WifiAware { .. } => ConnectionMedium::WifiAware,
         }
     }
 }
@@ -250,6 +284,9 @@ pub enum ConnectionServerInfo {
     L2cap { psm: u16 },
     /// Udp server details.
     Udp { server_port: u16 },
+    /// NFC server details.
+    #[allow(unused)]
+    Nfc,
 }
 
 /// The priority level for a medium scan.
@@ -278,6 +315,10 @@ pub enum ScannedConnectionInfo {
         ip_addr: IpAddr,
         port: u16,
     },
+    WifiAware {
+        peer_handle: wifi_aware::WifiAwarePeer,
+        port: u16,
+    },
 }
 /// The result of a discovery scan on a medium.
 #[derive(Debug, Eq, PartialEq, Clone)]
@@ -290,6 +331,8 @@ pub struct ScanResult {
     pub scanned_connection_info: Option<ScannedConnectionInfo>,
     /// The medium on which the advertisement was discovered.
     pub medium: ScanMedium,
+    /// The timestamp when this scan advertisement was received.
+    pub discovery_time: Instant,
 }
 /// The specific physical-layer medium on which a device was discovered.
 #[derive(Debug, Eq, PartialEq, Copy, Clone, Hash)]
@@ -338,7 +381,35 @@ pub enum ConnectionMedium {
     WifiHotspot,
     /// WiFi LAN
     WifiLan,
+    /// NFC
+    Nfc,
 }
+
+impl ConnectionMedium {
+    #[allow(dead_code)]
+    pub(crate) fn is_high_speed(&self) -> bool {
+        match self {
+            ConnectionMedium::BleGatt => false,
+            ConnectionMedium::BleL2cap => false,
+            ConnectionMedium::WifiDirect { .. } => true,
+            ConnectionMedium::WifiAware => true,
+            ConnectionMedium::WifiHotspot => true,
+            ConnectionMedium::WifiLan => true,
+            ConnectionMedium::Nfc => false,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn is_adhoc_wifi(&self) -> bool {
+        matches!(
+            self,
+            ConnectionMedium::WifiDirect { .. }
+                | ConnectionMedium::WifiAware
+                | ConnectionMedium::WifiHotspot
+        )
+    }
+}
+
 /// Represents capabilities of a local device for a specific medium.
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[allow(dead_code)] // TODO: Remove when BWM is fully used
@@ -348,13 +419,23 @@ pub enum MediumCapability {
         usable_channels: Vec<u32>,
         /// Frequency of the AP the device is currently connected to, if any.
         current_ap_frequency: Option<u32>,
-    }, // TODO: Add other mediums like Aware, Hotspot, USB, WebRTC
+    },
+    WifiAware {
+        /// Supported Wi-Fi Aware channel frequencies in MHz.
+        usable_channels: Vec<u32>,
+    }, // TODO: Add other mediums like Hotspot, USB, WebRTC
 }
 /// The type of the Adhoc network
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum NetworkType {
     WifiDirect,
     WifiAware,
+    #[allow(unused)]
+    L2cap,
+    #[allow(unused)]
+    Gatt,
+    #[allow(unused)]
+    WifiInfra,
 }
 /// The role of the device in the network
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -365,25 +446,47 @@ pub enum NetworkRole {
 /// The Adhoc network related information
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetworkInfo {
-    pub network_type: NetworkType,
-    pub network_role: NetworkRole,
-    pub ip_address: IpAddr,
+    pub(crate) network_type: NetworkType,
+    pub(crate) network_role: NetworkRole,
+    pub(crate) ip_address: IpAddr,
+    pub(crate) scope_id: Option<u32>,
 }
+
 impl NetworkInfo {
-    #[allow(dead_code)]
-    pub fn medium(&self) -> ConnectionMedium {
-        match self.network_type {
-            NetworkType::WifiDirect => {
-                ConnectionMedium::WifiDirect { network_role: self.network_role }
-            }
-            NetworkType::WifiAware => ConnectionMedium::WifiAware,
+    pub(crate) fn get_socket_address(&self, port: u16) -> SocketAddr {
+        match self.ip_address {
+            IpAddr::V4(ipv4) => SocketAddr::new(IpAddr::V4(ipv4), port),
+            IpAddr::V6(ipv6) => SocketAddr::V6(std::net::SocketAddrV6::new(
+                ipv6,
+                port,
+                0,
+                self.scope_id.unwrap_or(0),
+            )),
         }
     }
 }
+
 /// Represents a network created on a medium.
 #[async_trait]
 pub trait Network: Send + Sync + Debug {
     fn network_info(&self) -> NetworkInfo;
+    #[allow(unused)]
+    fn create_udp_socket(&self, port: u16) -> io::Result<Arc<dyn UdpSocket>>;
+    /// Returns the bound socket if this network bound a socket early during setup.
+    fn take_bound_socket(&mut self) -> Option<Arc<dyn UdpSocket>> {
+        None
+    }
+    /// Waits for connection if this network requires lazy connection establishment (e.g. Wi-Fi Aware host).
+    async fn wait_for_connection(&mut self) -> Result<(), MediumError> {
+        Ok(())
+    }
+
+    /// Returns the peer's socket address if this is a point-to-point network and it is known.
+    #[allow(unused)]
+    fn peer_socket_address(&self) -> Option<SocketAddr> {
+        None
+    }
+
     /// Tears down the network.
     async fn teardown(&mut self);
 }
@@ -392,6 +495,7 @@ pub trait Network: Send + Sync + Debug {
 #[async_trait]
 pub trait IncomingConnectionListener: Send + Sync {
     fn take_server_socket(&mut self) -> Option<ServerSocket>;
+    #[allow(unused)]
     fn medium(&self) -> ConnectionMedium;
     fn active_state(&self) -> watch::Receiver<bool>;
     async fn stop(&mut self);
@@ -399,6 +503,7 @@ pub trait IncomingConnectionListener: Send + Sync {
 
 pub struct DefaultIncomingConnectionListener {
     pub server_socket: Option<ServerSocket>,
+    #[allow(unused)]
     pub medium: ConnectionMedium,
     pub active_state: watch::Receiver<bool>,
 }
@@ -424,14 +529,6 @@ pub enum ServerSocket {
     Udp(Arc<dyn UdpSocket>),
     Custom(mpsc::Receiver<Box<dyn PhysicalSocket>>),
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NetworkHostConfig {
-    WifiDirect { ssid: String, password: String, frequency: Option<u32> },
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NetworkClientConfig {
-    WifiDirect { ssid: String, password: String, frequency: u32 },
-}
 /// A newtype wrapper for an asynchronous reader.
 ///
 /// This struct holds a boxed `AsyncRead` trait object, providing a concrete type for
@@ -453,7 +550,7 @@ pub struct MediumWriter(pub Arc<AsyncMutex<Box<dyn AsyncWrite + Unpin + Send + S
 /// It allows for reading and writing data asynchronously.
 ///
 /// The socket is automatically closed when it is dropped.
-#[cfg_attr(any(test, feature = "test-util"), automock)]
+#[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub trait PhysicalSocket: Send + Sync {
     /// Returns the `ConnectionMedium` of the socket.
@@ -466,10 +563,12 @@ pub trait PhysicalSocket: Send + Sync {
 }
 #[async_trait]
 pub trait MediumManagerExt {
+    #[allow(dead_code)]
     async fn get_local_medium_capabilities(&self) -> Vec<MediumCapability>;
 }
 #[async_trait]
 impl MediumManagerExt for Arc<dyn MediumManager> {
+    #[allow(dead_code)]
     async fn get_local_medium_capabilities(&self) -> Vec<MediumCapability> {
         let mut capabilities = Vec::new();
         match self.get_available_wifi_mediums().await {
@@ -493,6 +592,17 @@ impl MediumManagerExt for Arc<dyn MediumManager> {
                         usable_channels,
                         current_ap_frequency,
                     });
+                }
+                if mediums.contains(&NetworkType::WifiAware) {
+                    let usable_channels = self
+                        .get_available_wifi_frequencies(
+                            NetworkType::WifiAware,
+                            Some(NetworkRole::Host),
+                        )
+                        .await
+                        .unwrap_or_default();
+                    info!("[BWM_API] Available WiFi Aware frequencies (Host): {usable_channels:?}");
+                    capabilities.push(MediumCapability::WifiAware { usable_channels });
                 }
             }
             Err(e) => {
@@ -546,6 +656,13 @@ pub enum MediumError {
     #[error("The provided arguments are invalid")]
     InvalidArgument,
 }
-#[allow(unused, clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
+#[allow(
+    unused,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    unused_results
+)]
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

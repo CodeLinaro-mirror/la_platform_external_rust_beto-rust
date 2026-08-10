@@ -15,6 +15,9 @@
 use protobuf_codegen::Customize;
 
 fn main() {
+    println!("cargo:rerun-if-changed=proto/metadata.proto");
+    println!("cargo:rerun-if-changed=build.rs");
+
     protobuf_codegen::Codegen::new()
         .protoc()
         // All inputs and imports from the inputs must reside in `includes` directories.

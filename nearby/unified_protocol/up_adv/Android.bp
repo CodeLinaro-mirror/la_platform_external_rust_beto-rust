@@ -46,6 +46,8 @@ rust_library_rlib {
         "libtinyvec",
         "libitertools",
         "libthiserror",
+        "libciborium",
+        "libssh_filter",
     ],
     proc_macros: ["libstrum_macros"],
 }

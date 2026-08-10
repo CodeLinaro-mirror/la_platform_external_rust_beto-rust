@@ -23,11 +23,12 @@
 pub mod ffi;
 
 use crate::platform::android::ffi::WifiUtilitiesFfi;
-use crate::{WifiMediumUtilities, WifiOperationMode, WifiUtilityError};
+use crate::{WifiInfraInfo, WifiMediumUtilities, WifiOperationMode, WifiUtilityError};
 use async_trait::async_trait;
 use log::info;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
+use tokio::sync::watch;
 
 pub(crate) static WIFI_UTILITIES: OnceLock<Arc<dyn WifiUtilitiesFfi>> = OnceLock::new();
 
@@ -43,19 +44,42 @@ pub fn setup_wifi(wifi_utilities_ffi: Arc<dyn WifiUtilitiesFfi>) {
 }
 
 /// Provides Wi-Fi utility methods for a specific platform.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct WifiManager {
     ffi: Arc<dyn WifiUtilitiesFfi>,
+    wifi_infra_info_sender: watch::Sender<Option<WifiInfraInfo>>,
 }
 
 impl WifiManager {
     /// Gets the platform-specific `WifiManager` implementation.
     pub fn get() -> Result<Self, WifiUtilityError> {
         if let Some(ffi) = WIFI_UTILITIES.get() {
-            Ok(Self { ffi: ffi.clone() })
+            Ok(Self::new(ffi.clone()))
         } else {
             Err(WifiUtilityError::NotAvailable)
         }
+    }
+
+    fn new(ffi: Arc<dyn WifiUtilitiesFfi>) -> Self {
+        let wifi_infra_info_sender = watch::Sender::new(None);
+        if let Err(e) = ffi.subscribe_wifi_infra_info(Arc::new(wifi_infra_info_sender.clone())) {
+            log::error!("Failed to subscribe to Wi-Fi infra info changes: {e:?}");
+        }
+        Self { ffi, wifi_infra_info_sender }
+    }
+}
+
+impl ffi::WifiInfraInfoListenerFfi for watch::Sender<Option<WifiInfraInfo>> {
+    fn on_wifi_infra_info_changed(&self, info: Option<ffi::WifiInfraInfoFfi>) {
+        let info = info.and_then(|ffi_info| {
+            let local_address = ffi_info.local_address.parse::<std::net::IpAddr>().ok()?;
+            Some(crate::WifiInfraInfo {
+                ssid: ffi_info.ssid,
+                connected_ap_frequency: ffi_info.connected_ap_frequency,
+                local_address,
+            })
+        });
+        self.send_modify(|m| *m = info);
     }
 }
 
@@ -82,6 +106,14 @@ impl WifiMediumUtilities for WifiManager {
 
     fn get_connected_ap_frequency(&self) -> Result<Option<u32>, WifiUtilityError> {
         self.ffi.get_connected_ap_frequency().map_err(Into::into)
+    }
+
+    fn get_connected_ap_ssid(&self) -> Result<Option<String>, WifiUtilityError> {
+        self.ffi.get_connected_ap_ssid().map_err(Into::into)
+    }
+
+    fn get_wifi_infra_info_receiver(&self) -> watch::Receiver<Option<WifiInfraInfo>> {
+        self.wifi_infra_info_sender.subscribe()
     }
 
     fn get_scan_frequencies(&self) -> Result<HashMap<u32, u32>, WifiUtilityError> {

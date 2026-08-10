@@ -21,100 +21,17 @@
 //
 
 mod auth;
-mod client_v1;
 mod client_v2;
 mod connection;
-mod server_v1;
 mod server_v2;
-#[cfg(any(feature = "blaze", feature = "soong"))]
+#[allow(dead_code)]
+pub(crate) mod webt;
+mod worker;
+
+pub(crate) use worker::WorkerHandle;
+
+#[cfg(any(feature = "blaze", feature = "soong", test))]
 mod test_certs;
-
-#[allow(missing_docs)]
-pub mod v1 {
-    use crate::v1::{Http3Client, Http3Server};
-    use crate::{Http3Error, PacketReceiver, PacketSender};
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-    use std::sync::Arc;
-    use unified_protocol_common::get_network_io;
-    use unified_protocol_common::UdpSocket;
-
-    pub async fn new_client(
-        socket_addr: SocketAddr,
-        local_addr: Option<IpAddr>,
-        auth_mode: crate::AuthMode,
-    ) -> Result<Box<dyn Http3Client>, Http3Error> {
-        let bind_addr = if let Some(ip) = local_addr {
-            SocketAddr::new(ip, 0)
-        } else if socket_addr.is_ipv4() {
-            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 0)
-        } else {
-            SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0)), 0)
-        };
-        let socket = get_network_io().bind_and_connect(bind_addr, socket_addr).await?;
-        new_client_with_socket(socket, auth_mode)
-    }
-
-    pub fn new_client_with_socket(
-        socket: Arc<dyn UdpSocket>,
-        auth_mode: crate::AuthMode,
-    ) -> Result<Box<dyn Http3Client>, Http3Error> {
-        let peer_addr = socket.peer_addr()?;
-        let local_addr = socket.local_addr()?;
-        let sender = Box::new(socket.clone());
-        let receiver = Box::new(socket);
-        new_client_with_packet_io(sender, receiver, local_addr, peer_addr, auth_mode)
-    }
-
-    pub fn new_client_with_packet_io(
-        packet_sender: Box<dyn PacketSender>,
-        packet_receiver: Box<dyn PacketReceiver>,
-        local_addr: SocketAddr,
-        peer_addr: SocketAddr,
-        auth_mode: crate::AuthMode,
-    ) -> Result<Box<dyn Http3Client>, Http3Error> {
-        let client = super::client_v1::QuicheHttp3Client::new(
-            packet_sender,
-            packet_receiver,
-            local_addr,
-            peer_addr,
-            auth_mode,
-        )?;
-        Ok(Box::new(client))
-    }
-
-    pub async fn new_server(
-        socket_addr: SocketAddr,
-        auth_mode: crate::AuthMode,
-    ) -> Result<Box<dyn Http3Server>, Http3Error> {
-        let socket = get_network_io().bind_udp_socket(socket_addr).await?;
-        new_server_with_socket(socket, auth_mode)
-    }
-
-    pub fn new_server_with_socket(
-        socket: Arc<dyn UdpSocket>,
-        auth_mode: crate::AuthMode,
-    ) -> Result<Box<dyn Http3Server>, Http3Error> {
-        let local_addr = socket.local_addr()?;
-        let sender = Box::new(socket.clone());
-        let receiver = Box::new(socket);
-        new_server_with_packet_io(sender, receiver, local_addr, auth_mode)
-    }
-
-    pub fn new_server_with_packet_io(
-        packet_sender: Box<dyn PacketSender>,
-        packet_receiver: Box<dyn PacketReceiver>,
-        local_addr: SocketAddr,
-        auth_mode: crate::AuthMode,
-    ) -> Result<Box<dyn Http3Server>, Http3Error> {
-        let server = super::server_v1::QuicheHttp3Server::new(
-            packet_sender,
-            packet_receiver,
-            local_addr,
-            auth_mode,
-        )?;
-        Ok(Box::new(server))
-    }
-}
 
 #[allow(missing_docs)]
 pub mod v2 {
@@ -122,7 +39,7 @@ pub mod v2 {
     use crate::{Http3Error, PacketReceiver, PacketSender};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
     use std::sync::Arc;
-    use unified_protocol_common::get_network_io;
+    use unified_protocol_common::IOContext;
     use unified_protocol_common::UdpSocket;
 
     // TODO: For authentication and dedupping, pass the following as 0-RTT data.
@@ -135,7 +52,8 @@ pub mod v2 {
     /// # Arguments
     ///
     /// * `socket_addr` - The address of the remote peer to connect to.
-    pub async fn new_client(
+    pub fn new_client(
+        io_context: &IOContext,
         socket_addr: SocketAddr,
         local_addr: Option<IpAddr>,
         auth_mode: crate::AuthMode,
@@ -147,7 +65,7 @@ pub mod v2 {
         } else {
             SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0)), 0)
         };
-        let socket = get_network_io().bind_and_connect(bind_addr, socket_addr).await?;
+        let socket = io_context.network_io().bind_and_connect(bind_addr, socket_addr)?;
         new_client_with_socket(socket, auth_mode)
     }
 
@@ -199,11 +117,12 @@ pub mod v2 {
     /// # Arguments
     ///
     /// * `socket_addr` - The local address to bind to.
-    pub async fn new_server(
+    pub fn new_server(
+        io_context: &IOContext,
         socket_addr: SocketAddr,
         auth_mode: crate::AuthMode,
     ) -> Result<Box<dyn Http3Server>, Http3Error> {
-        let socket = get_network_io().bind_udp_socket(socket_addr).await?;
+        let socket = io_context.network_io().bind_udp_socket(socket_addr)?;
         new_server_with_socket(socket, auth_mode)
     }
 
@@ -248,17 +167,29 @@ pub mod v2 {
     }
 }
 
-use crate::Http3Error;
+use crate::{AuthError, Http3Error};
 
 /// Default value for max_idle_timeout transport parameter.
-const QUICHE_IDLE_TIMEOUT_MS: u64 = 300_000;
+#[cfg(not(test))]
+const QUICHE_IDLE_TIMEOUT_MS: u64 = 35_000;
+#[cfg(test)]
+const QUICHE_IDLE_TIMEOUT_MS: u64 = 600;
+
+/// Default value for the ping interval.
+#[cfg(not(test))]
+const QUICHE_PING_INTERVAL_MS: u64 = 15_000;
+#[cfg(test)]
+const QUICHE_PING_INTERVAL_MS: u64 = 250;
 
 /// Default value for these transport parameters:
 /// - initial_max_data
 /// - initial_max_stream_data_bidi_local
 /// - initial_max_stream_data_bidi_remote
 /// - initial_max_stream_data_uni
-const QUICHE_MAX_INCOMING_BUFFER_SIZE: u64 = 1000000;
+const QUICHE_MAX_INCOMING_BUFFER_SIZE: u64 = 16 * 1024 * 1024;
+
+/// Default value for quiche config active_connection_id_limit.
+const QUICHE_ACTIVE_CONNECTION_ID_LIMIT: u64 = 8;
 
 /// Default value for initial_max_streams_bidi transport parameter.
 const MAX_CONCURRENT_STREAM_SIZE: u64 = 100;
@@ -269,13 +200,21 @@ const QUICHE_UDP_PAYLOAD_SIZE: usize = 1452;
 /// Should be safely larger than the expected MTU (QUICHE_UDP_PAYLOAD_SIZE).
 const UDP_RECV_BUFFER_SIZE: usize = 8 * 1024;
 
+/// The maximum number of packets to process in a single try_recv batch to prevent starvation.
+const MAX_BATCH_SIZE: usize = 64;
+
 /// The size of buffer used to stream chunks of HTTP bodies (like files) into the QUIC layer.
 /// Larger chunks increase throughput at the cost of higher memory usage per active stream.
-const STREAM_CHUNK_SIZE: usize = 64 * 1024;
+const STREAM_CHUNK_SIZE: usize = 256 * 1024;
 
 impl From<quiche::Error> for Http3Error {
     fn from(e: quiche::Error) -> Self {
-        Http3Error::ProtocolSpecificError(e.to_string())
+        match e {
+            quiche::Error::TlsFail => Http3Error::AuthenticationFailed(
+                AuthError::TlsProtocolError("TLS handshake failed".to_string()),
+            ),
+            _ => Http3Error::ProtocolSpecificError(e.to_string()),
+        }
     }
 }
 

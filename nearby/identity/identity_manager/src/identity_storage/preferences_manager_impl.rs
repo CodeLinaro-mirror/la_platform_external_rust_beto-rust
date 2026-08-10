@@ -21,9 +21,10 @@
 //
 
 use crate::identity_storage::{
-    DeviceId, DeviceManufacturer, DeviceModelName, DeviceName, DeviceType,
-    IdentityManagerPreference, IdentityManagerPreferences, InstanceType, PreferencesManager,
-    ProviderVisibilities, DEVICE_ID_LENGTH, IDENTITY_PREFERENCES_FILE_PATH,
+    DeviceId, DeviceManufacturer, DeviceModelName, DeviceName, DeviceProfileUri, DeviceType,
+    IdentityManagerPreference, IdentityManagerPreferences, InstanceType,
+    IsBackgroundVisibilityEnabled, IsSavedDevicesEnabled, MaxBackgroundVisibility,
+    PreferencesManager, ProviderVisibilities, DEVICE_ID_LENGTH, IDENTITY_PREFERENCES_FILE_PATH,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -53,7 +54,7 @@ macro_rules! define_setter {
             })
         }
     };
-    // This branch handles types that are `Copy` (e.g., u8, u128)
+    // This branch handles types that are `Copy` (e.g., u8, u128, i32, bool, u32)
     ($method_name:ident, $pref_type:ty, $field:ident, $value_type:ty) => {
         fn $method_name(&mut self, value: $value_type) -> Result<(), StorageError> {
             self.set::<$pref_type>(value).map(|_| {
@@ -122,6 +123,32 @@ impl<S: PreferenceKeyValueStorage> PreferencesManager for PreferencesManagerImpl
             });
         })
     }
+
+    define_setter!(
+        set_device_profile_uri,
+        DeviceProfileUri,
+        device_profile_uri,
+        <DeviceProfileUri as Key>::Value,
+        clone
+    );
+    define_setter!(
+        set_max_background_visibility,
+        MaxBackgroundVisibility,
+        max_background_visibility,
+        <MaxBackgroundVisibility as Key>::Value
+    );
+    define_setter!(
+        set_is_saved_devices_enabled,
+        IsSavedDevicesEnabled,
+        is_saved_devices_enabled,
+        <IsSavedDevicesEnabled as Key>::Value
+    );
+    define_setter!(
+        set_is_background_visibility_enabled,
+        IsBackgroundVisibilityEnabled,
+        is_background_visibility_enabled,
+        <IsBackgroundVisibilityEnabled as Key>::Value
+    );
 }
 
 impl<S: PreferenceKeyValueStorage> PreferencesManagerImpl<S> {
@@ -150,6 +177,17 @@ impl<S: PreferenceKeyValueStorage> PreferencesManagerImpl<S> {
             storage.get::<ProviderVisibilities>().unwrap_or(ProviderVisibilities::default_value());
         let provider_visibilities =
             serde_json::from_str(&provider_visibilities_json).unwrap_or_default();
+        let device_profile_uri =
+            storage.get::<DeviceProfileUri>().unwrap_or(DeviceProfileUri::default_value());
+        let max_background_visibility = storage
+            .get::<MaxBackgroundVisibility>()
+            .unwrap_or(MaxBackgroundVisibility::default_value());
+        let is_saved_devices_enabled = storage
+            .get::<IsSavedDevicesEnabled>()
+            .unwrap_or(IsSavedDevicesEnabled::default_value());
+        let is_background_visibility_enabled = storage
+            .get::<IsBackgroundVisibilityEnabled>()
+            .unwrap_or(IsBackgroundVisibilityEnabled::default_value());
         IdentityManagerPreferences {
             device_name,
             device_type,
@@ -158,6 +196,10 @@ impl<S: PreferenceKeyValueStorage> PreferencesManagerImpl<S> {
             device_model_name,
             device_manufacturer,
             provider_visibilities,
+            device_profile_uri,
+            max_background_visibility,
+            is_saved_devices_enabled,
+            is_background_visibility_enabled,
         }
     }
 

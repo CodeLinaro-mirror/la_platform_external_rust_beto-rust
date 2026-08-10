@@ -15,7 +15,7 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use std::{error::Error, time::Duration, time::Instant};
+use std::{error::Error, time::Duration};
 
 use crate::analytics::flow_manager::AnalyticsFlowManager;
 use crate::analytics::logger::AnalyticsLoggerRecord;
@@ -24,20 +24,13 @@ use crate::analytics::service::process_record;
 use crate::analytics::tests::mock_telemetry_client::MockTelemetryClient;
 use crate::analytics::{service::AnalyticsService, AnalyticsEvent};
 use crate::analytics::{ConnectionDirection, ConnectionKey, EndpointSide, PayloadType};
+use crate::analytics::{ConnectionFailureCause, PayloadId, ServiceId};
 use crate::discovery::DeviceUniqueId;
-use crate::{
-    BroadcastProtocol, ConnectionFailureCause, DeviceInfo, DiscoveryProtocol, PayloadId, ServiceId,
-};
-use core_analytics_proto::{
-    AnalyticsVisibilityScope, BroadcastSession, DeviceInfo as DeviceInfoProto, DeviceTypeConverter,
-    DiscoverySession, PresenceClientLog, PresenceSession, PresenceSessionType, RangingProcess,
-    VisibilityScopeConverter,
-};
+use core_analytics_proto::{Medium, Result as DiscoveryResult, VisibilityScopeConverter};
 use identity_manager::types::StableDeviceId;
-use protobuf::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use tokio::sync::broadcast;
-use unified_protocol_common::{FormFactor, VisibilityScope};
+use unified_protocol_common::VisibilityScope;
 
 #[tokio::test(start_paused = true)]
 async fn test_event_logged_via_telemetryclient() -> Result<(), Box<dyn Error>> {
@@ -55,220 +48,379 @@ async fn test_event_logged_via_telemetryclient() -> Result<(), Box<dyn Error>> {
     for _ in 0..5 {
         let _ = sender.send(AnalyticsLoggerRecord {
             event: AnalyticsEvent::DiscoveryStarted {
-                protocol: DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
+                service_id: ServiceId::from(1),
                 visibility_scope: VisibilityScope::SelfScope,
             },
-            time: Instant::now(),
+            time: chrono::Utc::now(),
         })?;
         let _ = sender.send(AnalyticsLoggerRecord {
-            event: AnalyticsEvent::DiscoveryStopped {
-                protocol: DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
-            },
-            time: Instant::now(),
+            event: AnalyticsEvent::DiscoveryStopped { service_id: ServiceId::from(1), error: None },
+            time: chrono::Utc::now(),
         })?;
     }
 
     // Allow server to process.
     tokio::time::sleep(Duration::from_millis(100)).await;
 
-    // 4. The mock client should have received 5 requests.
-    assert_eq!(*call_count.lock().unwrap(), 5);
+    // 4. The mock client should have received 10 requests (5 DiscoveryStarted + 5 DiscoveryStopped).
+    assert_eq!(*call_count.lock().unwrap(), 10);
 
     Ok(())
 }
 
 #[tokio::test(start_paused = true)]
-async fn test_discovery_ession_group() -> Result<(), Box<dyn Error>> {
+async fn test_discovery_session_group() -> Result<(), Box<dyn Error>> {
     let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
     let mut flow_manager = AnalyticsFlowManager::new();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let service_id = ServiceId::from(1);
 
-    let start_time = Instant::now();
-    let duration_millis: u16 = 300;
-    let latency_millis: u16 = 100;
-    let device_type = FormFactor::Phone;
+    let date_time = chrono::Utc::now();
     let visibility_scope = VisibilityScope::Everyone;
-    // With the discovery start event, should return none
+    // With the discovery start event, should return discovery started log
     let result1 = process_record(
         AnalyticsLoggerRecord {
-            event: AnalyticsEvent::DiscoveryStarted {
-                protocol: protocol.clone(),
-                visibility_scope,
-            },
-            time: start_time,
+            event: AnalyticsEvent::DiscoveryStarted { service_id, visibility_scope },
+            time: date_time,
         },
         &mut phases_map,
         &mut flow_manager,
     );
-    assert!(result1.is_none());
+    assert!(result1.is_some());
+    let log1 = result1.unwrap();
+    assert!(log1.has_discovery_started());
+    let discovery_started = log1.discovery_started();
+    let session_id = discovery_started.phase_id();
+    let flow_id = discovery_started.flow_id();
+    assert_ne!(session_id, 0);
+    assert_ne!(flow_id, 0);
+    assert_eq!(discovery_started.service_id_low(), 1);
+    assert_eq!(discovery_started.service_id_high(), 0);
+    assert_eq!(discovery_started.visibility_scope(), visibility_scope.to_proto_visibility_scope());
+    assert_eq!(discovery_started.start_timestamp_millis(), date_time.timestamp_millis());
 
-    // With on device discovered, should return none
+    // With on device discovered, should return discovery_first_device_found log
     let result2 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::OnDeviceDiscovered {
-                protocol: protocol.clone(),
+                service_id,
                 device_id: 12345,
-                device_info: DeviceInfo::Presence {
-                    name: "test".to_string(),
-                    is_name_truncated: false,
-                    image_url: None,
-                    device_type,
-                    data_elements: HashSet::new(),
-                    visibility_scope,
-                },
+                medium: crate::medium::ScanMedium::Ble,
             },
-            time: start_time + Duration::from_millis(latency_millis.into()),
+            time: date_time,
         },
         &mut phases_map,
         &mut flow_manager,
     );
-    assert!(result2.is_none());
+    assert!(result2.is_some());
+    let log2 = result2.unwrap();
+    assert!(log2.has_discovery_first_device_found());
+    let first_device_found = log2.discovery_first_device_found();
+    assert_eq!(first_device_found.phase_id(), session_id);
+    assert_eq!(first_device_found.flow_id(), flow_id);
+    assert_eq!(first_device_found.medium(), Medium::Ble);
+    assert_eq!(first_device_found.device_found_timestamp_millis(), date_time.timestamp_millis());
 
-    // With the discovery stop event, should return log proto
+    // With the discovery stop event, should return discovery stopped log
     let result3 = process_record(
         AnalyticsLoggerRecord {
-            event: AnalyticsEvent::DiscoveryStopped { protocol: protocol.clone() },
-            time: start_time + Duration::from_millis(duration_millis.into()),
+            event: AnalyticsEvent::DiscoveryStopped { service_id, error: None },
+            time: date_time,
         },
         &mut phases_map,
         &mut flow_manager,
     );
 
-    let result_log = result3.expect("should return log proto");
-    let presence_client_log = build_log_with_discovery_phase(
-        4,
-        duration_millis,
-        latency_millis,
-        device_type,
-        visibility_scope.to_analytics_visibility_scope(),
-    );
-    assert_eq!(
-        result_log.serialize().unwrap_or_default(),
-        presence_client_log.serialize().unwrap_or_default()
-    );
-
+    assert!(result3.is_some());
+    let log3 = result3.unwrap();
+    assert!(log3.has_discovery_stopped());
+    let discovery_stopped = log3.discovery_stopped();
+    assert_eq!(discovery_stopped.phase_id(), session_id);
+    assert_eq!(discovery_stopped.flow_id(), flow_id);
+    assert_eq!(discovery_stopped.total_discovered_devices(), 1);
+    assert_eq!(discovery_stopped.result(), DiscoveryResult::Success);
+    assert_eq!(discovery_stopped.stop_timestamp_millis(), date_time.timestamp_millis());
     Ok(())
 }
 
-fn build_log_with_discovery_phase(
-    name_len: u16,
-    duration_millis: u16,
-    latency_millis: u16,
-    device_type: FormFactor,
-    visibility_scope: AnalyticsVisibilityScope,
-) -> PresenceClientLog {
-    let mut device_info_proto = DeviceInfoProto::new();
-    device_info_proto.set_device_name_length(name_len.into());
-    device_info_proto.set_device_type(device_type.to_device_type());
-    device_info_proto.set_latency_millis(latency_millis.into());
-    let mut process_proto = RangingProcess::new();
-    process_proto.set_device_info(device_info_proto);
+#[tokio::test(start_paused = true)]
+async fn test_discovery_session_group_multiple_devices() -> Result<(), Box<dyn Error>> {
+    let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
+    let mut flow_manager = AnalyticsFlowManager::new();
+    let service_id = ServiceId::from(1);
 
-    let mut discovery_session = DiscoverySession::new();
-    discovery_session.set_duration_millis(duration_millis.into());
-    discovery_session.visibility_scope_mut().push(visibility_scope);
-    discovery_session.ranging_process_mut().extend(vec![process_proto]);
+    let date_time = chrono::Utc::now();
+    let visibility_scope = VisibilityScope::Everyone;
+    let result1 = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::DiscoveryStarted { service_id, visibility_scope },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+    assert!(result1.is_some());
+    let log1 = result1.unwrap();
+    let session_id = log1.discovery_started().phase_id();
+    let flow_id = log1.discovery_started().flow_id();
 
-    let mut session = PresenceSession::new();
-    session.set_discovery_session(discovery_session);
+    // First device discovered should return FirstDeviceFound log
+    let result2 = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::OnDeviceDiscovered {
+                service_id,
+                device_id: 12345,
+                medium: crate::medium::ScanMedium::Ble,
+            },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+    assert!(result2.is_some());
 
-    let mut log_proto = PresenceClientLog::new();
-    log_proto.set_session_type(PresenceSessionType::DiscoverySession);
-    log_proto.set_session(session);
-    log_proto
+    // Second device discovered should return None (only first device reported immediately)
+    let result2_second = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::OnDeviceDiscovered {
+                service_id,
+                device_id: 12346,
+                medium: crate::medium::ScanMedium::Ble,
+            },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+    assert!(result2_second.is_none());
+
+    let result3 = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::DiscoveryStopped { service_id, error: None },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+
+    assert!(result3.is_some());
+    let log3 = result3.unwrap();
+    assert!(log3.has_discovery_stopped());
+    let discovery_stopped = log3.discovery_stopped();
+    assert_eq!(discovery_stopped.phase_id(), session_id);
+    assert_eq!(discovery_stopped.flow_id(), flow_id);
+    assert_eq!(discovery_stopped.total_discovered_devices(), 2);
+    assert_eq!(discovery_stopped.result(), DiscoveryResult::Success);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_discovery_session_group_duplicate_devices() -> Result<(), Box<dyn Error>> {
+    let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
+    let mut flow_manager = AnalyticsFlowManager::new();
+    let service_id = ServiceId::from(1);
+
+    let date_time = chrono::Utc::now();
+    let visibility_scope = VisibilityScope::Everyone;
+    let result1 = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::DiscoveryStarted { service_id, visibility_scope },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+    assert!(result1.is_some());
+    let log1 = result1.unwrap();
+    let session_id = log1.discovery_started().phase_id();
+    let flow_id = log1.discovery_started().flow_id();
+
+    // First device discovered should return FirstDeviceFound log
+    let result2 = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::OnDeviceDiscovered {
+                service_id,
+                device_id: 12345,
+                medium: crate::medium::ScanMedium::Ble,
+            },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+    assert!(result2.is_some());
+
+    // Duplicate device ID discovered should return None and not increment count
+    let result2_dup = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::OnDeviceDiscovered {
+                service_id,
+                device_id: 12345,
+                medium: crate::medium::ScanMedium::Ble,
+            },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+    assert!(result2_dup.is_none());
+
+    let result3 = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::DiscoveryStopped { service_id, error: None },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+
+    assert!(result3.is_some());
+    let log3 = result3.unwrap();
+    assert!(log3.has_discovery_stopped());
+    let discovery_stopped = log3.discovery_stopped();
+    assert_eq!(discovery_stopped.phase_id(), session_id);
+    assert_eq!(discovery_stopped.flow_id(), flow_id);
+    assert_eq!(discovery_stopped.total_discovered_devices(), 1);
+    assert_eq!(discovery_stopped.result(), DiscoveryResult::Success);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_discovery_session_group_zero_devices_cancelled() -> Result<(), Box<dyn Error>> {
+    let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
+    let mut flow_manager = AnalyticsFlowManager::new();
+    let service_id = ServiceId::from(1);
+
+    let date_time = chrono::Utc::now();
+    let visibility_scope = VisibilityScope::Everyone;
+    let result1 = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::DiscoveryStarted { service_id, visibility_scope },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+    assert!(result1.is_some());
+    let log1 = result1.unwrap();
+    let session_id = log1.discovery_started().phase_id();
+    let flow_id = log1.discovery_started().flow_id();
+
+    // Stop discovery without discovering any devices
+    let result3 = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::DiscoveryStopped { service_id, error: None },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+
+    assert!(result3.is_some());
+    let log3 = result3.unwrap();
+    assert!(log3.has_discovery_stopped());
+    let discovery_stopped = log3.discovery_stopped();
+    assert_eq!(discovery_stopped.phase_id(), session_id);
+    assert_eq!(discovery_stopped.flow_id(), flow_id);
+    assert_eq!(discovery_stopped.total_discovered_devices(), 0);
+    assert_eq!(discovery_stopped.result(), DiscoveryResult::Cancelled);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_discovery_session_group_failed() -> Result<(), Box<dyn Error>> {
+    let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
+    let mut flow_manager = AnalyticsFlowManager::new();
+    let service_id = ServiceId::from(1);
+
+    let date_time = chrono::Utc::now();
+    let visibility_scope = VisibilityScope::Everyone;
+    let _ = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::DiscoveryStarted { service_id, visibility_scope },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+
+    // Stop discovery with an error
+    let result3 = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::DiscoveryStopped {
+                service_id,
+                error: Some(crate::analytics::DiscoveryErrorCode::CodecError),
+            },
+            time: date_time,
+        },
+        &mut phases_map,
+        &mut flow_manager,
+    );
+
+    assert!(result3.is_some());
+    let log3 = result3.unwrap();
+    assert!(log3.has_discovery_stopped());
+    let discovery_stopped = log3.discovery_stopped();
+    assert_eq!(discovery_stopped.result(), DiscoveryResult::Failed);
+    Ok(())
 }
 
 #[tokio::test(start_paused = true)]
 async fn test_broadcast_phase_group() -> Result<(), Box<dyn Error>> {
     let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
     let mut flow_manager = AnalyticsFlowManager::new();
-    let protocol = BroadcastProtocol::Presence {
-        service_id: ServiceId::from(1),
-        data_elements: Default::default(),
-        visibility_scope: VisibilityScope::Everyone,
-        device_capabilities: None,
-    };
+    let service_id = ServiceId::from(1);
 
-    let start_time = Instant::now();
-    let duration_millis: u16 = 300;
-    let visibility_scope = VisibilityScope::Everyone;
+    let _duration_millis: u16 = 300;
     // With the broadcast start event, should return none
     let result1 = process_record(
         AnalyticsLoggerRecord {
-            event: AnalyticsEvent::BroadcastStarted { protocol: protocol.clone() },
-            time: start_time,
+            event: AnalyticsEvent::BroadcastStarted { service_id },
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
     assert!(result1.is_none());
 
-    // With the broadcast stop event, should return log proto
+    // With the broadcast stop event, returns none for now during transition
     let result2 = process_record(
         AnalyticsLoggerRecord {
-            event: AnalyticsEvent::BroadcastStopped { protocol: protocol.clone() },
-            time: start_time + Duration::from_millis(duration_millis.into()),
+            event: AnalyticsEvent::BroadcastStopped { service_id },
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
 
-    let result_log = result2.expect("should return log proto");
-    let presence_client_log = build_log_with_broadcast_phase(
-        duration_millis,
-        visibility_scope.to_analytics_visibility_scope(),
-    );
-    assert_eq!(
-        result_log.serialize().unwrap_or_default(),
-        presence_client_log.serialize().unwrap_or_default()
-    );
-
+    assert!(result2.is_none());
     Ok(())
-}
-
-fn build_log_with_broadcast_phase(
-    duration_millis: u16,
-    visibility_scope: AnalyticsVisibilityScope,
-) -> PresenceClientLog {
-    let mut broadcast_session = BroadcastSession::new();
-    broadcast_session.set_duration_millis(duration_millis.into());
-    broadcast_session.set_visibility_scope(visibility_scope);
-
-    let mut session = PresenceSession::new();
-    session.set_broadcast_session(broadcast_session);
-
-    let mut log_proto = PresenceClientLog::new();
-    log_proto.set_session_type(PresenceSessionType::BroadcastSession);
-    log_proto.set_session(session);
-    log_proto
 }
 
 #[tokio::test(start_paused = true)]
 async fn test_connection_phase_group_for_rejected_connection() -> Result<(), Box<dyn Error>> {
     let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
     let mut flow_manager = AnalyticsFlowManager::new();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
 
-    let start_time = Instant::now();
     // With the connection start event, should return none
     let result1 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::ConnectionStarted { connection_key: connection_key.clone() },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
     assert!(result1.is_none());
 
-    // With the connection rejected event, should return log proto
+    // With the connection rejected event, returns none for now during transition
     let result2 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::ConnectionRejected {
@@ -276,18 +428,12 @@ async fn test_connection_phase_group_for_rejected_connection() -> Result<(), Box
                 endpoint: EndpointSide::Local,
                 reason: None,
             },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
-
-    let result_log = result2.expect("should return log proto");
-    let presence_client_log = PresenceClientLog::new();
-    assert_eq!(
-        result_log.serialize().unwrap_or_default(),
-        presence_client_log.serialize().unwrap_or_default()
-    );
+    assert!(result2.is_none());
 
     Ok(())
 }
@@ -296,46 +442,39 @@ async fn test_connection_phase_group_for_rejected_connection() -> Result<(), Box
 async fn test_connection_phase_group_for_failed_connection() -> Result<(), Box<dyn Error>> {
     let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
     let mut flow_manager = AnalyticsFlowManager::new();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
 
-    let start_time = Instant::now();
     // With the connection start event, should return none
     let result1 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::ConnectionStarted { connection_key: connection_key.clone() },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
     assert!(result1.is_none());
 
-    // With the connection failed event, should return log proto
+    // With the connection failed event, returns none for now during transition
     let result2 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::ConnectionFailed {
                 connection_key: connection_key.clone(),
                 cause: ConnectionFailureCause::MediumFailure,
             },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
-
-    let result_log = result2.expect("should return log proto");
-    let presence_client_log = PresenceClientLog::new();
-    assert_eq!(
-        result_log.serialize().unwrap_or_default(),
-        presence_client_log.serialize().unwrap_or_default()
-    );
+    assert!(result2.is_none());
 
     Ok(())
 }
@@ -344,21 +483,20 @@ async fn test_connection_phase_group_for_failed_connection() -> Result<(), Box<d
 async fn test_connection_phase_group_for_success_connection() -> Result<(), Box<dyn Error>> {
     let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
     let mut flow_manager = AnalyticsFlowManager::new();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
 
-    let start_time = Instant::now();
     // With the connection start event, should return none
     let result1 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::ConnectionStarted { connection_key: connection_key.clone() },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
@@ -369,14 +507,14 @@ async fn test_connection_phase_group_for_success_connection() -> Result<(), Box<
     let result2 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::ConnectionInit { connection_key: connection_key.clone() },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
     assert!(result2.is_none());
 
-    // With the connection disconnected event, should return log proto
+    // With the connection disconnected event, returns none for now during transition
     let result3 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::ConnectionDisconnected {
@@ -384,18 +522,12 @@ async fn test_connection_phase_group_for_success_connection() -> Result<(), Box<
                 endpoint: EndpointSide::Local,
                 reason: None,
             },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
-
-    let result_log = result3.expect("should return log proto");
-    let presence_client_log = PresenceClientLog::new();
-    assert_eq!(
-        result_log.serialize().unwrap_or_default(),
-        presence_client_log.serialize().unwrap_or_default()
-    );
+    assert!(result3.is_none());
 
     Ok(())
 }
@@ -404,17 +536,16 @@ async fn test_connection_phase_group_for_success_connection() -> Result<(), Box<
 async fn test_incoming_transfer_phase_group_for_failed_transfer() -> Result<(), Box<dyn Error>> {
     let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
     let mut flow_manager = AnalyticsFlowManager::new();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
     let payload_id = PayloadId(123);
 
-    let start_time = Instant::now();
     // With the incoming transfer start event, should return none
     let result1 = process_record(
         AnalyticsLoggerRecord {
@@ -423,29 +554,23 @@ async fn test_incoming_transfer_phase_group_for_failed_transfer() -> Result<(), 
                 payload_id,
                 payload_type: PayloadType::Bytes,
             },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
     assert!(result1.is_none());
 
-    // With the incoming transfer failed event, should return log proto
+    // With the incoming transfer failed event, returns none for now during transition
     let result2 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::IncomingTransferFailed { payload_id },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
-
-    let result_log = result2.expect("should return log proto");
-    let presence_client_log = PresenceClientLog::new();
-    assert_eq!(
-        result_log.serialize().unwrap_or_default(),
-        presence_client_log.serialize().unwrap_or_default()
-    );
+    assert!(result2.is_none());
 
     Ok(())
 }
@@ -454,17 +579,16 @@ async fn test_incoming_transfer_phase_group_for_failed_transfer() -> Result<(), 
 async fn test_incoming_transfer_phase_group_for_success_transfer() -> Result<(), Box<dyn Error>> {
     let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
     let mut flow_manager = AnalyticsFlowManager::new();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
     let payload_id = PayloadId(123);
 
-    let start_time = Instant::now();
     // With the incoming transfer start event, should return none
     let result1 = process_record(
         AnalyticsLoggerRecord {
@@ -473,30 +597,23 @@ async fn test_incoming_transfer_phase_group_for_success_transfer() -> Result<(),
                 payload_id,
                 payload_type: PayloadType::Bytes,
             },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
     assert!(result1.is_none());
 
-    // With the incoming transfer complete event, should return the log
+    // With the incoming transfer complete event, returns none for now during transition
     let result2 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::IncomingTransferComplete { payload_id, size: 5678 },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
-    assert!(result2.is_some());
-
-    let result_log = result2.expect("should return log proto");
-    let presence_client_log = PresenceClientLog::new();
-    assert_eq!(
-        result_log.serialize().unwrap_or_default(),
-        presence_client_log.serialize().unwrap_or_default()
-    );
+    assert!(result2.is_none());
 
     Ok(())
 }
@@ -505,17 +622,16 @@ async fn test_incoming_transfer_phase_group_for_success_transfer() -> Result<(),
 async fn test_outgoing_transfer_phase_group_for_failed_transfer() -> Result<(), Box<dyn Error>> {
     let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
     let mut flow_manager = AnalyticsFlowManager::new();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
     let payload_id = PayloadId(123);
 
-    let start_time = Instant::now();
     // With the outgoing transfer init event, should return none
     let result1 = process_record(
         AnalyticsLoggerRecord {
@@ -525,7 +641,7 @@ async fn test_outgoing_transfer_phase_group_for_failed_transfer() -> Result<(), 
                 size: 5678,
                 payload_type: PayloadType::Bytes,
             },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
@@ -536,30 +652,23 @@ async fn test_outgoing_transfer_phase_group_for_failed_transfer() -> Result<(), 
     let result2 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::OutgoingTransferStart { payload_id },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
     assert!(result2.is_none());
 
-    // With the outgoing transfer failed event, should return the log
+    // With the outgoing transfer failed event, returns none for now during transition
     let result3 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::OutgoingTransferFailed { payload_id },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
-    assert!(result3.is_some());
-
-    let result_log = result3.expect("should return log proto");
-    let presence_client_log = PresenceClientLog::new();
-    assert_eq!(
-        result_log.serialize().unwrap_or_default(),
-        presence_client_log.serialize().unwrap_or_default()
-    );
+    assert!(result3.is_none());
 
     Ok(())
 }
@@ -568,17 +677,16 @@ async fn test_outgoing_transfer_phase_group_for_failed_transfer() -> Result<(), 
 async fn test_outgoing_transfer_phase_group_for_success_transfer() -> Result<(), Box<dyn Error>> {
     let mut phases_map: HashMap<PhaseId, AnalyticsPhaseBuilder> = HashMap::new();
     let mut flow_manager = AnalyticsFlowManager::new();
-    let protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let service_id = ServiceId::from(1);
     let test_stable_id_1 = StableDeviceId::new(1u128.to_be_bytes());
     let device_id = DeviceUniqueId::Stable(test_stable_id_1);
     let connection_key = ConnectionKey {
-        protocol,
+        service_id,
         direction: ConnectionDirection::Incoming,
         device_unique_id: device_id,
     };
     let payload_id = PayloadId(123);
 
-    let start_time = Instant::now();
     // With the outgoing transfer init event, should return none
     let result1 = process_record(
         AnalyticsLoggerRecord {
@@ -588,7 +696,7 @@ async fn test_outgoing_transfer_phase_group_for_success_transfer() -> Result<(),
                 size: 5678,
                 payload_type: PayloadType::Bytes,
             },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
@@ -599,30 +707,49 @@ async fn test_outgoing_transfer_phase_group_for_success_transfer() -> Result<(),
     let result2 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::OutgoingTransferStart { payload_id },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
     assert!(result2.is_none());
 
-    // With the outgoing transfer complete event, should return the log
+    // With the outgoing transfer complete event, returns none for now during transition
     let result3 = process_record(
         AnalyticsLoggerRecord {
             event: AnalyticsEvent::OutgoingTransferComplete { payload_id },
-            time: start_time,
+            time: chrono::Utc::now(),
         },
         &mut phases_map,
         &mut flow_manager,
     );
-    assert!(result3.is_some());
+    assert!(result3.is_none());
 
-    let result_log = result3.expect("should return log proto");
-    let presence_client_log = PresenceClientLog::new();
-    assert_eq!(
-        result_log.serialize().unwrap_or_default(),
-        presence_client_log.serialize().unwrap_or_default()
+    Ok(())
+}
+
+#[test]
+fn test_service_id_to_int64_clamping() -> Result<(), Box<dyn std::error::Error>> {
+    let mut phases_map = HashMap::new();
+    let mut flow_manager = AnalyticsFlowManager::new();
+    let large_service_id = ServiceId::from(u128::MAX);
+
+    let result = process_record(
+        AnalyticsLoggerRecord {
+            event: AnalyticsEvent::DiscoveryStarted {
+                service_id: large_service_id,
+                visibility_scope: VisibilityScope::Everyone,
+            },
+            time: chrono::Utc::now(),
+        },
+        &mut phases_map,
+        &mut flow_manager,
     );
+
+    assert!(result.is_some());
+    let log = result.unwrap();
+    assert_eq!(log.discovery_started().service_id_low(), -1);
+    assert_eq!(log.discovery_started().service_id_high(), -1);
 
     Ok(())
 }

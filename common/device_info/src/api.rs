@@ -44,6 +44,10 @@ pub enum DeviceType {
     Tablet,
     /// The current device is a desktop.
     Desktop,
+    /// The current device is a TV.
+    Tv,
+    /// The current device is a watch.
+    Watch,
     /// We were unable to determine the type of device.
     Unknown,
 }

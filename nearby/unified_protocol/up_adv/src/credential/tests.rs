@@ -15,34 +15,35 @@
 
 extern crate alloc;
 
+use crate::credential::book::{
+    init_cache_from_source, CachedCredentialSource, ChainedCredentialBook, CredentialBook,
+    CredentialBookBuilder, PossiblyCachedDiscoveryCryptoMaterialKind,
+};
+use crate::credential::fixed::{Fixed, FixedDiscoveryCredential};
 use crate::credential::matched::{
     EmptyMatchedCredential, KeySeedMatchedCredential, MatchedCredentialWithId,
     ReferencedMatchedCredential,
 };
-use crate::credential::v1::MicSectionVerificationMaterial;
-use crate::credential::{
-    book::{
-        init_cache_from_source, CachedCredentialSource, ChainedCredentialBook, CredentialBook,
-        CredentialBookBuilder, PossiblyCachedDiscoveryCryptoMaterialKind,
-    },
-    source::{CredentialSource, SliceCredentialSource},
-    v0::{V0DiscoveryCredential, V0},
-    v1::{V1BroadcastCredential, V1DiscoveryCredential, V1DiscoveryCryptoMaterial, V1},
-    MatchableCredential, MatchedCredential,
+use crate::credential::source::{CredentialSource, SliceCredentialSource};
+use crate::credential::standard::MicSectionVerificationMaterial;
+use crate::credential::standard::{
+    BroadcastCredential, DiscoveryCredential, DiscoveryCryptoMaterial, Standard,
 };
-use crate::extended::{identity_hint::IdentityHint, V1IdentityToken, V1_IDENTITY_TOKEN_LEN};
+use crate::credential::MatchableCredential;
+use crate::credential::MatchedCredential;
+use crate::v0::{identity_hint::IdentityHint, IdentityToken, IDENTITY_TOKEN_LEN};
 use alloc::vec;
 use alloc::vec::Vec;
 use crypto_provider_default::CryptoProviderImpl;
 
-fn get_zeroed_v0_discovery_credential() -> V0DiscoveryCredential {
-    V0DiscoveryCredential::new([0u8; 32], [0u8; 32])
+fn get_zeroed_v0_discovery_credential() -> FixedDiscoveryCredential {
+    FixedDiscoveryCredential::new([0u8; 32], [0u8; 32])
 }
 
-fn get_constant_packed_v1_discovery_credential(value: u8) -> V1DiscoveryCredential {
-    V1BroadcastCredential::new(
+fn get_constant_packed_v1_discovery_credential(value: u8) -> DiscoveryCredential {
+    BroadcastCredential::new(
         [value; 32],
-        V1IdentityToken::from([value; V1_IDENTITY_TOKEN_LEN]),
+        IdentityToken::from([value; IDENTITY_TOKEN_LEN]),
         IdentityHint::from_byte(0x00),
     )
     .derive_discovery_credential::<CryptoProviderImpl>()
@@ -50,8 +51,8 @@ fn get_constant_packed_v1_discovery_credential(value: u8) -> V1DiscoveryCredenti
 
 #[test]
 fn cached_credential_source_keeps_same_entries_as_original() {
-    let creds: [MatchableCredential<V1, KeySeedMatchedCredential>; 5] =
-        [0u8, 1, 2, 3, 4].map(|x| {
+    let creds: [MatchableCredential<Standard, KeySeedMatchedCredential>; 5] = [0u8, 1, 2, 3, 4]
+        .map(|x| {
             let match_data = KeySeedMatchedCredential::from([x; 32]);
             MatchableCredential {
                 discovery_credential: get_constant_packed_v1_discovery_credential(x),
@@ -96,7 +97,7 @@ fn cached_credential_source_keeps_same_entries_as_original() {
 
 #[test]
 fn cached_credential_source_has_requested_cache_size() {
-    let creds: [MatchableCredential<V0, EmptyMatchedCredential>; 10] =
+    let creds: [MatchableCredential<Fixed, EmptyMatchedCredential>; 10] =
         [0u8; 10].map(|_| MatchableCredential {
             discovery_credential: get_zeroed_v0_discovery_credential(),
             match_data: EmptyMatchedCredential,
@@ -125,15 +126,15 @@ fn cached_credential_source_has_requested_cache_size() {
 
 #[test]
 fn precalculated_owned_book_with_id_iterates_correctly() {
-    let v0_creds: [MatchableCredential<V0, MatchedCredentialWithId<Vec<u8>>>; 2] =
-        [0, 1].map(|i| {
+    let fixed_creds: [MatchableCredential<Fixed, MatchedCredentialWithId<Vec<u8>>>; 2] = [0, 1]
+        .map(|i| {
             let match_data = MatchedCredentialWithId::new(vec![i], i as i64);
             MatchableCredential {
                 discovery_credential: get_zeroed_v0_discovery_credential(),
                 match_data,
             }
         });
-    let v1_creds: [MatchableCredential<V1, MatchedCredentialWithId<Vec<u8>>>; 3] =
+    let standard_creds: [MatchableCredential<Standard, MatchedCredentialWithId<Vec<u8>>>; 3] =
         [2, 3, 4].map(|i| {
             let match_data = MatchedCredentialWithId::new(vec![i], i as i64);
             MatchableCredential {
@@ -142,27 +143,30 @@ fn precalculated_owned_book_with_id_iterates_correctly() {
             }
         });
 
-    let v0_expected: Vec<_> = v0_creds
+    let v0_expected: Vec<_> = fixed_creds
         .iter()
         .map(|c| (c.match_data.id(), c.match_data.fetch_encrypted_metadata().unwrap()))
         .collect();
 
-    let v1_expected: Vec<_> = v1_creds
+    let v1_expected: Vec<_> = standard_creds
         .iter()
         .map(|c| (c.match_data.id(), c.match_data.fetch_encrypted_metadata().unwrap()))
         .collect();
 
     let book = CredentialBookBuilder::build_precalculated_owned_book_with_id::<CryptoProviderImpl>(
-        v0_creds, v1_creds,
+        fixed_creds,
+        standard_creds,
     );
 
     let v0_from_book: Vec<_> =
-        book.v0_iter().map(|(_, m)| (m.id(), m.fetch_encrypted_metadata().unwrap())).collect();
+        book.fixed_iter().map(|(_, m)| (m.id(), m.fetch_encrypted_metadata().unwrap())).collect();
 
     assert_eq!(v0_from_book, v0_expected);
 
-    let v1_from_book: Vec<_> =
-        book.v1_iter().map(|(_, m)| (m.id(), m.fetch_encrypted_metadata().unwrap())).collect();
+    let v1_from_book: Vec<_> = book
+        .standard_iter()
+        .map(|(_, m)| (m.id(), m.fetch_encrypted_metadata().unwrap()))
+        .collect();
 
     assert_eq!(v1_from_book, v1_expected);
 }
@@ -184,10 +188,10 @@ fn v1_credential_hint() {
 
     let mut rng = StdRng::seed_from_u64(0xDEADBEEF);
     let key_seed = rng.gen();
-    let identity_token = V1IdentityToken::from(rng.gen::<[u8; 16]>());
+    let identity_token = IdentityToken::from(rng.gen::<[u8; 16]>());
     let identity_hint = IdentityHint::from_byte(0xAB);
 
-    let cred = V1BroadcastCredential::new(key_seed, identity_token, identity_hint);
+    let cred = BroadcastCredential::new(key_seed, identity_token, identity_hint);
     let discovery_cred = cred.derive_discovery_credential::<CryptoProviderImpl>();
 
     assert_eq!(cred.identity_hint, identity_hint);
@@ -228,7 +232,7 @@ fn chained_book_iterates_all_three_sources_v0() {
 
     let chained = ChainedCredentialBook::new(&book_a, &book_b, &book_c);
 
-    let ids: Vec<i64> = chained.v0_iter().map(|(_, m)| m.id()).collect();
+    let ids: Vec<i64> = chained.fixed_iter().map(|(_, m)| m.id()).collect();
     assert_eq!(ids, vec![1, 2, 3, 4, 5, 6]);
 }
 
@@ -266,7 +270,7 @@ fn chained_book_iterates_all_three_sources_v1() {
 
     let chained = ChainedCredentialBook::new(&book_a, &book_b, &book_c);
 
-    let ids: Vec<i64> = chained.v1_iter().map(|(_, m)| m.id()).collect();
+    let ids: Vec<i64> = chained.standard_iter().map(|(_, m)| m.id()).collect();
     assert_eq!(ids, vec![1, 2, 3, 4, 5, 6]);
 }
 
@@ -297,7 +301,7 @@ fn chained_book_handles_empty_first() {
 
     let chained = ChainedCredentialBook::new(&book_a, &book_b, &book_c);
 
-    let ids: Vec<i64> = chained.v0_iter().map(|(_, m)| m.id()).collect();
+    let ids: Vec<i64> = chained.fixed_iter().map(|(_, m)| m.id()).collect();
     assert_eq!(ids, vec![3, 4, 5, 6]);
 }
 
@@ -328,7 +332,7 @@ fn chained_book_handles_empty_second() {
 
     let chained = ChainedCredentialBook::new(&book_a, &book_b, &book_c);
 
-    let ids: Vec<i64> = chained.v0_iter().map(|(_, m)| m.id()).collect();
+    let ids: Vec<i64> = chained.fixed_iter().map(|(_, m)| m.id()).collect();
     assert_eq!(ids, vec![1, 2, 5, 6]);
 }
 
@@ -359,6 +363,6 @@ fn chained_book_handles_empty_third() {
 
     let chained = ChainedCredentialBook::new(&book_a, &book_b, &book_c);
 
-    let ids: Vec<i64> = chained.v0_iter().map(|(_, m)| m.id()).collect();
+    let ids: Vec<i64> = chained.fixed_iter().map(|(_, m)| m.id()).collect();
     assert_eq!(ids, vec![1, 2, 3, 4]);
 }

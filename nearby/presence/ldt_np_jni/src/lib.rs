@@ -33,7 +33,7 @@ use alloc::boxed::Box;
 use jni::{
     objects::{JByteArray, JClass},
     sys::{jbyte, jchar, jint, jlong},
-    JNIEnv,
+    EnvUnowned,
 };
 
 use ldt::{LdtCipher, XorPadder};
@@ -71,20 +71,18 @@ impl JniThreadSafe for LdtAdvEncrypter {}
 ///
 /// Returns 0 on failure, or the non-zero handle as a jlong/i64 on success.
 #[no_mangle]
-extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_createEncryptionCipher(
-    env: JNIEnv,
-    _class: JClass,
-    java_key_seed: JByteArray,
+extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_createEncryptionCipher<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    java_key_seed: JByteArray<'local>,
 ) -> jlong {
-    create_map_to_error(|| {
-        let key_seed =
-            env.convert_byte_array(&java_key_seed).map_err(|_| CREATE_ERROR).and_then(|seed| {
-                if seed.len() != KEY_SEED_SIZE {
-                    Err(CREATE_ERROR)
-                } else {
-                    Ok(seed)
-                }
-            })?;
+    env.with_env(|env| -> Result<jlong, jni::errors::Error> {
+        let key_seed = env.convert_byte_array(&java_key_seed)?;
+        if key_seed.len() != KEY_SEED_SIZE {
+            return Ok(CREATE_ERROR);
+        }
 
         let hkdf_key_seed = NpKeySeedHkdf::<CryptoProviderImpl>::new(
             #[allow(clippy::expect_used)]
@@ -92,37 +90,35 @@ extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_c
         );
 
         let cipher = LdtAdvEncrypter::new(&hkdf_key_seed.v0_ldt_key());
-        box_to_handle(cipher).map_err(|_| CREATE_ERROR)
+        match box_to_handle(cipher) {
+            Ok(handle) => Ok(handle),
+            Err(_) => Ok(CREATE_ERROR),
+        }
     })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
 /// Create a LDT Decryption cipher.
 ///
 /// Returns 0 on failure, or the non-zero handle as a jlong/i64 on success.
 #[no_mangle]
-extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_createDecryptionCipher(
-    env: JNIEnv,
-    _class: JClass,
-    java_key_seed: JByteArray,
-    java_hmac_tag: JByteArray,
+extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_createDecryptionCipher<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    java_key_seed: JByteArray<'local>,
+    java_hmac_tag: JByteArray<'local>,
 ) -> jlong {
-    create_map_to_error(|| {
-        let key_seed =
-            env.convert_byte_array(&java_key_seed).map_err(|_| CREATE_ERROR).and_then(|seed| {
-                if seed.len() != KEY_SEED_SIZE {
-                    Err(CREATE_ERROR)
-                } else {
-                    Ok(seed)
-                }
-            })?;
-        let hmac_tag =
-            env.convert_byte_array(&java_hmac_tag).map_err(|_| CREATE_ERROR).and_then(|tag| {
-                if tag.len() != TAG_SIZE {
-                    Err(CREATE_ERROR)
-                } else {
-                    Ok(tag)
-                }
-            })?;
+    env.with_env(|env| -> Result<jlong, jni::errors::Error> {
+        let key_seed = env.convert_byte_array(&java_key_seed)?;
+        if key_seed.len() != KEY_SEED_SIZE {
+            return Ok(CREATE_ERROR);
+        }
+        let hmac_tag = env.convert_byte_array(&java_hmac_tag)?;
+        if hmac_tag.len() != TAG_SIZE {
+            return Ok(CREATE_ERROR);
+        }
         let hkdf_key_seed = NpKeySeedHkdf::<CryptoProviderImpl>::new(
             #[allow(clippy::expect_used)]
             key_seed.as_slice().try_into().expect("Length is checked above"),
@@ -133,110 +129,134 @@ extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_c
             &hkdf_key_seed,
             hmac_tag.as_slice().try_into().expect("Length is checked above"),
         );
-        box_to_handle(cipher).map_err(|_| CREATE_ERROR)
+        match box_to_handle(cipher) {
+            Ok(handle) => Ok(handle),
+            Err(_) => Ok(CREATE_ERROR),
+        }
     })
-}
-
-fn create_map_to_error<F: Fn() -> Result<jlong, jlong>>(f: F) -> jlong {
-    f().unwrap_or_else(|e| e)
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
 /// Close an LDT Encryption Cipher
 #[no_mangle]
-extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_closeEncryptCipher(
-    _env: JNIEnv,
-    _class: JClass,
+extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_closeEncryptCipher<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
     handle: jlong,
 ) {
-    // create the box, let it be dropped
-    let _ = boxed_from_handle::<LdtAdvEncrypter>(handle);
+    env.with_env(|_env| -> Result<(), jni::errors::Error> {
+        // create the box, let it be dropped
+        let _ = boxed_from_handle::<LdtAdvEncrypter>(handle);
+        Ok(())
+    })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
 /// Close an LDT Decryption Cipher
 #[no_mangle]
-extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_closeDecryptCipher(
-    _env: JNIEnv,
-    _class: JClass,
+extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_closeDecryptCipher<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
     handle: jlong,
 ) {
-    // create the box, let it be dropped
-    let _ = boxed_from_handle::<LdtAdvDecrypter>(handle);
+    env.with_env(|_env| -> Result<(), jni::errors::Error> {
+        // create the box, let it be dropped
+        let _ = boxed_from_handle::<LdtAdvDecrypter>(handle);
+        Ok(())
+    })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
 /// Encrypt a buffer in place.
 #[no_mangle]
-extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_encrypt(
-    env: JNIEnv,
-    _class: JClass,
+extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_encrypt<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
     handle: jlong,
     salt: jchar,
-    data: JByteArray,
+    data: JByteArray<'local>,
 ) -> jint {
-    map_to_error_code(|| {
-        let mut buffer =
-            env.convert_byte_array(&data).map_err(|_| EncryptError::JniOp).and_then(|data| {
-                if !(MIN_DATA_LEN..=MAX_DATA_LEN).contains(&data.len()) {
-                    Err(EncryptError::DataLen)
-                } else {
-                    Ok(data)
-                }
-            })?;
-
-        with_handle::<LdtAdvEncrypter, _, _>(handle, |cipher| {
-            cipher.encrypt(buffer.as_mut_slice(), &expand_np_salt_to_padder(salt)).map_err(
-                |err| match err {
-                    ldt::LdtError::InvalidLength(_) => EncryptError::DataLen,
-                },
-            )?;
-
-            // Avoid a copy since transmuting from a &[u8] to a &[i8] is safe
-            // Safety:
-            // - u8 and jbyte/i8 are the same size have the same alignment
-            let jbyte_buffer = bytes_to_jbytes(buffer.as_slice());
-
-            env.set_byte_array_region(&data, 0, jbyte_buffer)
+    env.with_env(|env| -> Result<jint, jni::errors::Error> {
+        Ok(map_to_error_code(|| {
+            let mut buffer = env
+                .convert_byte_array(&data)
                 .map_err(|_| EncryptError::JniOp)
-                .map(|_| SUCCESS)
-        })
+                .and_then(|data| {
+                    if !(MIN_DATA_LEN..=MAX_DATA_LEN).contains(&data.len()) {
+                        Err(EncryptError::DataLen)
+                    } else {
+                        Ok(data)
+                    }
+                })?;
+
+            with_handle::<LdtAdvEncrypter, _, _>(handle, |cipher| {
+                cipher.encrypt(buffer.as_mut_slice(), &expand_np_salt_to_padder(salt)).map_err(
+                    |err| match err {
+                        ldt::LdtError::InvalidLength(_) => EncryptError::DataLen,
+                    },
+                )?;
+
+                // Avoid a copy since transmuting from a &[u8] to a &[i8] is safe
+                // Safety:
+                // - u8 and jbyte/i8 are the same size have the same alignment
+                let jbyte_buffer = bytes_to_jbytes(buffer.as_slice());
+
+                data.set_region(env, 0, jbyte_buffer)
+                    .map_err(|_| EncryptError::JniOp)
+                    .map(|_| SUCCESS)
+            })
+        }))
     })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
 /// Decrypt a buffer in place.
 /// Safety: We know the data pointer is safe because it is coming directly from the JVM.
 #[no_mangle]
-extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_decryptAndVerify(
-    env: JNIEnv,
-    _class: JClass,
+extern "system" fn Java_com_google_android_gms_nearby_presence_hazmat_LdtNpJni_decryptAndVerify<
+    'local,
+>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
     handle: jlong,
     salt: jchar,
-    data: JByteArray,
+    data: JByteArray<'local>,
 ) -> jint {
-    map_to_error_code(|| {
-        let mut buffer =
-            env.convert_byte_array(&data).map_err(|_| DecryptError::JniOp).and_then(|data| {
-                if !(MIN_DATA_LEN..=MAX_DATA_LEN).contains(&data.len()) {
-                    Err(DecryptError::DataLen)
-                } else {
-                    Ok(data)
-                }
-            })?;
-
-        with_handle::<LdtAdvDecrypter, _, _>(handle, |cipher| {
-            let (identity_token, plaintext) = cipher
-                .decrypt_and_verify(buffer.as_mut_slice(), &expand_np_salt_to_padder(salt))
-                .map_err(|err| match err {
-                    LdtAdvDecryptError::InvalidLength(_) => DecryptError::DataLen,
-                    LdtAdvDecryptError::MacMismatch => DecryptError::MacMisMatch,
+    env.with_env(|env| -> Result<jint, jni::errors::Error> {
+        Ok(map_to_error_code(|| {
+            let mut buffer = env
+                .convert_byte_array(&data)
+                .map_err(|_| DecryptError::JniOp)
+                .and_then(|data| {
+                    if !(MIN_DATA_LEN..=MAX_DATA_LEN).contains(&data.len()) {
+                        Err(DecryptError::DataLen)
+                    } else {
+                        Ok(data)
+                    }
                 })?;
 
-            let concatenated = &[identity_token.as_slice(), plaintext.as_slice()].concat();
-            let jbyte_buffer = bytes_to_jbytes(concatenated);
+            with_handle::<LdtAdvDecrypter, _, _>(handle, |cipher| {
+                let (identity_token, plaintext) = cipher
+                    .decrypt_and_verify(buffer.as_mut_slice(), &expand_np_salt_to_padder(salt))
+                    .map_err(|err| match err {
+                        LdtAdvDecryptError::InvalidLength(_) => DecryptError::DataLen,
+                        LdtAdvDecryptError::MacMismatch => DecryptError::MacMisMatch,
+                    })?;
 
-            env.set_byte_array_region(&data, 0, jbyte_buffer)
-                .map_err(|_| DecryptError::JniOp)
-                .map(|_| SUCCESS)
-        })
+                let concatenated = &[identity_token.as_slice(), plaintext.as_slice()].concat();
+                let jbyte_buffer = bytes_to_jbytes(concatenated);
+
+                data.set_region(env, 0, jbyte_buffer)
+                    .map_err(|_| DecryptError::JniOp)
+                    .map(|_| SUCCESS)
+            })
+        }))
     })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
 /// A zero-copy conversion from a u8 slice to a jbyte slice
