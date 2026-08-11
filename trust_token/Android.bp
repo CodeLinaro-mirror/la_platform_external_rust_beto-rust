@@ -48,6 +48,7 @@ rust_ffi_shared {
         "libtrust_token",
         "libpourover",
     ],
+    version_script: "libtrust_token_jni.map.txt",
     prefer_rlib: true,
 }
 
