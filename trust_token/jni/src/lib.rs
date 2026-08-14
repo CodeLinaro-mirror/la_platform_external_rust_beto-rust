@@ -14,7 +14,31 @@
 
 //! JNI bindings for the trust_token library.
 
+use std::ffi::c_void;
+
+use jni::{
+    sys::{jint, JNI_VERSION_1_6},
+    JavaVM,
+};
+use pourover::exception::try_throwable;
+
 mod key;
 mod trust_anchor;
 mod trust_token;
 mod utils;
+
+#[allow(non_snake_case)]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+/// Registers JNI methods.
+pub extern "system" fn JNI_OnLoad(vm: JavaVM, _: *mut c_void) -> jint {
+    let mut env = vm.get_env().expect("Cannot get reference to the JNIEnv");
+    try_throwable(&mut env, |env| {
+        key::register_native_methods(env)?;
+        trust_anchor::register_native_methods(env)?;
+        trust_token::register_native_methods(env)?;
+        Ok(())
+    });
+    // This is the highest version supported by Android.
+    JNI_VERSION_1_6
+}

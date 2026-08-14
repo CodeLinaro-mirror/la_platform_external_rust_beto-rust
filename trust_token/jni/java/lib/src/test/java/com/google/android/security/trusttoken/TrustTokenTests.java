@@ -55,6 +55,8 @@ public final class TrustTokenTests {
             assertThat(token.getPublicKey())
                     .isEqualTo(testdata("root_1_intermediate_1_token_1_key_public"));
             assertThat(token.getPolicy()).isEqualTo(TrustTokenPolicy.VERIFIED_DEVICE_STRONG);
+            assertThat(token.getCallingPackageName()).isEqualTo(TrustToken.SYSTEM);
+            assertTrue(token.isCallingPackageSystem());
         }
     }
 

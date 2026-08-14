@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::string::String;
+
 use crate::certified_claims::CertifiedClaims;
 use crate::common::{get_current_system_time, get_timestamp_claim_as_seconds};
 use crate::key_identifier::KeyIdentifierError;
@@ -27,10 +29,13 @@ use thiserror::Error;
 
 /// Size of an encrypted identity hash.
 pub const ENCRYPTED_IDENTITY_HASH_SIZE: usize = 32;
+/// The special calling package name for the system.
+pub const SYSTEM: &'static str = "System";
 // Custom claim IDs
 pub(crate) const POLICY_CLAIM_ID: i64 = -11255476;
 pub(crate) const PUBLIC_KEY_CLAIM_ID: i64 = -11255477;
 pub(crate) const ENCRYPTED_IDENTITY_HASH_CLAIM_ID: i64 = -11255478;
+pub(crate) const CALLING_PACKAGE_NAME_CLAIM_ID: i64 = -11255479;
 
 /// An anonymous certificate signed by a trusted broker.
 ///
@@ -97,6 +102,8 @@ pub enum TrustTokenClaim {
     /// Contains a hash related to the subject's identity, typically present
     /// for identity verification policies.
     EncryptedIdentityHash,
+    /// Identifies the name of the attesting package.
+    CallingPackageName,
 }
 
 impl TrustToken {
@@ -188,6 +195,19 @@ impl TrustToken {
         }
     }
 
+    /// Returns the calling package name claim.
+    pub fn calling_package_name(&self) -> String {
+        match common::get_private_claim_value(&self.claims.rest, CALLING_PACKAGE_NAME_CLAIM_ID)
+            .expect(
+                "calling package name is a required field and we verified it exists upon creation",
+            ) {
+            Value::Text(b) => b.clone(),
+            _ => unreachable!(
+                "we validated the calling package name is the correct format upon token creation"
+            ),
+        }
+    }
+
     /// Returns the encrypted identity hash claim.
     /// Returns `TrustTokenError::MissingClaim` if the claim is not present.
     pub fn encrypted_identity_hash(&self) -> Result<Vec<u8>, TrustTokenError> {
@@ -271,6 +291,13 @@ pub(crate) fn validate_claim_set<C: CryptoProvider>(
     }
 
     check_public_key_claim::<C>(claims)?;
+
+    match common::get_private_claim_value(&claims.rest, CALLING_PACKAGE_NAME_CLAIM_ID)
+        .ok_or(TrustTokenError::MissingClaim(TrustTokenClaim::CallingPackageName))?
+    {
+        Value::Text(_) => Ok(()),
+        _ => Err(TrustTokenError::InvalidClaimFormat(TrustTokenClaim::CallingPackageName)),
+    }?;
 
     Ok(())
 }

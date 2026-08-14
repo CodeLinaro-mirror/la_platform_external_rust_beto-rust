@@ -24,8 +24,8 @@ use crate::trust_token::{
 #[cfg(feature = "create")]
 use crate::PrivateKey;
 use crate::{
-    IntermediateUsage, KeyIdentifier, PublicKey, TrustTokenClaim, INTERMEDIATE_PUBLIC_KEY_CLAIM_ID,
-    INTERMEDIATE_USAGE_CLAIM_ID,
+    IntermediateUsage, KeyIdentifier, PublicKey, TrustTokenClaim, CALLING_PACKAGE_NAME_CLAIM_ID,
+    INTERMEDIATE_PUBLIC_KEY_CLAIM_ID, INTERMEDIATE_USAGE_CLAIM_ID,
 };
 use coset::cbor::Value;
 use coset::cwt::ClaimsSet;
@@ -114,6 +114,14 @@ impl TrustTokenBuilder {
     pub fn policy(mut self, policy: TrustTokenPolicy) -> Self {
         self.claims_builder =
             self.claims_builder.private_claim(POLICY_CLAIM_ID, (policy as u8).into());
+        self
+    }
+
+    /// The calling package name
+    #[must_use]
+    pub fn calling_package_name(mut self, name: &str) -> Self {
+        self.claims_builder =
+            self.claims_builder.private_claim(CALLING_PACKAGE_NAME_CLAIM_ID, name.into());
         self
     }
 

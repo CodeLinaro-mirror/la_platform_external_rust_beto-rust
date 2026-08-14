@@ -399,6 +399,7 @@ mod test {
             .expiration_time(Seconds(u32::MAX))
             .public_key(public_key)
             .policy(TrustTokenPolicy::VerifiedDevice)
+            .calling_package_name(crate::trust_token::SYSTEM)
             .build::<CryptoProviderImpl>()
             .unwrap();
         token.sign::<CryptoProviderImpl>(&private_key).unwrap()

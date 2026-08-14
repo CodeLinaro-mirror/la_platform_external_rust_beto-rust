@@ -14,14 +14,17 @@
 
 //! JNI bindings for TrustAnchor from the trust_token crate.
 
+use std::ffi::c_void;
+
 use coset::{CborSerializable, CoseKey, CoseKeySet};
 use crypto_provider_default::CryptoProviderImpl;
 use handle_map::{declare_handle_map, HandleLike};
 use jni::objects::{JClass, JList, JObject};
+use jni::signature::{JavaType, Primitive, ReturnType, TypeSignature};
 use jni::sys::jlong;
-use jni::JNIEnv;
+use jni::{JNIEnv, NativeMethod};
+use pourover::desc::ClassDesc;
 use pourover::exception::{illegal_argument_exception, try_throwable};
-use pourover::jni_method;
 use trust_token::TrustAnchor;
 
 use crate::utils::*;
@@ -34,7 +37,6 @@ jni_handle!(TrustAnchorHandle);
 declare_handle_map!(default_handle_map_dimensions(), TrustAnchorHandle, TrustAnchor);
 
 /// Creates a new TrustAnchor struct.
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustAnchor")]
 pub extern "system" fn native_init(mut env: JNIEnv, _class: JClass, root_keys: JObject) -> jlong {
     try_throwable(&mut env, |env| {
         let root_keys = JList::from_env(env, &root_keys)?;
@@ -52,11 +54,37 @@ pub extern "system" fn native_init(mut env: JNIEnv, _class: JClass, root_keys: J
 }
 
 /// Returns the function to release a TrustAnchor struct.
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustAnchor")]
 pub extern "system" fn native_release(mut env: JNIEnv, _class: JClass, handle_id: jlong) {
     try_throwable(&mut env, |_| {
         let _ = TrustAnchorHandle::deallocate(handle_id.into())
             .map_err(adapt_handle_not_present_error)?;
         Ok(())
     })
+}
+
+pub(crate) fn register_native_methods(env: &mut JNIEnv) -> Result<(), jni::errors::Error> {
+    let class = ClassDesc::new("com/google/android/security/trusttoken/TrustAnchor");
+    let methods: &[NativeMethod] = &[
+        NativeMethod {
+            name: "native_init".into(),
+            sig: TypeSignature {
+                args: vec![JavaType::Object(String::from("java/util/List"))],
+                ret: ReturnType::Primitive(Primitive::Long),
+            }
+            .to_string()
+            .into(),
+            fn_ptr: native_init as *mut c_void,
+        },
+        NativeMethod {
+            name: "native_release".into(),
+            sig: TypeSignature {
+                args: vec![JavaType::Primitive(Primitive::Long)],
+                ret: ReturnType::Primitive(Primitive::Void),
+            }
+            .to_string()
+            .into(),
+            fn_ptr: native_release as *mut c_void,
+        },
+    ];
+    env.register_native_methods(&class, methods)
 }
