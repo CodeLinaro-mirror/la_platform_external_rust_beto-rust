@@ -14,13 +14,16 @@
 
 //! JNI bindings for TrustToken from the trust_token crate.
 
+use std::ffi::c_void;
+
 use crypto_provider_default::CryptoProviderImpl;
 use handle_map::{declare_handle_map, HandleLike};
-use jni::objects::{JByteArray, JClass};
+use jni::objects::{JByteArray, JClass, JString};
+use jni::signature::{JavaType, Primitive, ReturnType, TypeSignature};
 use jni::sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE};
-use jni::JNIEnv;
+use jni::{JNIEnv, NativeMethod};
+use pourover::desc::ClassDesc;
 use pourover::exception::{illegal_argument_exception, try_throwable, ThrowableJniError};
-use pourover::jni_method;
 use trust_token::{CertifiedClaims, ChallengeError};
 use trust_token::{TrustToken, TrustTokenError};
 
@@ -35,7 +38,6 @@ jni_handle!(TrustTokenHandle);
 declare_handle_map!(default_handle_map_dimensions(), TrustTokenHandle, TrustToken);
 
 /// Creates a new TrustToken struct.
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustToken")]
 pub extern "system" fn native_init(
     mut env: JNIEnv,
     _class: JClass,
@@ -84,7 +86,6 @@ pub extern "system" fn native_init(
 }
 
 /// Returns the function to release a TrustToken struct.
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustToken")]
 pub extern "system" fn native_release(mut env: JNIEnv, _class: JClass, handle_id: jlong) {
     try_throwable(&mut env, |_| {
         let _ = TrustTokenHandle::deallocate(handle_id.into())
@@ -94,7 +95,6 @@ pub extern "system" fn native_release(mut env: JNIEnv, _class: JClass, handle_id
 }
 
 /// The binding for TrustToken::get_expiration_time_millis.
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustToken")]
 pub extern "system" fn native_get_expiration_time_millis(
     mut env: JNIEnv,
     _class: JClass,
@@ -108,7 +108,6 @@ pub extern "system" fn native_get_expiration_time_millis(
 }
 
 /// The bindings for TrustToken::get_issued_at_millis
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustToken")]
 pub extern "system" fn native_get_issued_at_millis(
     mut env: JNIEnv,
     _class: JClass,
@@ -122,7 +121,6 @@ pub extern "system" fn native_get_issued_at_millis(
 }
 
 /// The bindings for TrustToken::get_public_key
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustToken")]
 pub extern "system" fn native_get_public_key<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass,
@@ -136,7 +134,6 @@ pub extern "system" fn native_get_public_key<'local>(
 }
 
 /// The bindings for TrustToken::get_policy
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustToken")]
 pub extern "system" fn native_get_policy<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass,
@@ -149,8 +146,20 @@ pub extern "system" fn native_get_policy<'local>(
     })
 }
 
+/// The bindings for TrustToken::get_calling_package_name
+pub extern "system" fn native_get_calling_package_name<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass,
+    handle_id: jlong,
+) -> JString<'local> {
+    try_throwable(&mut env, |env| {
+        let handle_id = handle_id.into();
+        let token = TrustTokenHandle::get(&handle_id).map_err(adapt_handle_not_present_error)?;
+        Ok(env.new_string(token.calling_package_name())?)
+    })
+}
+
 /// The bindings for TrustToken::verify_challenge
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustToken")]
 pub extern "system" fn native_verify_challenge<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass,
@@ -174,4 +183,97 @@ pub extern "system" fn native_verify_challenge<'local>(
             },
         }
     })
+}
+
+pub(crate) fn register_native_methods(env: &mut JNIEnv) -> Result<(), jni::errors::Error> {
+    let class = ClassDesc::new("com/google/android/security/trusttoken/TrustToken");
+    let methods: &[NativeMethod] = &[
+        NativeMethod {
+            name: "native_init".into(),
+            sig: TypeSignature {
+                args: vec![
+                    JavaType::Primitive(Primitive::Long),
+                    JavaType::Array(Box::new(JavaType::Primitive(Primitive::Byte))),
+                ],
+                ret: ReturnType::Primitive(Primitive::Long),
+            }
+            .to_string()
+            .into(),
+            fn_ptr: native_init as *mut c_void,
+        },
+        NativeMethod {
+            name: "native_release".into(),
+            sig: TypeSignature {
+                args: vec![JavaType::Primitive(Primitive::Long)],
+                ret: ReturnType::Primitive(Primitive::Void),
+            }
+            .to_string()
+            .into(),
+            fn_ptr: native_release as *mut c_void,
+        },
+        NativeMethod {
+            name: "native_get_expiration_time_millis".into(),
+            sig: TypeSignature {
+                args: vec![JavaType::Primitive(Primitive::Long)],
+                ret: ReturnType::Primitive(Primitive::Long),
+            }
+            .to_string()
+            .into(),
+            fn_ptr: native_get_expiration_time_millis as *mut c_void,
+        },
+        NativeMethod {
+            name: "native_get_issued_at_millis".into(),
+            sig: TypeSignature {
+                args: vec![JavaType::Primitive(Primitive::Long)],
+                ret: ReturnType::Primitive(Primitive::Long),
+            }
+            .to_string()
+            .into(),
+            fn_ptr: native_get_issued_at_millis as *mut c_void,
+        },
+        NativeMethod {
+            name: "native_get_public_key".into(),
+            sig: format!(
+                "{}{}",
+                TypeSignature {
+                    args: vec![JavaType::Primitive(Primitive::Long)],
+                    ret: ReturnType::Array,
+                },
+                Primitive::Byte
+            )
+            .into(),
+            fn_ptr: native_get_public_key as *mut c_void,
+        },
+        NativeMethod {
+            name: "native_get_policy".into(),
+            sig: TypeSignature {
+                args: vec![JavaType::Primitive(Primitive::Long)],
+                ret: ReturnType::Primitive(Primitive::Int),
+            }
+            .to_string()
+            .into(),
+            fn_ptr: native_get_policy as *mut c_void,
+        },
+        NativeMethod {
+            name: "native_get_calling_package_name".into(),
+            // TypeSignature doesn't support specify the object type in the return type.
+            sig: "(J)Ljava/lang/String;".into(),
+            fn_ptr: native_get_calling_package_name as *mut c_void,
+        },
+        NativeMethod {
+            name: "native_verify_challenge".into(),
+            sig: TypeSignature {
+                args: vec![
+                    JavaType::Primitive(Primitive::Long),
+                    JavaType::Array(Box::new(JavaType::Primitive(Primitive::Byte))),
+                    JavaType::Array(Box::new(JavaType::Primitive(Primitive::Byte))),
+                ],
+                ret: ReturnType::Primitive(Primitive::Boolean),
+            }
+            .to_string()
+            .into(),
+            fn_ptr: native_verify_challenge as *mut c_void,
+        },
+    ];
+    env.register_native_methods(&class, methods)
 }

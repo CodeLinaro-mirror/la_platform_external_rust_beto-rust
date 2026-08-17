@@ -26,6 +26,8 @@ public final class TrustToken implements AutoCloseable {
         System.loadLibrary("trust_token_jni");
     }
 
+    public final static String SYSTEM = "System";
+
     public TrustToken(TrustAnchor trustAnchor, byte[] encoded) {
         mHandle = native_init(trustAnchor.getHandle(), encoded);
     }
@@ -62,6 +64,14 @@ public final class TrustToken implements AutoCloseable {
         };
     }
 
+    public String getCallingPackageName() {
+        return native_get_calling_package_name(mHandle);
+    }
+
+    public boolean isCallingPackageSystem() {
+        return getCallingPackageName().equals(SYSTEM);
+    }
+
     public boolean verifyChallenge(byte[] challenge, byte[] remoteResponse) {
         return native_verify_challenge(mHandle, challenge, remoteResponse);
     }
@@ -77,6 +87,8 @@ public final class TrustToken implements AutoCloseable {
     private static native byte[] native_get_public_key(long handle);
 
     private static native int native_get_policy(long handle);
+
+    private static native String native_get_calling_package_name(long handle);
 
     private static native boolean native_verify_challenge(
             long handle, byte[] challenge, byte[] remoteResponse);

@@ -58,6 +58,10 @@ pub const LICENSE_CHECKER: LicenseChecker = LicenseChecker {
         "**/*.a",
         "**/cooperative_cleaner/lib/build/**",
         "**/nearby/unified_protocol/spec/**",
+        "**/*.pbxproj",
+        "**/*.xcscheme",
+        "**/*.entitlements",
+        "**/*.plist",
     ],
 };
 

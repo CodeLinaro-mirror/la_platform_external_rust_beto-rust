@@ -66,7 +66,7 @@ public final class TrustTokenKeyTests {
         byte[] response = key.signChallenge(wrappingKey, challenge);
         assertThat(response).isNotEmpty();
         assertTrue(key.verifyChallenge(challenge, response));
-        response[0] = (byte) 233;
+        response[0] ^= 1;
         assertFalse(key.verifyChallenge(challenge, response));
     }
 }

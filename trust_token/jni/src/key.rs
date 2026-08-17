@@ -14,6 +14,8 @@
 
 //! JNI bindings to create TrustToken keys in batch.
 
+use std::ffi::c_void;
+
 use coset::{iana, CborSerializable, CoseEncrypt0, CoseEncrypt0Builder, CoseKey, HeaderBuilder};
 use crypto_provider::{
     aead::{Aead, AeadInit},
@@ -24,14 +26,15 @@ use crypto_provider::{
 use crypto_provider_default::CryptoProviderImpl;
 use jni::{
     objects::{JByteArray, JClass, JList, JObject},
+    signature::{JavaType, Primitive, ReturnType, TypeSignature},
     sys::{jboolean, jint},
-    JNIEnv,
+    JNIEnv, NativeMethod,
 };
 use pourover::{
+    desc::ClassDesc,
     exception::{
         illegal_argument_exception, illegal_state_exception, try_throwable, ThrowableJniError,
     },
-    jni_method,
 };
 
 use trust_token::{generate_key, PrivateKey, PublicKey};
@@ -48,7 +51,6 @@ fn to_wrapping_key<'a>(
         .map_err(|e| illegal_argument_exception(format!("invalid wrapping key: {:?}", e)).into())
 }
 
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustTokenKey")]
 pub extern "system" fn native_batch_generate_and_wrap_keys<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass,
@@ -98,7 +100,6 @@ pub extern "system" fn native_batch_generate_and_wrap_keys<'local>(
     })
 }
 
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustTokenKey")]
 pub extern "system" fn native_sign_challenge<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass,
@@ -149,7 +150,6 @@ pub extern "system" fn native_sign_challenge<'local>(
     })
 }
 
-#[jni_method(package = "com.google.android.security.trusttoken", class = "TrustTokenKey")]
 pub extern "system" fn native_verify_challenge<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass,
@@ -172,4 +172,46 @@ pub extern "system" fn native_verify_challenge<'local>(
             })?;
         Ok(public_key.verify::<CryptoProviderImpl>(&challenge, &response).is_ok() as jboolean)
     })
+}
+
+pub(crate) fn register_native_methods(env: &mut JNIEnv) -> Result<(), jni::errors::Error> {
+    let class = ClassDesc::new("com/google/android/security/trusttoken/TrustTokenKey");
+    let methods: &[NativeMethod] = &[
+        NativeMethod {
+            name: "native_batch_generate_and_wrap_keys".into(),
+            sig: TypeSignature {
+                args: vec![
+                    JavaType::Array(Box::new(JavaType::Primitive(Primitive::Byte))),
+                    JavaType::Primitive(Primitive::Int),
+                    JavaType::Object(String::from("java/util/List")),
+                    JavaType::Object(String::from("java/util/List")),
+                ],
+                ret: ReturnType::Primitive(Primitive::Boolean),
+            }
+            .to_string()
+            .into(),
+            fn_ptr: native_batch_generate_and_wrap_keys as *mut c_void,
+        },
+        NativeMethod {
+            name: "native_sign_challenge".into(),
+            // TypeSignature doesn't support specify the element type of array in the return type.
+            sig: "([B[B[B[B)[B".into(),
+            fn_ptr: native_sign_challenge as *mut c_void,
+        },
+        NativeMethod {
+            name: "native_verify_challenge".into(),
+            sig: TypeSignature {
+                args: vec![
+                    JavaType::Array(Box::new(JavaType::Primitive(Primitive::Byte))),
+                    JavaType::Array(Box::new(JavaType::Primitive(Primitive::Byte))),
+                    JavaType::Array(Box::new(JavaType::Primitive(Primitive::Byte))),
+                ],
+                ret: ReturnType::Primitive(Primitive::Boolean),
+            }
+            .to_string()
+            .into(),
+            fn_ptr: native_verify_challenge as *mut c_void,
+        },
+    ];
+    env.register_native_methods(&class, methods)
 }
