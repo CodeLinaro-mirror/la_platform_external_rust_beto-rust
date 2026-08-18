@@ -56,4 +56,9 @@ java_library {
     name: "trust_token",
     srcs: ["jni/java/lib/src/main/**/*.java"],
     required: ["libtrust_token_jni"],
+    optimize: {
+        proguard_flags_files: [
+            "proguard.flags",
+        ],
+    },
 }
