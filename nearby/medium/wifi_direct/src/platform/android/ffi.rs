@@ -74,8 +74,14 @@ pub struct WifiDirectGroupCreateResultFfi {
     /// The IP address of the group owner.
     pub owner_ip_addr: String,
 
+    /// The scope ID of the network interface.
+    pub scope_id: u16,
+
     /// Token identifying the group that was created.
     pub group_token: u32,
+
+    /// The local device's technical name.
+    pub local_device_name: Option<String>,
 }
 
 /// Information about an existing Wi-Fi Direct group
@@ -90,6 +96,9 @@ pub struct WifiDirectGroupJoinRequestFfi {
 
     /// The frequency in MHz the group is operating on.
     pub frequency_mhz: u16,
+
+    /// The target device's advertised name.
+    pub target_device_name: Option<String>,
 }
 
 /// Network information retrieved on the client side.
@@ -98,8 +107,11 @@ pub struct WifiDirectClientNetworkInfoFfi {
     /// Interface on which the P2P group is operating.
     pub interface_name: String,
 
-    /// IPv4 address of the P2P network interface.
+    /// IPv6 address of the P2P network interface.
     pub interface_ip_addr: String,
+
+    /// The scope ID of the interface.
+    pub scope_id: u16,
 
     /// Token identifying the group that was joined.
     pub group_token: u32,

@@ -15,6 +15,7 @@
 //! Sqlite storage implementation tests.
 
 #![allow(clippy::unwrap_used, unexpected_cfgs)]
+#![cfg(feature = "sqlite")]
 
 use std::path::PathBuf;
 use storage::database_storage::sqlite::SqliteStorage;

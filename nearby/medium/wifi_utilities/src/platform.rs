@@ -27,9 +27,12 @@ cfg_if::cfg_if! {
     } else if #[cfg(target_os = "android")] {
         /// Android-related definitions.
         pub mod android;
+    } else if #[cfg(target_os = "windows")] {
+        /// Windows-related definitions.
+        pub mod windows;
     }
 }
 
-#[allow(dead_code, clippy::unwrap_used)]
+#[allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 #[cfg(test)]
 mod tests;

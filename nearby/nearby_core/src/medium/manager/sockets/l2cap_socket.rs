@@ -33,8 +33,8 @@ use tokio::sync::Mutex as AsyncMutex;
 pub struct L2capSocket {
     reader: MediumReader,
     writer: MediumWriter,
-    #[cfg_attr(not(any(test, feature = "test-util")), allow(dead_code))]
-    connection: Box<dyn L2capConnection>,
+    // L2CAP connection will be dropped and close the physical link when the socket is dropped.
+    _connection: Box<dyn L2capConnection>,
 }
 
 impl L2capSocket {
@@ -48,7 +48,7 @@ impl L2capSocket {
         Self {
             reader: MediumReader(Arc::new(AsyncMutex::new(Box::new(AsyncReader::new(reader))))),
             writer: MediumWriter(Arc::new(AsyncMutex::new(Box::new(AsyncWriter::new(writer))))),
-            connection,
+            _connection: connection,
         }
     }
 }

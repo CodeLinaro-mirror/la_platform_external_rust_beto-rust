@@ -30,8 +30,8 @@ package {
 filegroup {
     name: "core_analytics_proto_protos",
     srcs: [
-        "presence_client_log.proto",
-        "presence_enums.proto",
+        "beto_core_log.proto",
+        "unified_protocol_atoms.proto",
     ],
 }
 
@@ -53,10 +53,10 @@ genrule {
     ],
     out: [
         "generated.rs",
-        "presence_client_log.c.pb.rs",
-        "presence_client_log.pb.thunks.cc",
-        "presence_enums.c.pb.rs",
-        "presence_enums.pb.thunks.cc",
+        "beto_core_log.c.pb.rs",
+        "beto_core_log.pb.thunks.cc",
+        "unified_protocol_atoms.c.pb.rs",
+        "unified_protocol_atoms.pb.thunks.cc",
     ],
 }
 

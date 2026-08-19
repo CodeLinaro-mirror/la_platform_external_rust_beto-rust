@@ -22,6 +22,7 @@
 
 use async_trait::async_trait;
 use std::collections::HashMap;
+use std::sync::Arc;
 use thiserror::Error;
 
 /// A foreign interface for Wi-Fi utility operations, providing
@@ -34,7 +35,8 @@ pub trait WifiUtilitiesFfi: Send + Sync + 'static + std::fmt::Debug {
     fn is_wifi_enabled(&self) -> bool;
     /// Retrieves whether P2P is supported.
     async fn is_p2p_supported(&self) -> bool;
-    /// Retrieves whether Wi-Fi Aware is supported.
+    /// Retrieves whether Wi-Fi Aware is supported. According to the specification, this refers to
+    /// whether R4 is supported.
     async fn is_aware_supported(&self) -> bool;
     /// Retrieves the list of available frequencies for the specified Wi-Fi operation mode.
     fn get_available_frequencies(
@@ -43,6 +45,13 @@ pub trait WifiUtilitiesFfi: Send + Sync + 'static + std::fmt::Debug {
     ) -> Result<Vec<u32>, WifiUtilityErrorFfi>;
     /// Get the frequency of the currently connected Wi-Fi access point.
     fn get_connected_ap_frequency(&self) -> Result<Option<u32>, WifiUtilityErrorFfi>;
+    /// Get the SSID of the currently connected Wi-Fi access point, if any.
+    fn get_connected_ap_ssid(&self) -> Result<Option<String>, WifiUtilityErrorFfi>;
+    /// Subscribes to Wi-Fi infrastructure connection changes.
+    fn subscribe_wifi_infra_info(
+        &self,
+        listener: Arc<dyn WifiInfraInfoListenerFfi>,
+    ) -> Result<(), WifiUtilityErrorFfi>;
     /// Retrieves the frequencies found in the most recent Wi-Fi scan,
     /// represented as a map of <frequency, number of APs operating on that frequency>.
     /// Returns `WifiUtilityError::NotAvailable` if feature is not available.
@@ -71,4 +80,22 @@ pub enum WifiUtilityErrorFfi {
     /// Invalid argument was provided.
     #[error("Invalid argument was provided.")]
     InvalidArgument,
+}
+
+/// Wi-Fi infrastructure connection information FFI representation.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WifiInfraInfoFfi {
+    /// The SSID of the connected Wi-Fi access point.
+    pub ssid: String,
+    /// The frequency of the connected Wi-Fi access point in MHz.
+    pub connected_ap_frequency: u32,
+    /// The local IP address of the device on the Wi-Fi infrastructure as a string.
+    pub local_address: String,
+}
+
+/// A listener interface for Wi-Fi infrastructure connection changes.
+#[uniffi::export(with_foreign)]
+pub trait WifiInfraInfoListenerFfi: Send + Sync + 'static {
+    /// Called when the connected Wi-Fi infrastructure info changes.
+    fn on_wifi_infra_info_changed(&self, info: Option<WifiInfraInfoFfi>);
 }

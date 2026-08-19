@@ -27,12 +27,13 @@ use jni::sys::jlong;
 use jni::{JNIEnv, JavaVM};
 
 use ble::platform::android_jni::{
-    ffi_advertise_result, AdvertiseCallback as RustAdvertiseCallback,
-    FfiAdvertiseRequest, FfiAdvertiseResult, FfiScanRequest, FfiScanResult,
-    JniAdvertiseError, JniAdvertiseHandle, JniL2capServer, JniScanError, JniScanHandle,
-    L2capSocket, ScanCallback as RustScanCallback,
+    ffi_advertise_result, AdvertiseCallback as RustAdvertiseCallback, DiscoveryAdvertiseError,
+    DiscoveryAdvertiseHandle, FfiAdvertiseRequest, FfiAdvertiseResult, FfiScanHandle,
+    FfiScanRequest, FfiScanResult, L2capServer, L2capSocket, ScanCallback as RustScanCallback,
+    ScanError,
 };
 use protobuf::{Parse, Serialize};
+use std::io::{Read, Write};
 
 struct ScanCallback {
     java_vm: JavaVM,
@@ -45,7 +46,7 @@ impl ScanCallback {
     }
 }
 impl RustScanCallback for ScanCallback {
-    fn on_result(&self, result: Result<FfiScanResult, JniScanError>) {
+    fn on_result(&self, result: Result<FfiScanResult, ScanError>) {
         let scan_result = result.unwrap();
         let mut env = self.java_vm.get_env().unwrap();
         let byte_array =
@@ -69,14 +70,14 @@ impl AdvertiseCallback {
 }
 
 impl RustAdvertiseCallback for AdvertiseCallback {
-    fn on_result(&self, result: Result<(), JniAdvertiseError>) {
+    fn on_result(&self, result: Result<(), DiscoveryAdvertiseError>) {
         let mut env = self.java_vm.get_env().unwrap();
         let mut advertise_result = FfiAdvertiseResult::new();
         match result {
             Ok(()) => {
                 advertise_result.set_error_code(ffi_advertise_result::ErrorCode::AdvertiseOk);
             }
-            Err(JniAdvertiseError::AdvertiseFail(e)) => {
+            Err(DiscoveryAdvertiseError::AdvertiseFail(e)) => {
                 advertise_result.set_error_code(ffi_advertise_result::ErrorCode::from(e));
             }
             _ => {
@@ -129,7 +130,7 @@ pub unsafe extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfiTest_sto
     _ble_ffi_test: JObject,
     handle: jlong,
 ) {
-    let scan_handle = Box::from_raw(handle as *mut JniScanHandle);
+    let scan_handle = Box::from_raw(handle as *mut FfiScanHandle);
     ble::platform::android_jni::stop_scan(*scan_handle).unwrap();
 }
 
@@ -164,7 +165,7 @@ pub unsafe extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfiTest_sto
     _ble_ffi_test: JObject,
     handle: jlong,
 ) {
-    let advertise_handle = Box::from_raw(handle as *mut JniAdvertiseHandle);
+    let advertise_handle = Box::from_raw(handle as *mut DiscoveryAdvertiseHandle);
     ble::platform::android_jni::stop_advertise(*advertise_handle).unwrap();
 }
 
@@ -190,7 +191,7 @@ pub unsafe extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfiTest_sto
     _ble_ffi_test: JObject,
     handle: jlong,
 ) {
-    let l2cap_handle = Box::from_raw(handle as *mut JniL2capServer);
+    let l2cap_handle = Box::from_raw(handle as *mut L2capServer);
     ble::platform::android_jni::stop_l2cap_server(*l2cap_handle).unwrap();
 }
 
@@ -232,7 +233,7 @@ pub unsafe extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfiTest_get
     _ble_ffi_test: JObject<'a>,
     handle: jlong,
 ) -> JObject<'a> {
-    let server_handle = &*(handle as *const JniL2capServer);
+    let server_handle = &*(handle as *const L2capServer);
     env.new_local_ref(server_handle.server_socket.as_obj()).unwrap()
 }
 
@@ -258,7 +259,7 @@ pub unsafe extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfiTest_acc
     _ble_ffi_test: JObject,
     handle: jlong,
 ) -> jlong {
-    let server_handle = &*(handle as *const JniL2capServer);
+    let server_handle = &*(handle as *const L2capServer);
     let socket = server_handle.accept().expect("accept failed in test");
     Box::into_raw(Box::new(socket)) as jlong
 }
@@ -273,18 +274,13 @@ pub unsafe extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfiTest_L2c
     handle: jlong,
     data_buffer: JByteBuffer<'a>,
 ) -> jni::sys::jint {
-    let socket_handle = &*(handle as *const L2capSocket);
-    match socket_handle.read() {
-        Ok(data) => {
-            let buffer = env.get_direct_buffer_address(&data_buffer).unwrap();
-            let capacity = env.get_direct_buffer_capacity(&data_buffer).unwrap();
-            let len = std::cmp::min(data.len(), capacity);
-            unsafe {
-                std::ptr::copy_nonoverlapping(data.as_ptr(), buffer, len);
-            }
-            len as jni::sys::jint
-        }
-        Err(ble::platform::android_jni::L2capError::L2capEoF) => -1,
+    let socket_handle = unsafe { &mut *(handle as *mut L2capSocket) };
+    let buffer = env.get_direct_buffer_address(&data_buffer).unwrap();
+    let capacity = env.get_direct_buffer_capacity(&data_buffer).unwrap();
+    let slice = unsafe { std::slice::from_raw_parts_mut(buffer, capacity) };
+    match socket_handle.read(slice) {
+        Ok(0) => -1, // EOF is returned as Ok(0) in std::io::Read
+        Ok(read_bytes) => read_bytes as jni::sys::jint,
         Err(_) => -2,
     }
 }
@@ -299,9 +295,9 @@ pub unsafe extern "system" fn Java_com_goog_android_nearby_bleffi_BleFfiTest_wri
     handle: jlong,
     data: JByteArray,
 ) {
-    let socket_handle = &*(handle as *const L2capSocket);
+    let socket_handle = unsafe { &mut *(handle as *mut L2capSocket) };
     let data_bytes = env.convert_byte_array(data).unwrap();
-    socket_handle.write(&data_bytes).expect("write failed in test");
+    socket_handle.write_all(&data_bytes).expect("write failed in test");
 }
 
 /// close a socket in the test.

@@ -56,10 +56,10 @@ class BleFfi {
   interface BleInterface {
 
     // Defines how a BLE scan can be started.
-    Object startScan(byte[] request, long callback);
+    ScanHandleInterface startScan(byte[] request, long callback);
 
     // Defines how a BLE advertisement can be started.
-    Object startAdvertise(byte[] request, long callback);
+    AdvertiseHandleInterface startAdvertise(byte[] request, long callback);
   }
 
   // Define the Bluetooth socket interface to read from and write to data to the remote peer.
@@ -75,6 +75,10 @@ class BleFfi {
     int read(ByteBuffer dataBuffer);
 
     boolean write(byte[] data);
+
+    // Flushes the written data to the remote peer.
+    // Returns false when operation fails.
+    boolean flush();
   }
 
   // Defines how a BLE L2CAP server to accept a connection and stop the server.
@@ -82,6 +86,8 @@ class BleFfi {
   public interface BluetoothServerSocketInterface {
     // =========== FFI functions called by Rust =================//
     BluetoothSocketInterface accept();
+
+    int getPsm();
 
     void close();
   }
@@ -116,28 +122,20 @@ class BleFfi {
   native void onAdvertiseResult(byte[] result, long callback);
 
   // =========== FFI functions called by Rust =================//
-  // NOTE: These methods explicitly return java.lang.Object polymorphically instead of specific
-  // Handle interfaces (ScanHandleInterface / AdvertiseHandleInterface).
-  // This is critical to bypass Android ART Mainline ClassLoader visibility boundaries. When native
-  // OS worker threads attached to the JVM via JNI execute call_method(), Android assigns them the base
-  // System ClassLoader context. If the method descriptor signature string encodes custom APEX types
-  // unknown to the base system path, method ID lookups throw NoClassDefFoundError crashes.
-  // Returning Object allows safe method resolution while preserving underlying handle lifecycles.
-
   // Called by Rust to start a BLE scan.
   @Keep
-  public synchronized Object startScan(byte[] request, long callback) {
+  public synchronized ScanHandleInterface startScan(byte[] request, long callback) {
     return mBle.startScan(request, callback);
   }
 
   // Called by Rust to start a BLE advertisement.
   @Keep
-  public synchronized Object startAdvertise(byte[] request, long callback) {
+  public synchronized AdvertiseHandleInterface startAdvertise(byte[] request, long callback) {
     return mBle.startAdvertise(request, callback);
   }
 
-  // called by Rust to start a L2CAP server.
   @Keep
+  // called by Rust to start a L2CAP server.
   public synchronized BluetoothServerSocketInterface startL2capServer() {
     return mL2capServer.startL2capServer();
   }
@@ -147,7 +145,7 @@ class BleFfi {
     return mL2capClient.createL2capClientSocket(macAddress, psm);
   }
 
-  private final BleInterface mBle;
-  private final L2capServerInterface mL2capServer;
-  private final L2capClientInterface mL2capClient;
+  final BleInterface mBle;
+  final L2capServerInterface mL2capServer;
+  final L2capClientInterface mL2capClient;
 }

@@ -29,7 +29,11 @@ rust_library(
         "//third_party/rust/async_trait/v0_1:async_trait",
     ],
     deps = [
+        "//third_party/beto_core/nearby/unified_protocol/ssh_filter",
         "//third_party/beto_core/nearby/unified_protocol/up_adv",
+        "//third_party/rust/crossbeam/v0_8:crossbeam",
+        "//third_party/rust/libc/v0_2:libc",
+        "//third_party/rust/log/v0_4:log",
         "//third_party/rust/tokio/v1:tokio",
         "//third_party/rust/uuid/v1:uuid",
     ],

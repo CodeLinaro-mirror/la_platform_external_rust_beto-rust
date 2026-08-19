@@ -29,6 +29,8 @@ java_library {
     srcs: ["**/*.java"],
     static_libs: [
         "nearby_ble_ffi_java",
+        "nearby_wifidirect_ffi_java",
+        "nearby_wifiutilities_ffi_java",
     ],
     libs: [
         "androidx.annotation_annotation",

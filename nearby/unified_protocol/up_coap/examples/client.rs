@@ -22,8 +22,6 @@
 use futures::future::join_all;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::net::UdpSocket;
-use tokio::runtime::Handle;
 use up_coap::*;
 
 const CLIENTS_FOR_DYNAMICALLY_CREATED_TRANSPORTS: usize = 2;
@@ -36,39 +34,27 @@ pub const SEND_BYTE_LENGTH: usize = 1024 * 1024;
 
 #[tokio::main]
 async fn main() {
-    println!("create a client sending requests from 127.0.0.1:8888 to 127.0.0.1:9999 (a statically created server transport)");
-    create_a_client_for_statically_created_transport().await;
-    create_clients_for_dynamically_created_transports().await;
+    let _ = env_logger::try_init();
+    // This is a client/server setup and the client is cloned to create multiple client tasks.
+    println!("create a client sending requests from 127.0.0.1:8888 to 127.0.0.1:9999");
+    create_a_udp_client_and_run("127.0.0.1:8888", "127.0.0.1:9999").await;
+    println!("create a TCP client sending requests to 127.0.0.1:5684");
+    create_a_tcp_client_and_run("127.0.0.1:5684").await;
     println!("done.");
 }
 
-async fn create_clients_for_dynamically_created_transports() {
-    let mut handles = vec![];
-    for _i in 0..CLIENTS_FOR_DYNAMICALLY_CREATED_TRANSPORTS {
-        println!("create a client sending requests to server (the transport at server is dynamically created).");
-        let handle = tokio::spawn(async { create_a_client_and_run("127.0.0.1:5683").await });
-        handles.push(handle);
-    }
-    let _ = join_all(handles).await;
-}
-
-/// Creates a new CoAP UDP client
+/// Creates a CoAP UDP client
 pub async fn new_udp_client_with_transport(
     local: &str,
     peer: &str,
 ) -> std::io::Result<Box<dyn CoapClient>> {
-    let socket = UdpSocket::bind(local).await.unwrap();
+    let socket = tokio::net::UdpSocket::bind(local).await.unwrap();
     let peer_addr = Some(peer.parse::<SocketAddr>().unwrap());
-    let transport = UdpClientTransport { socket, peer_addr };
-    new_client(Box::new(transport), Role::UdpClient, AuthMode::Unauthenticated)
-        .await
-        .map_err(std::io::Error::other)
+    let transport = UdpTransport::new(socket, peer_addr);
+    new_client(Box::new(transport), AuthMode::Unauthenticated).await.map_err(std::io::Error::other)
 }
 
-async fn create_a_client_and_run(ip_port: &str) {
-    let server_addr = ip_port.parse::<SocketAddr>().unwrap();
-    let client = Arc::new(new_udp_client(server_addr, AuthMode::Unauthenticated).await.unwrap());
-
+async fn run_client_logic(client: Arc<dyn CoapClient>) {
     let c = client.clone();
     let mut handles = vec![];
 
@@ -92,13 +78,13 @@ async fn create_a_client_and_run(ip_port: &str) {
             let request = CoapRequest::new(CoapCode::Get, "uri/path", payload);
             let response = client_clone.send_request(request).await.unwrap();
             assert_eq!(response.code(), CoapResponseCode::Success);
-            //The server sends back a response with the same payload in the request.
-            //Verify the data sent back from server side is the same as we sent.
+            // The server sends back a response with the same payload in the request.
+            // Verify the data sent back from server side is the same as we sent.
             let v = vec![SEND_BYTE_PATTERN; SEND_BYTE_LENGTH];
             assert_eq!(response.payload(), Some(v.as_slice()));
             println!(
                 "response payload ({} bytes) received correctly.",
-                response.payload.unwrap().len()
+                response.payload.as_ref().unwrap().len()
             );
         });
 
@@ -112,57 +98,37 @@ async fn create_a_client_and_run(ip_port: &str) {
     let _ = join_all(handles).await;
 }
 
-async fn create_a_client_for_statically_created_transport() {
-    let client =
-        Arc::new(new_udp_client_with_transport("127.0.0.1:8888", "127.0.0.1:9999").await.unwrap());
-    let client_clone = client.clone();
+async fn create_a_udp_client_and_run(local: &str, peer: &str) {
+    let client: Arc<dyn CoapClient> =
+        new_udp_client_with_transport(local, peer).await.unwrap().into();
+    run_client_logic(client).await;
+}
+
+async fn create_a_tcp_client_and_run(ip_port: &str) {
+    let stream = tokio::net::TcpStream::connect(ip_port).await.unwrap();
+    let peer_addr = stream.peer_addr().ok();
+    let (reader, writer) = stream.into_split();
+    let reader: Box<dyn tokio::io::AsyncRead + Unpin + Send> = Box::new(reader);
+    let reader = Arc::new(tokio::sync::Mutex::new(reader));
+    let writer: Box<dyn tokio::io::AsyncWrite + Unpin + Send> = Box::new(writer);
+    let writer = Arc::new(tokio::sync::Mutex::new(writer));
+    let transport = Box::new(StreamTransport::new(reader, writer, peer_addr));
+    let client: Arc<dyn CoapClient> =
+        Arc::from(new_client(transport, AuthMode::Unauthenticated).await.unwrap());
+
     let mut handles = vec![];
-
-    //listen to events
-    let handle = tokio::spawn(async move {
-        loop {
-            println!("waiting for control message.");
-            if let Some(CoapClientEvent::OnControlMessage(message)) =
-                client_clone.next_event().await
-            {
-                let msg = String::from_utf8(message).unwrap();
-                println!("CoapClientEvent::OnControlMessage - {msg:?}");
-                assert_eq!(CONTROL_MESSAGE, &msg);
-                println!("received echoed control message successfully.");
-                break;
-            }
-        }
-    });
-    handles.push(handle);
-
-    //send concurrent requests
-    for _i in 0..NUMBER_OF_CONCURRENT_REQUESTS {
+    for _ in 0..NUMBER_OF_CONCURRENT_REQUESTS {
         let client_clone = client.clone();
         let payload = Some(vec![SEND_BYTE_PATTERN; SEND_BYTE_LENGTH]);
         let handle = tokio::spawn(async move {
             let request = CoapRequest::new(CoapCode::Get, "uri/path", payload);
             let response = client_clone.send_request(request).await.unwrap();
             assert_eq!(response.code(), CoapResponseCode::Success);
-            //The server send back a response with the same payload in the request.
-            //Verify the data sent back from server side is the same as we sent.
             let v = vec![SEND_BYTE_PATTERN; SEND_BYTE_LENGTH];
             assert_eq!(response.payload(), Some(v.as_slice()));
-            println!(
-                "response payload ({} bytes) received correctly.",
-                response.payload.unwrap().len()
-            );
+            println!("TCP response payload received correctly.");
         });
         handles.push(handle);
     }
-    println!("sending control message");
-    for _i in 0..NUMBER_OF_CONTROL_MESSAGES {
-        if client.send_control_message(CONTROL_MESSAGE.as_bytes()).await.is_err() {
-            println!("error sending control message");
-        }
-    }
-    let metrics = Handle::current().metrics();
-    println!("Number of alive tasks: {}", metrics.num_alive_tasks());
     let _ = join_all(handles).await;
-    println!("Number of alive tasks: {}", metrics.num_alive_tasks());
-    println!("done waiting");
 }

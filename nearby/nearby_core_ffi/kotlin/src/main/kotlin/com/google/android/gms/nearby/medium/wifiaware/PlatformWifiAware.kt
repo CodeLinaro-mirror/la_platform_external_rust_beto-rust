@@ -15,16 +15,33 @@
 
 package com.google.android.gms.nearby.medium.wifiaware
 
-data class WifiAwareConfig(
-  val serviceId: String,
+data class WifiAwarePairingConfig(
+  val isPairingEnabled: Boolean,
+  val isPairingMatchFilterSupported: Boolean,
+  val peerDeviceAlias: String?,
+)
+
+data class WifiAwarePublishConfig(
   val serviceName: String,
   val serviceInfo: ByteArray,
+  val port: Int? = null,
+  val password: String? = null,
+  val pairingConfig: WifiAwarePairingConfig? = null,
+)
+
+data class WifiAwareSubscribeConfig(
+  val serviceName: String,
+  val serviceInfo: ByteArray? = null,
+  val password: String? = null,
+)
+
+data class WifiAwareConnectionConfig(
   val password: String?,
   val port: Int,
+  val pairingConfig: WifiAwarePairingConfig? = null,
 )
 
 data class WifiAwarePeer(
-  val serviceId: String,
   val serviceInfo: ByteArray,
   val port: Int,
   val discoverySessionId: Long,
@@ -37,36 +54,37 @@ data class WifiAwareNetworkInfo(
   val peerIpAddress: String,
   val interfaceName: String,
   val interfaceIndex: Int,
+  val port: Int,
 )
 
 /** Platform-specific interface for Wi-Fi Aware (NAN) operations. */
 interface PlatformWifiAware {
   /** Starts publishing a service for discovery. */
-  suspend fun startPublishing(config: WifiAwareConfig)
+  suspend fun startPublishing(config: WifiAwarePublishConfig)
 
   /** Stops publishing the service. */
-  suspend fun stopPublishing()
+  suspend fun stopPublishing(serviceName: String)
 
-  /** Prepares to accept an incoming data path connection. */
-  suspend fun startAcceptingConnections(config: WifiAwareConfig): WifiAwareNetworkInfo
+  /** Continuously emits incoming connection requests from peers (yields peerHandleId). */
+  fun incomingConnections(): kotlinx.coroutines.flow.Flow<Long>
 
-  /** Establishes the NAN Data Path (NDP) with a peer. */
-  suspend fun establishNanDataPath(config: WifiAwareConfig): WifiAwareNetworkInfo
+  /** Establishes the NAN Data Path (NDP) with a specific peer. */
+  suspend fun establishNanDataPath(peerHandleId: Long): WifiAwareNetworkInfo
 
-  /** Stops accepting data path connections. */
-  suspend fun stopAcceptingConnections()
-
-  /** Starts subscribing to a service. */
-  suspend fun startSubscribing(config: WifiAwareConfig): WifiAwarePeer
+  /** Starts subscribing to a service and continuously emits discovered peers over time. */
+  fun discoverPeers(config: WifiAwareSubscribeConfig): kotlinx.coroutines.flow.Flow<WifiAwarePeer>
 
   /** Stops subscribing to the service. */
-  suspend fun stopSubscribing()
+  suspend fun stopSubscribing(serviceName: String)
 
   /** Initiates a NAN Data Path connection to a discovered peer. */
-  suspend fun initiateConnection(peer: WifiAwarePeer, config: WifiAwareConfig): WifiAwareNetworkInfo
+  suspend fun initiateConnection(
+    peer: WifiAwarePeer,
+    config: WifiAwareConnectionConfig,
+  ): WifiAwareNetworkInfo
 
-  /** Stops the active data path connection. */
-  suspend fun stopConnection()
+  /** Disconnects a specific active connection without affecting others. */
+  suspend fun disconnectPeer(peerHandleId: Long)
 
   /** Shuts down the Wi-Fi Aware medium and cleans up all sessions. */
   suspend fun shutdown()

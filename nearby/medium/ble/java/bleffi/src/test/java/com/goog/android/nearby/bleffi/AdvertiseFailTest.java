@@ -27,12 +27,11 @@ package com.goog.android.nearby.bleffi;
 import static android.os.Looper.getMainLooper;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
-import android.bluetooth.le.AdvertiseCallback;
+import android.bluetooth.le.AdvertisingSetCallback;
 import android.bluetooth.le.BluetoothLeAdvertiser;
 import android.content.Context;
 import androidx.test.core.app.ApplicationProvider;
@@ -56,8 +55,7 @@ public class AdvertiseFailTest {
     BluetoothLeAdvertiser advertiser = adapter.getBluetoothLeAdvertiser();
     ShadowBluetoothLeAdvertiser shadow = Shadow.extract(advertiser);
 
-    assertTrue(BleTest.initOnce(context));
-    BleTest bleTest = BleTest.create();
+    BleTest bleTest = BleTest.create(context);
 
     FfiAdvertiseRequest request =
         FfiAdvertiseRequest.newBuilder()
@@ -68,9 +66,9 @@ public class AdvertiseFailTest {
 
     shadowOf(getMainLooper()).idle();
 
-    AdvertiseCallback callback = shadow.getCallbacks().iterator().next();
-    int errorCode = AdvertiseCallback.ADVERTISE_FAILED_DATA_TOO_LARGE;
-    callback.onStartFailure(errorCode);
+    AdvertisingSetCallback callback = shadow.getCallbacks().iterator().next();
+    int errorCode = AdvertisingSetCallback.ADVERTISE_FAILED_DATA_TOO_LARGE;
+    callback.onAdvertisingSetStarted(null, 0, errorCode);
 
     shadowOf(getMainLooper()).idle();
     assertFalse(bleTest.isAdvertiseSucceeded());

@@ -38,7 +38,6 @@ import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
-import android.os.ParcelUuid
 import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresPermission
 import java.util.concurrent.ConcurrentHashMap
@@ -69,19 +68,8 @@ class AndroidBle(private val context: Context) : PlatformBle {
     val scanCallback =
       object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-          val scanRecord = result.scanRecord ?: return
-          val serviceUuids = scanRecord.serviceUuids ?: emptyList<ParcelUuid>()
-          callback.onScanResult(
-            callbackType,
-            PlatformScanResult(
-              result.device.address,
-              scanRecord.serviceData ?: emptyMap(),
-              scanRecord.deviceName,
-              serviceUuids,
-              result.txPower.toShort(),
-              result.rssi.toShort(),
-            ),
-          )
+          val platformResult = convertScanResult(result, filters)
+          callback.onScanResult(callbackType, platformResult)
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -91,6 +79,76 @@ class AndroidBle(private val context: Context) : PlatformBle {
 
     scanCallbacks[callback] = scanCallback
     bleScanner.startScan(filters, settings, scanCallback)
+  }
+
+  private fun convertScanResult(
+    scanResult: ScanResult,
+    filters: List<ScanFilter>,
+  ): PlatformScanResult {
+    val scanRecord = scanResult.scanRecord
+    val txPower =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && scanResult.txPower != 127) {
+        scanResult.txPower
+      } else if (scanRecord != null && scanRecord.txPowerLevel != Int.MIN_VALUE) {
+        scanRecord.txPowerLevel
+      } else {
+        0
+      }
+
+    if (scanRecord == null) {
+      return PlatformScanResult(
+        bleAddress = scanResult.device.address,
+        data = byteArrayOf(),
+        dataType = PlatformScanDataType.SERVICE_DATA,
+        txPowerLevel = txPower,
+        rssi = scanResult.rssi,
+      )
+    }
+
+    var matchedServiceData: ByteArray? = null
+    for (filter in filters) {
+      val filterUuid = filter.serviceUuid ?: filter.serviceDataUuid
+      if (filterUuid != null) {
+        val serviceData = scanRecord.getServiceData(filterUuid)
+        if (serviceData != null) {
+          matchedServiceData = serviceData
+          break
+        }
+      }
+    }
+
+    if (matchedServiceData == null && scanRecord.serviceData.isNotEmpty()) {
+      matchedServiceData = scanRecord.serviceData.values.firstOrNull()
+    }
+
+    if (matchedServiceData != null) {
+      return PlatformScanResult(
+        bleAddress = scanResult.device.address,
+        data = matchedServiceData,
+        dataType = PlatformScanDataType.SERVICE_DATA,
+        txPowerLevel = txPower,
+        rssi = scanResult.rssi,
+      )
+    }
+
+    val deviceNameBytes = scanRecord.deviceName?.toByteArray()
+    if (deviceNameBytes != null) {
+      return PlatformScanResult(
+        bleAddress = scanResult.device.address,
+        data = deviceNameBytes,
+        dataType = PlatformScanDataType.DEVICE_NAME,
+        txPowerLevel = txPower,
+        rssi = scanResult.rssi,
+      )
+    }
+
+    return PlatformScanResult(
+      bleAddress = scanResult.device.address,
+      data = byteArrayOf(),
+      dataType = PlatformScanDataType.SERVICE_DATA,
+      txPowerLevel = txPower,
+      rssi = scanResult.rssi,
+    )
   }
 
   @RequiresApi(Build.VERSION_CODES.O)
@@ -115,11 +173,15 @@ class AndroidBle(private val context: Context) : PlatformBle {
     val advertisingSetCallback =
       object : AdvertisingSetCallback() {
         override fun onAdvertisingSetStarted(
-          advertisingSet: AdvertisingSet,
+          advertisingSet: AdvertisingSet?,
           txPower: Int,
           status: Int,
         ) {
-          callback.onAdvertisingSetStarted(AndroidAdvertisingSet(advertisingSet), txPower, status)
+          callback.onAdvertisingSetStarted(
+            advertisingSet?.let { AndroidAdvertisingSet(it) },
+            txPower,
+            status,
+          )
         }
 
         override fun onAdvertisingSetStopped(advertisingSet: AdvertisingSet) {

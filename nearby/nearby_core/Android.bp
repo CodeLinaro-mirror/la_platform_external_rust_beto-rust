@@ -39,7 +39,6 @@ rust_library_rlib {
     srcs: ["src/lib.rs"],
     features: [
         "std",
-        "session_v1",
         "boringssl",
         "soong",
     ],
@@ -68,6 +67,7 @@ rust_library_rlib {
         "libkeystore_nearby",
         "liblog_rust",
         "libmdns",
+        "libnearby_nfc",
         "libnom",
         "libnum_enum",
         "libprotobuf_google",
@@ -78,6 +78,7 @@ rust_library_rlib {
         "libtokio",
         "libtokio_util",
         "libunified_protocol_common",
+        "libup_adv",
         "libup_wire_proto",
         "libuuid",
         "libwifi_aware",

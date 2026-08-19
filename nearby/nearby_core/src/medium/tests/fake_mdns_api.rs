@@ -115,6 +115,7 @@ impl FakeMdnsApi {
 
 pub(crate) struct FakeMdnsDiscoveryHandle {
     event_receiver: Option<UnboundedReceiver<MdnsDiscoveryEvent>>,
+    close_tx: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 #[async_trait]
@@ -123,15 +124,39 @@ impl MdnsDiscoveryHandle for FakeMdnsDiscoveryHandle {
         self.event_receiver.take().ok_or(MdnsDiscoveryError::ShouldBeCalledOnlyOnce)
     }
 
-    async fn stop_discovery(self: Box<Self>) -> Result<(), MdnsDiscoveryError> {
+    async fn stop_discovery(mut self: Box<Self>) -> Result<(), MdnsDiscoveryError> {
+        if let Some(close_tx) = self.close_tx.take() {
+            let _ = close_tx.send(());
+        }
         Ok(())
     }
 }
 
 impl FakeMdnsDiscoveryHandle {
-    pub(crate) fn new() -> (Self, UnboundedSender<MdnsDiscoveryEvent>) {
-        let (event_sender, event_receiver) = unbounded_channel();
-        (Self { event_receiver: Some(event_receiver) }, event_sender)
+    pub(crate) fn new(mut test_rx: UnboundedReceiver<MdnsDiscoveryEvent>) -> Self {
+        let (event_tx, event_rx) = unbounded_channel();
+        let (close_tx, mut close_rx) = tokio::sync::oneshot::channel::<()>();
+
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = &mut close_rx => {
+                        break;
+                    }
+                    event = test_rx.recv() => {
+                        if let Some(event) = event {
+                            if event_tx.send(event).is_err() {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        Self { event_receiver: Some(event_rx), close_tx: Some(close_tx) }
     }
 }
 

@@ -31,7 +31,6 @@ import androidx.annotation.Keep;
 import androidx.annotation.RequiresPermission;
 import com.goog.android.nearby.bleffi.BleFfi.BluetoothSocketInterface;
 import com.goog.android.nearby.bleffi.BleFfi.L2capClientInterface;
-import com.goog.android.nearby.bleffi.L2capServer.BluetoothSocketImpl;
 import java.io.IOException;
 
 /** Implementation of {@link L2capClientInterface} to bridge with Android Bluetooth API. */
@@ -39,16 +38,20 @@ import java.io.IOException;
 public class L2capClient implements L2capClientInterface {
   private static final String TAG = "L2capClient";
 
-  public L2capClient(BluetoothAdapter adapter) {
+  void update(BluetoothAdapter adapter) {
     this.mAdapter = adapter;
   }
+
+  private BluetoothAdapter mAdapter;
 
   @Keep
   @Override
   @RequiresPermission(permission.BLUETOOTH_CONNECT)
   public BluetoothSocketInterface createL2capClientSocket(String macAddress, int psm) {
     try {
+      Log.i(TAG, "[L2CAP-DBG] createL2capClientSocket: MAC = " + macAddress + ", PSM = " + psm);
       BluetoothSocket socket = mAdapter.getRemoteDevice(macAddress).createInsecureL2capChannel(psm);
+      Log.i(TAG, "[L2CAP-DBG] createL2capClientSocket: successfully created socket!");
       return new BluetoothSocketImpl(socket);
     } catch (IllegalArgumentException e) {
       Log.e(TAG, "Invalid MAC address: " + macAddress, e);
@@ -58,6 +61,4 @@ public class L2capClient implements L2capClientInterface {
       return null;
     }
   }
-
-  private final BluetoothAdapter mAdapter;
 }

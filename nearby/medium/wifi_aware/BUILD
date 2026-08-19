@@ -84,6 +84,44 @@ rust_test(
     ],
 )
 
+rust_library(
+    name = "wifi_aware_test_utils",
+    testonly = True,
+    srcs = [
+        "src/lib.rs",
+        "src/platform.rs",
+        "src/virtual_aware.rs",
+        "src/virtual_aware/device.rs",
+        "src/virtual_aware/environment.rs",
+    ] + select({
+        "//third_party/bazel_platforms/os:android": [
+            "src/platform/android.rs",
+            "src/platform/android/ffi.rs",
+        ],
+        "//conditions:default": [],
+    }),
+    compile_data = [
+        "Cargo.toml",
+    ],
+    crate_features = [
+        "std",
+        "blaze",
+        "test-utils",
+    ],
+    proc_macro_deps = [
+        "//third_party/rust/async_trait/v0_1:async_trait",
+    ],
+    deps = [
+        "//third_party/beto_core/nearby/nearby_core_ffi:uniffi",
+        "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
+        "//third_party/beto_core/nearby/unified_protocol/common/virtual_network:unified_protocol_common_virtual_network",
+        "//third_party/rust/log/v0_4:log",
+        "//third_party/rust/thiserror/v2:thiserror",
+        "//third_party/rust/tokio/v1:tokio",
+        "//third_party/rust/tokio_util/v0_7:tokio_util",
+    ],
+)
+
 check_dependencies(
     name = "wifi_aware_dependencies_test",
     of = [":wifi_aware"],

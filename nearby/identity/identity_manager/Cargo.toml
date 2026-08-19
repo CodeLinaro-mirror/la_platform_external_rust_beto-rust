@@ -6,10 +6,12 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+xxhash-rust.workspace = true
 thiserror.workspace = true
 async-trait = "0.1.77"
 crypto_provider = { path = "../../crypto/crypto_provider", features = ["raw_private_key_permit", "std"] }
 up_adv = { workspace = true, features = ["std"] }
+ssh_filter.workspace = true
 np_hkdf.workspace = true
 device_info.workspace = true
 serde_json = { workspace = true, features = ["std"] }
@@ -20,13 +22,16 @@ tokio = { workspace = true, features = ["full"] }
 storage.workspace = true
 identity_provider = { workspace = true }
 unified_protocol_common.workspace = true
+url.workspace = true
 
 # Dependencies behind `encrypted_identity` feature.
-credential_proto = { workspace = true, optional = true }
-chrono = { workspace = true, optional = true }
-ldt_np_adv = { workspace = true, optional = true }
-arc-swap = { version = "1.7.1", optional = true }
-futures = { workspace = true, optional = true }
+credential_proto = { workspace = true }
+chrono = { workspace = true }
+ldt_np_adv = { workspace = true }
+arc-swap = { version = "1.7.1" }
+futures = { workspace = true }
+keystore = { workspace = true }
+
 
 [dev-dependencies]
 rstest = "0.25.0"
@@ -38,24 +43,18 @@ ldt_np_adv = { workspace = true }
 tempfile = "3.10.1"
 storage = { workspace = true, features = ["test-fake"] }
 hex-literal.workspace = true
+identity_provider = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true
 
 [features]
 default = []
-blaze = []
 # This feature is an internal implementation detail.
 # It is used to enable code that handles raw private keys, which is a sensitive operation.
 # It should not be enabled directly by consumers of this crate.
 raw_private_key_permit = []
-test-utils = []
-test-fake = []
-encrypted_identity = [
-    "credential_proto",
-    "chrono",
-    "ldt_np_adv",
-    "arc-swap",
-    "futures",
-    "raw_private_key_permit"
-]
+test-utils = ["identity_provider/test-utils"]
+test-fake = ["storage/test-fake"]
+sqlite = ["storage/sqlite"]
+

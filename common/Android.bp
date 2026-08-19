@@ -72,6 +72,9 @@ rust_library_rlib {
     name: "libstorage_beto",
     crate_name: "storage",
     defaults: ["beto_rust_defaults"],
+    features: [
+        "sqlite",
+    ],
     host_supported: false,
     apex_available: [
         "com.android.bettertogether",
@@ -102,12 +105,14 @@ rust_library_rlib {
     ],
     min_sdk_version: "apex_inherit",
     srcs: ["device_info/src/lib.rs"],
+    cfgs: ["soong"],
     rustlibs: [
         "libcfg_if",
         "liblazy_static",
         "liblog_rust",
         "libthiserror",
         "libtokio",
+        "librustutils",
     ],
     proc_macros: ["libasync_trait"],
 }

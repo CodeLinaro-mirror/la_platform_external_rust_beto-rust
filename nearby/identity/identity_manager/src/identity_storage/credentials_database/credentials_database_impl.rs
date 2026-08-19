@@ -20,8 +20,10 @@
 //
 //
 
-use super::{CredentialsDatabase, CREDENTIALS_FILE_PATH};
-use credential_proto::proto::{ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook};
+use super::{CredentialsDatabase, SavedDevicesDatabase, CREDENTIALS_FILE_PATH};
+use credential_proto::proto::{
+    ConsumedSaltsBook, LocalCredentialBook, RemoteCredentialBook, SavedDeviceRecordBook,
+};
 use protobuf::Parse;
 use protobuf::Serialize;
 use storage::{DatabaseStorage, StorageError};
@@ -30,9 +32,37 @@ use unified_protocol_common::ProviderName;
 const SELF_CREDENTIALS_PREFIX: &str = "local_credentials/";
 const PEER_CREDENTIALS_PREFIX: &str = "remote_credentials/";
 const CONSUMED_SALTS_PREFIX: &str = "consumed_salts/";
+const SAVED_DEVICE_RECORDS_KEY: &str = "saved_device_records";
 
 pub(crate) struct CredentialsDatabaseImpl<S: DatabaseStorage> {
     database: S,
+}
+
+impl<S: DatabaseStorage> SavedDevicesDatabase for CredentialsDatabaseImpl<S> {
+    fn insert_saved_device_records(
+        &self,
+        saved_device_records: SavedDeviceRecordBook,
+    ) -> Result<(), StorageError> {
+        let bytes =
+            saved_device_records.serialize().map_err(|_| StorageError::SerializationFailure)?;
+        self.database.insert(SAVED_DEVICE_RECORDS_KEY, bytes)?;
+        Ok(())
+    }
+
+    fn get_saved_device_records(&self) -> Result<SavedDeviceRecordBook, StorageError> {
+        if let Some(bytes) = self.database.get(SAVED_DEVICE_RECORDS_KEY)? {
+            let book = SavedDeviceRecordBook::parse(&bytes[..])
+                .map_err(|_| StorageError::SerializationFailure)?;
+            Ok(book)
+        } else {
+            Ok(SavedDeviceRecordBook::new())
+        }
+    }
+
+    fn delete_all_records(&self) -> Result<(), StorageError> {
+        let _ = self.database.remove(SAVED_DEVICE_RECORDS_KEY)?;
+        Ok(())
+    }
 }
 
 impl<S: DatabaseStorage> CredentialsDatabase for CredentialsDatabaseImpl<S> {
@@ -44,7 +74,7 @@ impl<S: DatabaseStorage> CredentialsDatabase for CredentialsDatabaseImpl<S> {
         let root_key = format!("{}{}", SELF_CREDENTIALS_PREFIX, provider_name.0);
         let credentials_bytes =
             local_credentials.serialize().map_err(|_| StorageError::SerializationFailure)?;
-        let _ = self.database.insert(root_key.as_str(), credentials_bytes);
+        self.database.insert(root_key.as_str(), credentials_bytes)?;
         Ok(())
     }
 
@@ -56,7 +86,7 @@ impl<S: DatabaseStorage> CredentialsDatabase for CredentialsDatabaseImpl<S> {
         let root_key = format!("{}{}", PEER_CREDENTIALS_PREFIX, provider_name.0);
         let credentials_bytes =
             remote_credentials.serialize().map_err(|_| StorageError::SerializationFailure)?;
-        let _ = self.database.insert(root_key.as_str(), credentials_bytes);
+        self.database.insert(root_key.as_str(), credentials_bytes)?;
         Ok(())
     }
 
@@ -68,7 +98,7 @@ impl<S: DatabaseStorage> CredentialsDatabase for CredentialsDatabaseImpl<S> {
         let root_key = format!("{}{}", CONSUMED_SALTS_PREFIX, provider_name.0);
         let consumed_salts_bytes =
             consumed_salts.serialize().map_err(|_| StorageError::SerializationFailure)?;
-        let _ = self.database.insert(root_key.as_str(), consumed_salts_bytes);
+        self.database.insert(root_key.as_str(), consumed_salts_bytes)?;
         Ok(())
     }
 
@@ -90,15 +120,14 @@ impl<S: DatabaseStorage> CredentialsDatabase for CredentialsDatabaseImpl<S> {
     fn get_remote_credentials(
         &self,
         provider_name: &ProviderName,
-    ) -> Result<RemoteCredentialBook, StorageError> {
+    ) -> Result<Option<RemoteCredentialBook>, StorageError> {
         let root_key = format!("{}{}", PEER_CREDENTIALS_PREFIX, provider_name.0);
         if let Some(retrieved_bytes) = self.database.get(root_key.as_str())? {
             let remote_credential_book = RemoteCredentialBook::parse(&retrieved_bytes[..])
                 .map_err(|_| StorageError::SerializationFailure)?;
-            // println!("Successfully retrieved local credential book!");
-            Ok(remote_credential_book)
+            Ok(Some(remote_credential_book))
         } else {
-            Err(StorageError::SerializationFailure)
+            Ok(None)
         }
     }
 

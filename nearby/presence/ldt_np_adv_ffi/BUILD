@@ -51,7 +51,6 @@ go_binary(
     visibility = [
         "//googlemac/iPhone/Shared/Testing/Mobly/codelabs:__subpackages__",
         "//location/nearby/sharing/sdk/testing:__subpackages__",
-        "//third_party/beto_core/nearby/integration_testing/build_defs:__pkg__",
     ],
     deps = [
         "//base/go:flag",

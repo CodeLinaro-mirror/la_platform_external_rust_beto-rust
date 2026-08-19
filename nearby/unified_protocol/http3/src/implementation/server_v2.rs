@@ -14,33 +14,45 @@
 //
 //
 
+use super::auth;
 use super::connection::{ConnectionState, QuicheHttp3Connection};
 
-#[cfg(feature = "soong")]
-use super::test_certs::{TEST_SERVER_CERT, TEST_SERVER_KEY};
-#[cfg(feature = "soong")]
-use std::io::Write;
-
+use super::connection::Http3ConnectionEvent;
 use super::{
-    MAX_CONCURRENT_STREAM_SIZE, QUICHE_IDLE_TIMEOUT_MS, QUICHE_MAX_INCOMING_BUFFER_SIZE,
+    WorkerHandle, MAX_BATCH_SIZE, MAX_CONCURRENT_STREAM_SIZE, QUICHE_ACTIVE_CONNECTION_ID_LIMIT,
+    QUICHE_IDLE_TIMEOUT_MS, QUICHE_MAX_INCOMING_BUFFER_SIZE, QUICHE_PING_INTERVAL_MS,
     QUICHE_UDP_PAYLOAD_SIZE, STREAM_CHUNK_SIZE, UDP_RECV_BUFFER_SIZE,
 };
 use crate::v2::{
     Http3Server, Http3ServerEvent, HttpResponder, PeerConnection, PeerConnectionEvent,
 };
 use crate::{
-    ConnectionID, Http3ConnectionEvent, Http3Error, HttpResponse, PacketReceiver, PacketSender,
-    PeerInfo,
+    AuthMode, ConnectionID, Http3Error, HttpResponse, PacketReceiver, PacketSender, PeerInfo,
 };
 use async_trait::async_trait;
 use log::{debug, error, info, trace, warn};
-use std::collections::{hash_map, HashMap, VecDeque};
+use rand::Rng;
+use std::collections::{hash_map, HashMap, HashSet, VecDeque};
 use std::future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
-use tokio::task::JoinHandle;
+
+type PacketReturnTx = mpsc::Sender<Vec<u8>>;
+
+/// An incoming UDP packet received from the network.
+///
+/// `buffer` is a pre-allocated chunk of memory (with capacity `UDP_RECV_BUFFER_SIZE`)
+/// recycled through `return_tx` to avoid per-packet heap allocations.
+/// `len` is the actual number of valid received payload bytes from `recv_from`.
+struct IncomingPacket {
+    buffer: Vec<u8>,
+    len: usize,
+    peer_addr: SocketAddr,
+    local_addr: SocketAddr,
+    return_tx: PacketReturnTx,
+}
 
 // Per RFC 9000 section 7.2, an Initial packet's dcid from a new client must be
 // at least 8 bytes in length. We use the first 8 bytes of dcid as new connection
@@ -65,46 +77,15 @@ fn get_conn_id(hdr: &quiche::Header) -> Result<ConnectionID, Http3Error> {
     Err(Http3Error::InvalidConnectionID)
 }
 
+fn new_scid() -> [u8; CONN_ID_LEN] {
+    let mut scid = [0u8; CONN_ID_LEN];
+    rand::thread_rng().fill(&mut scid);
+    scid
+}
+
 #[allow(unused_variables)]
-fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, Http3Error> {
-    #[cfg(not(any(feature = "blaze", feature = "soong")))]
-    let mut quiche_config = {
-        let mut builder = boring::ssl::SslContextBuilder::new(boring::ssl::SslMethod::tls())
-            .map_err(|e| Http3Error::InternalError(e.to_string()))?;
-        super::auth::configure_ssl_builder_for_auth(&mut builder, auth_mode, true)?;
-        quiche::Config::with_boring_ssl_ctx_builder(quiche::PROTOCOL_VERSION, builder)?
-    };
-
-    #[cfg(feature = "blaze")]
-    let mut quiche_config = {
-        // TODO: Switch to use bssl-tls in the future when it is ready.
-        let mut quiche_config = quiche::Config::new(quiche::PROTOCOL_VERSION)?;
-        super::auth::configure_ssl_builder_for_auth(&mut quiche_config, auth_mode, true)?;
-        quiche_config
-    };
-
-    #[cfg(feature = "soong")]
-    let mut quiche_config =
-        {
-            // TODO: support quiche + 1p boringssl integration
-            let mut quiche_config = quiche::Config::new(quiche::PROTOCOL_VERSION)?;
-
-            // Use tempfile to write the certificate and the private key to files for Quiche to read.
-            let mut cert_file = tempfile::Builder::new().suffix(".crt").tempfile()?;
-            cert_file.write_all(TEST_SERVER_CERT.as_bytes())?;
-            let cert_path = cert_file.path().to_str().ok_or(Http3Error::InternalError(
-                "Failed to get certificate file path".to_string(),
-            ))?;
-            quiche_config.load_cert_chain_from_pem_file(cert_path)?;
-
-            let mut key_file = tempfile::Builder::new().suffix(".key").tempfile()?;
-            key_file.write_all(TEST_SERVER_KEY.as_bytes())?;
-            let key_path = key_file.path().to_str().ok_or(Http3Error::InternalError(
-                "Failed to get private key file path".to_string(),
-            ))?;
-            quiche_config.load_priv_key_from_pem_file(key_path)?;
-            quiche_config
-        };
+fn create_quiche_config(auth_mode: &AuthMode) -> Result<quiche::Config, Http3Error> {
+    let mut quiche_config = auth::create_server_quiche_config(auth_mode)?;
 
     quiche_config.set_application_protos(quiche::h3::APPLICATION_PROTOCOL)?;
     quiche_config.set_max_idle_timeout(QUICHE_IDLE_TIMEOUT_MS);
@@ -116,7 +97,7 @@ fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, H
     quiche_config.set_initial_max_stream_data_uni(QUICHE_MAX_INCOMING_BUFFER_SIZE);
     quiche_config.set_initial_max_streams_bidi(MAX_CONCURRENT_STREAM_SIZE);
     quiche_config.set_initial_max_streams_uni(MAX_CONCURRENT_STREAM_SIZE);
-    quiche_config.set_disable_active_migration(true);
+    quiche_config.set_active_connection_id_limit(QUICHE_ACTIVE_CONNECTION_ID_LIMIT);
     quiche_config.enable_early_data();
 
     Ok(quiche_config)
@@ -124,13 +105,20 @@ fn create_quiche_config(auth_mode: &crate::AuthMode) -> Result<quiche::Config, H
 
 struct ConnectionManager {
     clients: HashMap<ConnectionID, QuicheHttp3Connection>,
+    cid_to_primary: HashMap<ConnectionID, ConnectionID>,
     config: quiche::Config,
+    auth_mode: AuthMode,
 }
 
 impl ConnectionManager {
     #[allow(clippy::too_many_arguments)]
-    fn new(config: quiche::Config) -> Result<ConnectionManager, Http3Error> {
-        Ok(ConnectionManager { clients: HashMap::new(), config })
+    fn new(config: quiche::Config, auth_mode: AuthMode) -> Result<ConnectionManager, Http3Error> {
+        Ok(ConnectionManager {
+            clients: HashMap::new(),
+            cid_to_primary: HashMap::new(),
+            config,
+            auth_mode,
+        })
     }
 
     fn get_or_create(
@@ -141,47 +129,98 @@ impl ConnectionManager {
         h3_event_sender: &mpsc::Sender<Http3ConnectionEvent>,
     ) -> Result<&mut QuicheHttp3Connection, Http3Error> {
         let conn_id = get_conn_id(hdr)?;
-        let client = match self.clients.entry(conn_id.clone()) {
-            hash_map::Entry::Occupied(client) => client.into_mut(),
-            hash_map::Entry::Vacant(vacant) => {
-                if hdr.ty != quiche::Type::Initial {
-                    debug!("Packet is not Initial");
-                    return Err(Http3Error::InvalidConnectionID);
-                }
-                if !quiche::version_is_supported(hdr.version) {
-                    debug!("Protocol version not supported");
-                    return Err(Http3Error::InvalidConnectionID);
-                }
-                let conn = quiche::accept(
-                    &quiche::ConnectionId::from_ref(&conn_id),
-                    None, /* odcid */
-                    local,
-                    peer,
-                    &mut self.config,
-                )?;
-                let (state_tx, _state_rx) = watch::channel(ConnectionState::Connecting);
-                let client = QuicheHttp3Connection::new(
-                    conn,
-                    local,
-                    peer,
-                    conn_id.clone(),
-                    h3_event_sender.clone(),
-                    true,
-                    state_tx,
-                );
-                info!("New client: {client:?}");
-                vacant.insert(client)
+        let primary_id = if let Some(primary) = self.cid_to_primary.get(&conn_id) {
+            primary.clone()
+        } else if self.clients.contains_key(&conn_id) {
+            conn_id.clone()
+        } else {
+            if hdr.ty != quiche::Type::Initial {
+                debug!("Packet is not Initial for unknown CID: {conn_id:?}");
+                return Err(Http3Error::InvalidConnectionID);
             }
+            if !quiche::version_is_supported(hdr.version) {
+                debug!("Protocol version not supported");
+                return Err(Http3Error::InvalidConnectionID);
+            }
+            let conn = quiche::accept(
+                &quiche::ConnectionId::from_ref(&conn_id),
+                None, /* odcid */
+                local,
+                peer,
+                &mut self.config,
+            )?;
+            let (state_tx, _state_rx) = watch::channel(ConnectionState::Connecting);
+            let client = QuicheHttp3Connection::new(
+                conn,
+                local,
+                peer,
+                conn_id.clone(),
+                h3_event_sender.clone(),
+                true,
+                state_tx,
+                self.auth_mode.clone(),
+            );
+            info!("New client: {client:?}");
+            let _ = self.cid_to_primary.insert(conn_id.clone(), conn_id.clone());
+            let _ = self.clients.insert(conn_id.clone(), client);
+            conn_id
         };
-        Ok(client)
+
+        self.clients.get_mut(&primary_id).ok_or(Http3Error::InvalidConnectionID)
+    }
+
+    fn replenish_scids(&mut self, primary_id: &ConnectionID) {
+        if let Some(client) = self.clients.get_mut(primary_id) {
+            while client.scids_left() > 0 {
+                let scid = new_scid();
+                let reset_token = rand::random::<u128>();
+                if client
+                    .new_scid(&quiche::ConnectionId::from_ref(&scid), reset_token, false)
+                    .is_ok()
+                {
+                    debug!("Issued new SCID {scid:?} for connection {primary_id:?}");
+                    let _ = self.cid_to_primary.insert(scid.to_vec(), primary_id.clone());
+                } else {
+                    break;
+                }
+            }
+        }
     }
 
     fn get_mut(&mut self, id: &[u8]) -> Option<&mut QuicheHttp3Connection> {
-        self.clients.get_mut(id)
+        let primary = self.cid_to_primary.get(id).map(|p| p.as_slice()).unwrap_or(id);
+        self.clients.get_mut(primary)
     }
 
     fn iter_mut(&mut self) -> hash_map::IterMut<'_, ConnectionID, QuicheHttp3Connection> {
         self.clients.iter_mut()
+    }
+
+    fn remove_scid(&mut self, scid: &[u8]) {
+        let _ = self.cid_to_primary.remove(scid);
+    }
+
+    fn remove(&mut self, id: &[u8]) -> Option<QuicheHttp3Connection> {
+        self.cid_to_primary.retain(|_, primary| primary.as_slice() != id);
+        self.clients.remove(id)
+    }
+
+    fn has_connection_for_hdr(&self, hdr: &quiche::Header) -> bool {
+        if let Ok(conn_id) = get_conn_id(hdr) {
+            let primary = self.cid_to_primary.get(&conn_id).unwrap_or(&conn_id);
+            self.clients.contains_key(primary)
+        } else {
+            false
+        }
+    }
+
+    fn get_local_addr_for_hdr(&self, hdr: &quiche::Header) -> Option<SocketAddr> {
+        if let Ok(conn_id) = get_conn_id(hdr) {
+            let primary = self.cid_to_primary.get(&conn_id).unwrap_or(&conn_id);
+            self.clients.get(primary).map(|c| c.local_addr())
+        } else {
+            None
+        }
     }
 
     fn values(&self) -> hash_map::Values<'_, ConnectionID, QuicheHttp3Connection> {
@@ -190,7 +229,7 @@ impl ConnectionManager {
 }
 
 pub(crate) struct QuicheHttp3Server {
-    task_handle: JoinHandle<()>,
+    _worker_handle: WorkerHandle,
     internal_cmd_tx: mpsc::Sender<Command>,
     server_event_rx: Arc<Mutex<mpsc::Receiver<Http3ServerEvent>>>,
 }
@@ -290,14 +329,26 @@ impl Drop for QuicheHttpResponder {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PacketIoState {
+    Active,
+    Draining,
+}
+
+struct RegisteredPacketIo {
+    sender: Arc<dyn PacketSender>,
+    abort_handle: tokio::task::AbortHandle,
+    state: PacketIoState,
+}
+
 struct ServerWorker {
-    packet_sender: Box<dyn PacketSender>,
-    packet_receiver: Box<dyn PacketReceiver>,
-    local_addr: SocketAddr,
+    packet_ios: HashMap<SocketAddr, RegisteredPacketIo>,
+    incoming_packet_rx: mpsc::Receiver<IncomingPacket>,
+    incoming_packet_tx: mpsc::Sender<IncomingPacket>,
     clients: ConnectionManager,
     internal_cmd_rx: mpsc::Receiver<Command>,
     internal_cmd_tx: mpsc::Sender<Command>,
-    buffer: Vec<u8>,
+    egress_buffer: Vec<u8>,
     h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
     pending_responses: HashMap<ConnectionID, VecDeque<PendingResponse>>,
     server_event_tx: mpsc::Sender<Http3ServerEvent>,
@@ -305,43 +356,50 @@ struct ServerWorker {
     peer_channels: HashMap<ConnectionID, mpsc::Sender<PeerConnectionEvent>>,
 }
 
+impl Drop for ServerWorker {
+    fn drop(&mut self) {
+        for packet_io in self.packet_ios.values() {
+            packet_io.abort_handle.abort();
+        }
+    }
+}
+
 impl QuicheHttp3Server {
     pub(crate) fn new(
         packet_sender: Box<dyn PacketSender>,
         packet_receiver: Box<dyn PacketReceiver>,
         local_addr: SocketAddr,
-        auth_mode: crate::AuthMode,
+        auth_mode: AuthMode,
     ) -> Result<Self, Http3Error> {
         let (h3_event_sender, h3_event_receiver) = mpsc::channel(CHANNEL_SIZE);
         let (internal_cmd_tx, internal_cmd_rx) = mpsc::channel(CHANNEL_SIZE);
-
         let (server_event_tx, server_event_rx) = mpsc::channel(CHANNEL_SIZE);
 
-        let mut worker = ServerWorker::new(
-            packet_sender,
-            packet_receiver,
-            local_addr,
-            h3_event_sender,
-            internal_cmd_rx,
-            internal_cmd_tx.clone(),
-            auth_mode,
-            h3_event_receiver,
-            server_event_tx,
-        )?;
-
-        let task_handle = tokio::spawn(async move {
-            worker.run().await;
-        });
+        let internal_cmd_tx_clone = internal_cmd_tx.clone();
+        let worker_handle = WorkerHandle::spawn_worker("http3-server-v2", move || {
+            let mut worker = ServerWorker::new(
+                packet_sender,
+                packet_receiver,
+                local_addr,
+                h3_event_sender,
+                internal_cmd_rx,
+                internal_cmd_tx_clone,
+                auth_mode,
+                h3_event_receiver,
+                server_event_tx,
+            )?;
+            Ok(async move { worker.run().await })
+        })?;
 
         Ok(Self {
-            task_handle,
+            _worker_handle: worker_handle,
             internal_cmd_tx,
             server_event_rx: Arc::new(Mutex::new(server_event_rx)),
         })
     }
 }
+
 /// Internal commands used by the HTTP/3 server worker.
-#[derive(Debug)]
 enum Command {
     /// Send an HTTP response.
     SendHttpResponse { peer_info: PeerInfo, stream_id: u64, response: HttpResponse },
@@ -366,6 +424,15 @@ enum Command {
         label: String,
         result_tx: oneshot::Sender<Result<Vec<u8>, Http3Error>>,
     },
+    /// Register a new packet I/O channel.
+    AddPacketIO {
+        packet_sender: Box<dyn PacketSender>,
+        packet_receiver: Box<dyn PacketReceiver>,
+        local_addr: SocketAddr,
+        result_tx: oneshot::Sender<Result<(), Http3Error>>,
+    },
+    /// Deregister a packet I/O channel.
+    RemovePacketIO { local_addr: SocketAddr, result_tx: oneshot::Sender<Result<(), Http3Error>> },
 }
 
 fn spawn_body_reader_task(
@@ -441,6 +508,51 @@ fn spawn_body_reader_task(
     });
 }
 
+/// Spawns a dedicated background task that reads incoming packets from `packet_receiver`
+/// and forwards them to `ServerWorker` via `incoming_packet_tx`.
+///
+/// # Zero-Copy & Buffer Pool Mechanism
+/// To eliminate per-packet heap allocations in high-throughput streams:
+/// - A bounded channel (`return_tx`/`return_rx`) is initialized with `MAX_BATCH_SIZE` pre-allocated
+///   buffers of size `UDP_RECV_BUFFER_SIZE`.
+/// - On each iteration, the task grabs an existing buffer from `return_rx` (or allocates one on demand
+///   if the pool is temporarily exhausted under burst traffic, automatically scaling up).
+/// - The received payload is read directly into this buffer and transferred by value to `ServerWorker`
+///   inside `IncomingPacket` (zero payload copy).
+/// - Once `ServerWorker` finishes processing the packet, it sends the buffer back via `packet.return_tx`
+///   for immediate reuse.
+fn spawn_receiver_task(
+    packet_receiver: Box<dyn PacketReceiver>,
+    local_addr: SocketAddr,
+    incoming_packet_tx: mpsc::Sender<IncomingPacket>,
+) -> tokio::task::AbortHandle {
+    let (return_tx, mut return_rx) = mpsc::channel(MAX_BATCH_SIZE);
+    for _ in 0..MAX_BATCH_SIZE {
+        let _ = return_tx.try_send(vec![0u8; UDP_RECV_BUFFER_SIZE]);
+    }
+    let task = tokio::spawn(async move {
+        loop {
+            let mut buf = return_rx.try_recv().unwrap_or_else(|_| vec![0u8; UDP_RECV_BUFFER_SIZE]);
+            buf.resize(UDP_RECV_BUFFER_SIZE, 0);
+            match packet_receiver.recv_from(&mut buf).await {
+                Ok((len, peer_addr)) => {
+                    let rtx = return_tx.clone();
+                    let packet =
+                        IncomingPacket { buffer: buf, len, peer_addr, local_addr, return_tx: rtx };
+                    if incoming_packet_tx.send(packet).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    warn!("Server packet I/O {local_addr:?} receiver error: {e:?}");
+                    break;
+                }
+            }
+        }
+    });
+    task.abort_handle()
+}
+
 impl ServerWorker {
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -450,20 +562,32 @@ impl ServerWorker {
         h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
         internal_cmd_rx: mpsc::Receiver<Command>,
         internal_cmd_tx: mpsc::Sender<Command>,
-        auth_mode: crate::AuthMode,
+        auth_mode: AuthMode,
         h3_event_receiver: mpsc::Receiver<Http3ConnectionEvent>,
         server_event_tx: mpsc::Sender<Http3ServerEvent>,
     ) -> Result<Self, Http3Error> {
-        let clients = ConnectionManager::new(create_quiche_config(&auth_mode)?)?;
+        let clients = ConnectionManager::new(create_quiche_config(&auth_mode)?, auth_mode)?;
+        let mut packet_ios = HashMap::new();
+        let (incoming_packet_tx, incoming_packet_rx) = mpsc::channel(CHANNEL_SIZE * 10);
+
+        let handle = spawn_receiver_task(packet_receiver, local_addr, incoming_packet_tx.clone());
+        let _ = packet_ios.insert(
+            local_addr,
+            RegisteredPacketIo {
+                sender: Arc::from(packet_sender),
+                abort_handle: handle,
+                state: PacketIoState::Active,
+            },
+        );
 
         Ok(Self {
-            packet_sender,
-            packet_receiver,
-            local_addr,
+            packet_ios,
+            incoming_packet_rx,
+            incoming_packet_tx,
             clients,
             internal_cmd_rx,
             internal_cmd_tx,
-            buffer: vec![0; UDP_RECV_BUFFER_SIZE],
+            egress_buffer: vec![0; UDP_RECV_BUFFER_SIZE],
             h3_event_sender,
             pending_responses: HashMap::new(),
             server_event_tx,
@@ -473,8 +597,26 @@ impl ServerWorker {
     }
 
     async fn run(&mut self) {
+        let mut ping_interval =
+            tokio::time::interval(std::time::Duration::from_millis(QUICHE_PING_INTERVAL_MS));
+        ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
         loop {
             tokio::select! {
+                _ = ping_interval.tick() => {
+                    let mut modified_clients = Vec::new();
+                    for (conn_id, client) in self.clients.iter_mut() {
+                        if client.is_established() {
+                            if let Err(e) = client.send_ping() {
+                                warn!("Failed to send ping to client {conn_id:?}: {e:?}");
+                            }
+                            modified_clients.push(conn_id.clone());
+                        }
+                    }
+                    for conn_id in modified_clients {
+                        self.process_and_flush_egress(&conn_id).await;
+                    }
+                }
                 // Selects the earliest timeout among all clients.
                 _ = async {
                     let min_peer_timeout = self.clients.values().filter_map(|c| c.timeout()).min();
@@ -486,20 +628,62 @@ impl ServerWorker {
                 } => {
                     self.handle_timeout().await;
                 }
-                res = self.packet_receiver.recv_from(&mut self.buffer) => {
-                    match res {
-                        Ok((len, peer)) => {
-                            self.handle_socket_input(len, peer).await;
+                 incoming = self.incoming_packet_rx.recv() => {
+                    match incoming {
+                        Some(mut packet) => {
+                            let mut conn_ids_to_flush = HashSet::new();
+                            if let Some(pkt_data) = packet.buffer.get_mut(..packet.len) {
+                                if let Ok(Some(conn_id)) = self
+                                    .handle_incoming_packet(pkt_data, packet.peer_addr, packet.local_addr)
+                                    .await
+                                {
+                                    let _ = conn_ids_to_flush.insert(conn_id);
+                                }
+                            }
+                            let _ = packet.return_tx.try_send(packet.buffer);
+
+                            let mut batch_count = 1;
+                            while batch_count < MAX_BATCH_SIZE {
+                                match self.incoming_packet_rx.try_recv() {
+                                    Ok(mut b_packet) => {
+                                        batch_count += 1;
+                                        if let Some(p_data) = b_packet.buffer.get_mut(..b_packet.len) {
+                                            if let Ok(Some(c_id)) = self
+                                                .handle_incoming_packet(
+                                                    p_data,
+                                                    b_packet.peer_addr,
+                                                    b_packet.local_addr,
+                                                )
+                                                .await
+                                            {
+                                                let _ = conn_ids_to_flush.insert(c_id);
+                                            }
+                                        }
+                                        let _ = b_packet.return_tx.try_send(b_packet.buffer);
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+
+                            for conn_id in conn_ids_to_flush {
+                                self.retry_pending_responses(&conn_id).await;
+                                self.process_and_flush_egress(&conn_id).await;
+                            }
                         }
-                        Err(e) => {
-                            error!("Packet receiver error: {e:?}");
-                            // Avoid busy loop on error
-                            tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
+                        None => {
+                            warn!("Incoming packet channel closed.");
+                            break;
                         }
                     }
                 }
-                Some(command) = self.internal_cmd_rx.recv() => {
-                    self.handle_internal_command(command).await;
+                command = self.internal_cmd_rx.recv() => {
+                    match command {
+                        Some(cmd) => self.handle_internal_command(cmd).await,
+                        None => {
+                            warn!("Command channel closed, shutting down server worker.");
+                            break;
+                        }
+                    }
                 }
                 Some(_event) = async {
                     return self.h3_event_receiver.recv().await;
@@ -512,7 +696,7 @@ impl ServerWorker {
 
     async fn handle_connection_event(&mut self, event: Http3ConnectionEvent) {
         match event {
-            Http3ConnectionEvent::OnConnected { peer_info } => {
+            Http3ConnectionEvent::OnConnected { peer_info, auth_status } => {
                 let (tx, rx) = mpsc::channel(CHANNEL_SIZE);
                 let _ = self.peer_channels.insert(peer_info.connection_id.clone(), tx);
 
@@ -524,16 +708,26 @@ impl ServerWorker {
 
                 let server_event = Http3ServerEvent::OnPeerConnected {
                     peer_connection: Box::new(peer_connection),
+                    auth_status,
                 };
                 let _ = self.server_event_tx.send(server_event).await;
             }
             Http3ConnectionEvent::OnDisconnected { peer_info, reason } => {
-                let _ = self.peer_channels.remove(&peer_info.connection_id);
+                let local_addr =
+                    self.clients.get_mut(&peer_info.connection_id).map(|c| c.local_addr());
+                if let Some(tx) = self.peer_channels.remove(&peer_info.connection_id) {
+                    let _ = tx
+                        .send(PeerConnectionEvent::OnDisconnected { reason: reason.clone() })
+                        .await;
+                }
                 let server_event = Http3ServerEvent::OnPeerDisconnected {
                     peer_info: peer_info.clone(),
                     reason: reason.clone(),
                 };
                 let _ = self.server_event_tx.send(server_event).await;
+                if let Some(addr) = local_addr {
+                    self.maybe_cleanup_draining_packet_io(addr);
+                }
             }
             Http3ConnectionEvent::OnRequestReceived {
                 peer_info,
@@ -568,13 +762,32 @@ impl ServerWorker {
         }
     }
 
-    async fn flush_peer_egress(&mut self, connection_id: &ConnectionID) {
-        if let Some(client) = self.clients.get_mut(connection_id) {
-            while let Ok(v) = client.flush_egress() {
-                let addr = client.remote_addr();
-                trace!("Sending {} bytes to client {}", v.len(), addr);
-                if let Err(e) = self.packet_sender.send_to(&v, addr).await {
-                    error!("Failed to send packet to {client:?}: {e:?}");
+    async fn process_and_flush_egress(&mut self, connection_id: &ConnectionID) {
+        self.clients.replenish_scids(connection_id);
+        let ServerWorker { clients, egress_buffer, packet_ios, .. } = self;
+        if let Some(client) = clients.get_mut(connection_id) {
+            if let Err(e) = client.process_pending_writes() {
+                warn!("Failed to resume writes: {e:?}");
+            }
+            while let Ok((v, send_info)) = client.flush_egress(egress_buffer) {
+                let sender = if let Some(s) = packet_ios.get(&send_info.from) {
+                    s.sender.clone()
+                } else if let Some(s) = packet_ios.get(&client.local_addr()) {
+                    s.sender.clone()
+                } else {
+                    warn!("No sender available for egress: {send_info:?}");
+                    break;
+                };
+
+                trace!(
+                    "Sending {} bytes to client {} from {}",
+                    v.len(),
+                    send_info.to,
+                    send_info.from
+                );
+                if let Err(e) = sender.send_to(v, send_info.to).await {
+                    warn!("Failed to send packet to {:?}: {:?}", send_info.to, e);
+                    break;
                 }
             }
         }
@@ -586,74 +799,127 @@ impl ServerWorker {
         for (conn_id, client) in self.clients.iter_mut() {
             client.on_timeout().await;
             if client.is_closed() {
-                closed_connections.push(conn_id.clone());
+                closed_connections.push((conn_id.clone(), client.local_addr()));
             } else {
                 connection_ids.push(conn_id.clone());
             }
         }
 
-        for conn_id in closed_connections {
+        for (conn_id, local_addr) in closed_connections {
             debug!("Removing closed connection: {conn_id:?}");
-            let _ = self.clients.clients.remove(&conn_id);
+            let _ = self.clients.remove(&conn_id);
             let _ = self.pending_responses.remove(&conn_id);
+            self.maybe_cleanup_draining_packet_io(local_addr);
         }
         for connection_id in connection_ids {
-            self.flush_peer_egress(&connection_id).await;
+            self.process_and_flush_egress(&connection_id).await;
         }
     }
 
-    async fn handle_socket_input(&mut self, len: usize, peer: SocketAddr) {
-        trace!("Got {len} bytes from {peer}");
-        let local = self.local_addr;
+    async fn handle_incoming_packet(
+        &mut self,
+        pkt_buf: &mut [u8],
+        peer: SocketAddr,
+        local: SocketAddr,
+    ) -> Result<Option<ConnectionID>, Http3Error> {
+        trace!("Got {} bytes from {peer} on local {local}", pkt_buf.len());
 
-        let Some(pkt_buf) = self.buffer.get_mut(..len) else {
-            error!("Buffer size less than data size {len}");
-            return;
-        };
-        let hdr = match quiche::Header::from_slice(pkt_buf, CONN_ID_LEN) {
-            Ok(v) => v,
-            Err(e) => {
-                debug!("Failed to parse QUIC header: {e:?}");
-                return;
-            }
-        };
+        let hdr = quiche::Header::from_slice(pkt_buf, CONN_ID_LEN).map_err(|e| {
+            debug!("Failed to parse QUIC header: {e:?}");
+            Http3Error::from(e)
+        })?;
 
         trace!("Got QUIC packet: {hdr:?}");
 
+        // If the packet I/O is draining, reject new connections and migration attempts.
+        if let Some(packet_io) = self.packet_ios.get(&local) {
+            if packet_io.state == PacketIoState::Draining {
+                if hdr.ty == quiche::Type::Initial && !self.clients.has_connection_for_hdr(&hdr) {
+                    debug!("Rejecting new Initial packet on draining packet I/O {local:?}");
+                    return Ok(None);
+                }
+                if let Some(current_local) = self.clients.get_local_addr_for_hdr(&hdr) {
+                    if current_local != local {
+                        debug!("Rejecting migration attempt to draining packet I/O {local:?}");
+                        return Ok(None);
+                    }
+                }
+            }
+        } else {
+            return Ok(None);
+        }
+
         let event_sender = self.h3_event_sender.clone();
 
-        let client = match self.clients.get_or_create(&hdr, peer, local, &event_sender) {
-            Ok(v) => v,
-            Err(e) => {
-                debug!("Failed to get client by hdr {hdr:?}: {e}");
-                return;
-            }
-        };
-
-        match client.process_packet(pkt_buf).await {
-            Ok(_) => {
-                // handle_http3_request now sends events internally
-            }
-            Err(e) => {
-                debug!("Failed to process QUIC packet: {e}");
-                return;
-            }
-        }
+        let client = self.clients.get_or_create(&hdr, peer, local, &event_sender).map_err(|e| {
+            debug!("Failed to get client by hdr {hdr:?}: {e}");
+            e
+        })?;
 
         let connection_id = client.connection_id().clone();
+        let recv_info = quiche::RecvInfo { from: peer, to: local };
+        client.process_packet_with_info(pkt_buf, recv_info).await.map_err(|e| {
+            debug!("Failed to process QUIC packet: {e}");
+            e
+        })?;
 
-        // Prioritize pending responses by attempting to establish their streams first.
-        // Afterwards, always process pending writes for existing streams to ensure
-        // full utilization of the connection's remaining flow-control window.
-        self.retry_pending_responses(&connection_id).await;
+        let mut retired_scids = Vec::new();
+        while let Some(scid) = client.retired_scid_next() {
+            retired_scids.push(scid);
+        }
 
-        if let Some(client_mut) = self.clients.get_mut(&connection_id) {
-            if let Err(e) = client_mut.process_pending_writes() {
-                warn!("Failed to resume writes: {e:?}");
+        let mut old_paths_to_cleanup = Vec::new();
+        while let Some(path_ev) = client.pop_path_event() {
+            debug!("ServerWorker: client {connection_id:?} path_ev: {path_ev:?}");
+            match path_ev {
+                quiche::PathEvent::PeerMigrated(new_local, new_peer) => {
+                    info!(
+                        "ServerWorker: Client {connection_id:?} peer migrated to local {new_local:?}, peer {new_peer:?}"
+                    );
+                    let old_local = client.local_addr();
+                    client.set_local_addr(new_local);
+                    client.set_remote_addr(new_peer);
+                    old_paths_to_cleanup.push(old_local);
+                    if let Some(tx) = self.peer_channels.get(&connection_id) {
+                        let _ = tx
+                            .send(PeerConnectionEvent::PathEvent(
+                                crate::api::v2::PathEvent::PeerMigrated {
+                                    local_addr: new_local,
+                                    peer_addr: new_peer,
+                                },
+                            ))
+                            .await;
+                    }
+                }
+                quiche::PathEvent::FailedValidation(new_local, new_peer) => {
+                    warn!(
+                        "ServerWorker: Client {connection_id:?} path validation failed for local {new_local:?}, peer {new_peer:?}"
+                    );
+                    old_paths_to_cleanup.push(new_local);
+                    if let Some(tx) = self.peer_channels.get(&connection_id) {
+                        let _ = tx
+                            .send(PeerConnectionEvent::PathEvent(
+                                crate::api::v2::PathEvent::FailedValidation {
+                                    local_addr: new_local,
+                                    peer_addr: new_peer,
+                                },
+                            ))
+                            .await;
+                    }
+                }
+                _ => {}
             }
         }
 
-        self.flush_peer_egress(&connection_id).await;
+        for scid in retired_scids {
+            self.clients.remove_scid(&scid);
+        }
+
+        for old_local in old_paths_to_cleanup {
+            self.maybe_cleanup_draining_packet_io(old_local);
+        }
+
+        Ok(Some(connection_id))
     }
 
     /// Attempts to send an HTTP response.
@@ -673,8 +939,6 @@ impl ServerWorker {
 
         match send_result {
             Ok(_) => {
-                self.flush_peer_egress(&pending.peer_info.connection_id).await;
-
                 if let Some(body) = pending.response.body {
                     match body {
                         crate::api::Content::Bytes(data) => {
@@ -685,7 +949,6 @@ impl ServerWorker {
                                     error!("Failed to send body data: {e:?}");
                                 }
                             }
-                            self.flush_peer_egress(&pending.peer_info.connection_id).await;
                         }
                         crate::api::Content::File(reader) => {
                             spawn_body_reader_task(
@@ -730,16 +993,15 @@ impl ServerWorker {
     }
 
     async fn handle_internal_command(&mut self, command: Command) {
-        trace!("handle_internal_command: {command:?}");
+        trace!("handle_internal_command");
         match command {
-            Command::CancelStream { peer_info, stream_id } => {
-                debug!("Canceling stream {stream_id}");
-                if let Some(client) = self.clients.get_mut(&peer_info.connection_id) {
-                    client.cancel_stream(stream_id);
-                }
-            }
             Command::SendHttpResponse { peer_info, stream_id, response } => {
-                debug!("Got SendHttpResponse for stream {stream_id}: {response:?}");
+                info!(
+                    "Processing SendHttpResponse: [{stream_id}], status: {}, has_body: {}",
+                    response.status,
+                    response.body.is_some()
+                );
+                let connection_id = peer_info.connection_id.clone();
                 let response = PendingResponse { peer_info, stream_id, response };
                 if let Err((response, e)) = self.try_send_response(response).await {
                     warn!("Response throttled: {e:?}. Queueing response.");
@@ -748,31 +1010,46 @@ impl ServerWorker {
                         .or_default()
                         .push_back(response);
                 }
+                self.process_and_flush_egress(&connection_id).await;
+            }
+            Command::CancelStream { peer_info, stream_id } => {
+                info!("Processing CancelStream: [{stream_id}]");
+                if let Some(client) = self.clients.get_mut(&peer_info.connection_id) {
+                    client.cancel_stream(stream_id);
+                    self.process_and_flush_egress(&peer_info.connection_id).await;
+                } else {
+                    warn!("No client found for connection_id {:?}", peer_info.connection_id);
+                }
             }
             Command::SendStreamData { connection_id, stream_id, data, fin, ack } => {
+                trace!(
+                    "Processing SendStreamData: [{stream_id}] (len: {}, fin: {fin})",
+                    data.len()
+                );
                 if let Some(client) = self.clients.get_mut(&connection_id) {
                     if let Err(e) = client.send_body(stream_id, data, fin, ack) {
                         error!("Failed to send body data: {e:?}");
                     }
-                    self.flush_peer_egress(&connection_id).await;
+                    self.process_and_flush_egress(&connection_id).await;
                 } else {
                     warn!("No client found for connection_id {connection_id:?}");
                 }
             }
             Command::SendControlMessage { peer_info, message } => {
+                info!("Processing SendControlMessage for connection {:?}", peer_info.connection_id);
                 let connection_id = peer_info.connection_id.clone();
                 if let Some(client) = self.clients.get_mut(&connection_id) {
                     if let Err(e) = client.send_control_message(&message) {
                         error!("Failed to send control message: {e:?}");
                     }
-                    self.flush_peer_egress(&connection_id).await;
+                    self.process_and_flush_egress(&connection_id).await;
                 } else {
                     warn!("No client found for connection_id {connection_id:?}");
                 }
             }
             Command::CloseAll { reason } => {
                 info!(
-                    "Closing all connections: reason={:?}",
+                    "Processing CloseAll: reason={:?}",
                     reason.as_deref().map(String::from_utf8_lossy)
                 );
                 let reason_bytes = reason.as_deref().unwrap_or(b"");
@@ -785,10 +1062,11 @@ impl ServerWorker {
                 }
 
                 for connection_id in connection_ids {
-                    self.flush_peer_egress(&connection_id).await;
+                    self.process_and_flush_egress(&connection_id).await;
                 }
             }
             Command::ExportTlsKeyingMaterial { peer_info, out_len, label, result_tx } => {
+                info!("Processing ExportTlsKeyingMaterial");
                 let res = if let Some(client) = self.clients.get_mut(&peer_info.connection_id) {
                     client.export_tls_keying_material(out_len, &label)
                 } else {
@@ -796,18 +1074,102 @@ impl ServerWorker {
                 };
                 let _ = result_tx.send(res);
             }
+            Command::AddPacketIO { packet_sender, packet_receiver, local_addr, result_tx } => {
+                info!("ServerWorker: Adding packet I/O for local_addr {local_addr:?}");
+                let handle = spawn_receiver_task(
+                    packet_receiver,
+                    local_addr,
+                    self.incoming_packet_tx.clone(),
+                );
+                if let Some(old) = self.packet_ios.insert(
+                    local_addr,
+                    RegisteredPacketIo {
+                        sender: Arc::from(packet_sender),
+                        abort_handle: handle,
+                        state: PacketIoState::Active,
+                    },
+                ) {
+                    old.abort_handle.abort();
+                }
+                let _ = result_tx.send(Ok(()));
+            }
+            Command::RemovePacketIO { local_addr, result_tx } => {
+                info!("ServerWorker: Removing packet I/O for local_addr {local_addr:?}");
+                if let Some(packet_io) = self.packet_ios.get_mut(&local_addr) {
+                    packet_io.state = PacketIoState::Draining;
+                    self.maybe_cleanup_draining_packet_io(local_addr);
+                    let _ = result_tx.send(Ok(()));
+                } else {
+                    let _ = result_tx.send(Err(Http3Error::InvalidRequest(format!(
+                        "Packet I/O {local_addr:?} is not registered"
+                    ))));
+                }
+            }
         }
     }
-}
 
-impl Drop for QuicheHttp3Server {
-    fn drop(&mut self) {
-        self.task_handle.abort();
+    fn maybe_cleanup_draining_packet_io(&mut self, local_addr: SocketAddr) {
+        let is_draining = self
+            .packet_ios
+            .get(&local_addr)
+            .map(|s| s.state == PacketIoState::Draining)
+            .unwrap_or(false);
+
+        if is_draining {
+            let active_conns = self
+                .clients
+                .values()
+                .filter(|c| c.local_addr() == local_addr && !c.is_closed())
+                .count();
+
+            if active_conns == 0 {
+                info!("Draining packet I/O {local_addr:?} has 0 active connections. Cleaning up.");
+                if let Some(packet_io) = self.packet_ios.remove(&local_addr) {
+                    packet_io.abort_handle.abort();
+                }
+            }
+        }
     }
 }
 
 #[async_trait]
 impl Http3Server for QuicheHttp3Server {
+    async fn add_packet_io(
+        &self,
+        new_packet_sender: Box<dyn PacketSender>,
+        new_packet_receiver: Box<dyn PacketReceiver>,
+        local_addr: std::net::SocketAddr,
+    ) -> Result<(), Http3Error> {
+        let (result_tx, result_rx) = oneshot::channel();
+        self.internal_cmd_tx
+            .send(Command::AddPacketIO {
+                packet_sender: new_packet_sender,
+                packet_receiver: new_packet_receiver,
+                local_addr,
+                result_tx,
+            })
+            .await
+            .map_err(|e| {
+                Http3Error::InternalError(format!("Failed to send AddPacketIO command: {e}"))
+            })?;
+        result_rx
+            .await
+            .unwrap_or_else(|_| Err(Http3Error::InternalError("Worker closed".to_string())))
+    }
+
+    async fn remove_packet_io(&self, local_addr: std::net::SocketAddr) -> Result<(), Http3Error> {
+        let (result_tx, result_rx) = oneshot::channel();
+        self.internal_cmd_tx
+            .send(Command::RemovePacketIO { local_addr, result_tx })
+            .await
+            .map_err(|e| {
+                Http3Error::InternalError(format!("Failed to send RemovePacketIO command: {e}"))
+            })?;
+        result_rx
+            .await
+            .unwrap_or_else(|_| Err(Http3Error::InternalError("Worker closed".to_string())))
+    }
+
     async fn send_control_message(
         &self,
         peer_info: PeerInfo,

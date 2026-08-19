@@ -17,7 +17,7 @@ use crate::identity_types::{
     IdentityProviderEventSenderFfi, IdentityProviderFfi, IdentityUpdateHandleFfi,
     LocalDiscoveryCredentialSetFfi,
 };
-use crate::types::BetoCoreErrorFfi;
+use crate::types::DeviceToDeviceErrorFfi;
 use identity_provider::api::IdentityProvider;
 use std::sync::{Arc, Mutex};
 
@@ -47,7 +47,7 @@ impl IdentityProviderFfi for MockIdentityProviderFfi {
         }
     }
 
-    fn sign(&self, _credential_id: i64, data: Vec<u8>) -> Result<Vec<u8>, BetoCoreErrorFfi> {
+    fn sign(&self, _credential_id: i64, data: Vec<u8>) -> Result<Vec<u8>, DeviceToDeviceErrorFfi> {
         if let Ok(mut lock) = self.sign_called.lock() {
             *lock = true;
         }
@@ -62,7 +62,7 @@ impl IdentityProviderFfi for MockIdentityProviderFfi {
         if let Ok(mut lock) = self.update_creds_called.lock() {
             *lock = true;
         }
-        handle.on_complete();
+        handle.on_complete(vec![]);
     }
 }
 
@@ -101,4 +101,98 @@ async fn test_adapter_update_creds() {
 
     assert!(update_flag.lock().is_ok_and(|g| *g));
     assert!(result.is_ok());
+}
+
+struct MockIdentityManagerClient {
+    register_called: Arc<Mutex<Option<identity_manager::types::IdentityProviderConfig>>>,
+}
+
+impl MockIdentityManagerClient {
+    fn new() -> Self {
+        Self { register_called: Arc::new(Mutex::new(None)) }
+    }
+}
+
+#[async_trait::async_trait]
+impl nearby_core::api::IdentityManagerClient for MockIdentityManagerClient {
+    fn register_identity_provider(
+        &self,
+        _provider: Box<dyn identity_provider::api::IdentityProvider>,
+        config: identity_manager::types::IdentityProviderConfig,
+    ) {
+        if let Ok(mut lock) = self.register_called.lock() {
+            *lock = Some(config);
+        }
+    }
+
+    async fn unregister_identity_provider(
+        &self,
+        _provider_name: unified_protocol_common::ProviderName,
+    ) {
+    }
+
+    async fn set_settings(
+        &self,
+        _settings: identity_manager::types::Settings,
+    ) -> Result<(), nearby_core::BetoCoreError> {
+        Ok(())
+    }
+
+    fn get_settings(
+        &self,
+    ) -> Result<identity_manager::types::Settings, nearby_core::BetoCoreError> {
+        Ok(identity_manager::types::Settings::default())
+    }
+
+    fn subscribe_to_settings_changes(&self) -> identity_manager::api::SettingsChangesReceiver {
+        let (_tx, rx) = tokio::sync::mpsc::channel(10);
+        identity_manager::api::SettingsChangesReceiver::new_for_test(rx)
+    }
+
+    async fn forget_saved_device(&self, _record_id: u64) -> Result<(), nearby_core::BetoCoreError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::unwrap_used)]
+async fn test_ffi_identity_manager_client_register_identity_provider() {
+    let core_client = Arc::new(MockIdentityManagerClient::new());
+    let register_flag = core_client.register_called.clone();
+    let ffi_client = crate::api::IdentityManagerClientFfi::new(core_client);
+
+    let mock_provider = MockIdentityProviderFfi::new();
+    let config_ffi = crate::identity_types::IdentityProviderConfigFfi {
+        provider_name: "test_provider".to_string(),
+        visibility_scopes: vec![crate::types::VisibilityScopeFfi::Everyone],
+    };
+
+    ffi_client.register_identity_provider(Box::new(mock_provider), config_ffi);
+
+    let lock = register_flag.lock().unwrap();
+    let config = lock.as_ref().unwrap();
+    assert_eq!(config.provider_name.0, "test_provider");
+    assert_eq!(config.visibility_scopes.len(), 1);
+    assert_eq!(
+        config.visibility_scopes.first(),
+        Some(&unified_protocol_common::VisibilityScope::Everyone)
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::unwrap_used)]
+async fn test_ffi_identity_manager_client_settings() {
+    let core_client = Arc::new(MockIdentityManagerClient::new());
+    let ffi_client = crate::api::IdentityManagerClientFfi::new(core_client);
+
+    let settings_ffi = crate::types::SettingsFfi {
+        device_name: "ffi_device".to_string(),
+        device_profile_uri: Some("profile_uri".to_string()),
+        max_background_visibility: crate::types::VisibilityScopeFfi::Contacts,
+        is_saved_devices_enabled: true,
+        is_background_visibility_enabled: false,
+    };
+
+    assert!(ffi_client.set_settings(settings_ffi).await.is_ok());
+    assert!(ffi_client.get_settings().is_ok());
 }

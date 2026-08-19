@@ -40,12 +40,6 @@ mod stub;
 #[cfg(not(feature = "use_quiche_impl"))]
 use stub as backend;
 
-/// V1 API
-pub mod v1 {
-    pub use crate::api::v1::*;
-    pub use crate::backend::v1::*;
-}
-
 /// V2 API
 pub mod v2 {
     pub use crate::api::v2::*;

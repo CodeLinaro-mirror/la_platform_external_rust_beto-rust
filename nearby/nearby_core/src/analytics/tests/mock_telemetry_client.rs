@@ -16,12 +16,12 @@
 use crate::analytics::telemetry_client::TelemetryClient;
 use anyhow::Error;
 use async_trait::async_trait;
-use core_analytics_proto::PresenceClientLog;
+use core_analytics_proto::BetoCoreLog;
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone)]
 pub struct MockTelemetryClient {
-    pub logs: Arc<Mutex<Vec<PresenceClientLog>>>,
+    pub logs: Arc<Mutex<Vec<BetoCoreLog>>>,
     pub call_count: Arc<Mutex<usize>>,
 }
 
@@ -33,7 +33,7 @@ impl MockTelemetryClient {
 
 #[async_trait]
 impl TelemetryClient for MockTelemetryClient {
-    async fn log(&mut self, log: PresenceClientLog) -> Result<(), Error> {
+    async fn log(&mut self, log: BetoCoreLog) -> Result<(), Error> {
         let mut logs = self.logs.lock().unwrap();
         let mut call_count = self.call_count.lock().unwrap();
         logs.push(log);

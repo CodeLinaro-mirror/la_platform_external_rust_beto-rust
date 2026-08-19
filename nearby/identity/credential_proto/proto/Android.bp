@@ -24,6 +24,7 @@ filegroup {
         "credential.proto",
         "credential_book.proto",
         "metadata.proto",
+        "saved_device_record.proto",
     ],
 }
 
@@ -53,6 +54,8 @@ genrule {
         "credential_book.pb.thunks.cc",
         "metadata.c.pb.rs",
         "metadata.pb.thunks.cc",
+        "saved_device_record.c.pb.rs",
+        "saved_device_record.pb.thunks.cc",
     ],
 }
 

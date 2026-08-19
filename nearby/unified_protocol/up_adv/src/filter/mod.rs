@@ -16,20 +16,10 @@
 //! a valid Nearby Presence advertisement and if so which was its corresponding identity
 //! it matched with. Used as a first pass option to quickly check if a buffer should
 //! further processed.
+use crate::credential::book::CredentialBook;
+use crate::credential::fixed::FixedDiscoveryCryptoMaterial;
 use crate::credential::matched::MatchedCredential;
-use crate::header::{UpVersionHeader, V0Encoding, V1AdvHeader};
-use crate::legacy::data_elements::DataElementDeserializeError;
-use crate::legacy::deserialize::intermediate::{IntermediateAdvContents, LdtAdvContents};
-use crate::legacy::deserialize::DecryptedAdvContents;
-use crate::{
-    credential::{book::CredentialBook, v0::V0DiscoveryCryptoMaterial},
-    legacy::{
-        data_elements::actions::{self, ActionsDataElement},
-        deserialize::{DecryptError, DeserializedDataElement},
-        PacketFlavor,
-    },
-};
-use array_view::ArrayView;
+use crate::header::{FixedFormatType, V0AdvHeader};
 use core::fmt::Debug;
 use crypto_provider::CryptoProvider;
 
@@ -38,12 +28,12 @@ mod tests;
 
 /// The options to filter for in an advertisement payload.
 pub enum FilterOptions {
-    /// Filter criteria for matching against only v0 advertisements
-    V0FilterOptions(V0Filter),
-    /// Filter criteria for matching against only v1 advertisements
-    V1FilterOptions(V1Filter),
-    /// Criteria to filter for in both v0 and v1 advertisements
-    Either(V0Filter, V1Filter),
+    /// Filter criteria for matching against only Fixed advertisements
+    Fixed(FixedFilter),
+    /// Filter criteria for matching against only Standard advertisements
+    Standard(StandardFilter),
+    /// Criteria to filter for in both Fixed and Standard advertisements
+    Either(FixedFilter, StandardFilter),
 }
 
 /// Error returned when no advertisement matching the criteria was found.
@@ -54,10 +44,16 @@ pub struct NoMatch;
 #[derive(PartialEq, Debug)]
 pub struct InvalidLength;
 
-/// The criteria of what to filter for in a V0 advertisement.
-pub struct V0Filter {
+/// The criteria of what to filter for in a Fixed advertisement.
+pub struct FixedFilter {
     identity: IdentityFilterType,
-    data_elements: V0DataElementsFilter,
+}
+
+impl FixedFilter {
+    /// Creates a new FixedFilter with the given identity criteria.
+    pub fn new(identity: IdentityFilterType) -> Self {
+        Self { identity }
+    }
 }
 
 /// The type of identity to filter for.
@@ -77,26 +73,8 @@ pub enum FilterResult<M: MatchedCredential> {
     /// A public identity advertisement matching the filter criteria was detected.
     Public,
     /// A Private identity advertisement matching the filter criteria was detected and decrypted
-    /// with the contained `KeySeed`.
+    /// with the matched credential.
     Private(M),
-}
-
-/// The criteria of what data elements to filter for in a V0 advertisement.
-pub struct V0DataElementsFilter {
-    contains_tx_power: Option<bool>,
-    actions_filter: Option<V0ActionsFilter>,
-}
-
-/// The total number of unique boolean action types
-const NUM_ACTIONS: usize = 6;
-
-/// Specify which specific actions bits to filter on, will filter on if any of the specified
-/// actions are matched
-//TODO: do we need a more specific filter criteria, eg: only return if `(A AND B) || C` are found?
-// Potentially this could be pulled out more generally into a V0Filter trait which has many different
-// implementations.
-pub struct V0ActionsFilter {
-    actions: array_view::ArrayView<Option<actions::ActionType>, NUM_ACTIONS>,
 }
 
 impl FilterOptions {
@@ -114,35 +92,37 @@ impl FilterOptions {
         B: CredentialBook<'a>,
         P: CryptoProvider,
     {
-        UpVersionHeader::parse(adv)
-            .map(|(remaining, header)| match header {
-                UpVersionHeader::V0(encoding) => {
+        V0AdvHeader::parse(adv)
+            .map(|(remaining, header)| match header.fixed_format_type() {
+                FixedFormatType::Encrypted => {
                     let filter = match self {
-                        FilterOptions::V0FilterOptions(filter) => filter,
+                        FilterOptions::Fixed(filter) => filter,
                         FilterOptions::Either(filter, _) => filter,
                         _ => return Err(NoMatch),
                     };
-                    filter.match_v0_adv::<B, P>(encoding, cred_book, remaining)
+                    filter.match_encrypted_fixed_adv::<B, P>(cred_book, remaining)
                 }
-                UpVersionHeader::V1(header) => {
+                FixedFormatType::Unencrypted | FixedFormatType::WakeUp => {
+                    // Unencrypted and WakeUp fixed format are not fully supported yet.
+                    Err(NoMatch)
+                }
+                FixedFormatType::NoFixedFormat => {
+                    // This is a Standard advertisement.
                     let filter = match self {
-                        FilterOptions::V1FilterOptions(filter) => filter,
+                        FilterOptions::Standard(filter) => filter,
                         FilterOptions::Either(_, filter) => filter,
                         _ => return Err(NoMatch),
                     };
-                    filter.match_v1_adv::<B, P>(cred_book, remaining, header)
+                    filter.match_standard_adv::<B, P>(cred_book, remaining, header)
                 }
             })
             .map_err(|_| NoMatch)?
     }
 }
 
-impl V0Filter {
-    /// Filter for the provided criteria returning success if the advertisement bytes successfully
-    /// match the filter criteria
-    fn match_v0_adv<'a, B, P>(
+impl FixedFilter {
+    fn match_encrypted_fixed_adv<'a, B, P>(
         &self,
-        encoding: V0Encoding,
         cred_book: &'a B,
         remaining: &[u8],
     ) -> Result<FilterResult<B::Matched>, NoMatch>
@@ -150,141 +130,52 @@ impl V0Filter {
         B: CredentialBook<'a>,
         P: CryptoProvider,
     {
-        let contents =
-            IntermediateAdvContents::deserialize(encoding, remaining).map_err(|_| NoMatch)?;
-        match contents {
-            IntermediateAdvContents::Unencrypted(p) => match self.identity {
-                IdentityFilterType::Public | IdentityFilterType::Any => self
-                    .data_elements
-                    .match_v0_legible_adv(|| p.data_elements())
-                    .map(|()| FilterResult::Public),
-                _ => Err(NoMatch),
-            },
-            IntermediateAdvContents::Ldt(mut c) => match self.identity {
-                IdentityFilterType::Private | IdentityFilterType::Any => {
-                    let (legible_adv, m) =
-                        try_decrypt_and_match::<B, P>(cred_book.v0_iter(), &mut c)?;
-                    self.data_elements
-                        .match_v0_legible_adv(|| legible_adv.data_elements())
-                        .map(|()| FilterResult::Private(m))
-                }
-                _ => Err(NoMatch),
-            },
-        }
-    }
-}
-
-fn try_decrypt_and_match<'cred, B, P>(
-    v0_creds: B::V0Iterator,
-    adv: &mut LdtAdvContents,
-) -> Result<(DecryptedAdvContents, B::Matched), NoMatch>
-where
-    B: CredentialBook<'cred>,
-    P: CryptoProvider,
-{
-    for (crypto_material, m) in v0_creds {
-        let ldt = crypto_material.ldt_adv_cipher::<P>();
-        match adv.try_decrypt(&ldt) {
-            Ok(c) => return Ok((c, m)),
-            Err(e) => match e {
-                DecryptError::DecryptOrVerifyError => continue,
-            },
-        }
-    }
-    Err(NoMatch)
-}
-
-impl V0DataElementsFilter {
-    /// A legible adv is either plaintext to begin with, or decrypted contents from an encrypted adv
-    fn match_v0_legible_adv<F, I>(&self, data_elements: impl Fn() -> I) -> Result<(), NoMatch>
-    where
-        F: PacketFlavor,
-        I: Iterator<Item = Result<DeserializedDataElement<F>, DataElementDeserializeError>>,
-    {
-        match &self.contains_tx_power {
-            None => Ok(()),
-            Some(c) => {
-                if c == &data_elements()
-                    .any(|de| matches!(de, Ok(DeserializedDataElement::TxPower(_))))
-                {
-                    Ok(())
-                } else {
-                    Err(NoMatch)
-                }
-            }
-        }?;
-
-        match &self.actions_filter {
-            None => Ok(()),
-            Some(filter) => {
-                if let Some(_err) = data_elements().find_map(|result| result.err()) {
+        match self.identity {
+            IdentityFilterType::Private | IdentityFilterType::Any => {
+                // Fixed format encrypted length must be exactly 23 bytes.
+                if remaining.len() != 23 {
                     return Err(NoMatch);
                 }
-                // find if an actions DE exists, if so match on the provided action filter
-                let actions = data_elements().find_map(|de| match de {
-                    Ok(DeserializedDataElement::Actions(actions)) => Some(actions),
-                    _ => None,
-                });
-                if let Some(actions) = actions {
-                    filter.match_v0_actions(&actions)
-                } else {
+                let identity_hint = remaining[0];
+                if identity_hint != 0 {
                     return Err(NoMatch);
                 }
-            }
-        }?;
+                let short_salt_bytes: [u8; 2] = remaining[1..3].try_into().map_err(|_| NoMatch)?;
+                let v0_salt = ldt_np_adv::V0Salt::from(short_salt_bytes);
+                let salt_padder = ldt_np_adv::salt_padder::<P>(v0_salt);
+                let actual_ciphertext = &remaining[3..];
 
-        Ok(())
+                for (crypto_material, match_data) in cred_book.fixed_iter() {
+                    let ldt = crypto_material.ldt_adv_cipher::<P>();
+                    if ldt.decrypt_and_verify(actual_ciphertext, &salt_padder).is_ok() {
+                        return Ok(FilterResult::Private(match_data.clone()));
+                    }
+                }
+                Err(NoMatch)
+            }
+            _ => Err(NoMatch),
+        }
     }
 }
 
-impl V0ActionsFilter {
-    /// Creates a new filter from a slice of Actions to look for. Will succeed if any of the provided
-    /// actions are found. Maximum length of `actions` is 7, as there are 7 unique actions possible to
-    /// filter on for V0.
-    pub fn new_from_slice(actions: &[actions::ActionType]) -> Result<Self, InvalidLength> {
-        if actions.len() > NUM_ACTIONS {
-            return Err(InvalidLength);
-        }
-        let mut filter_actions = [None; NUM_ACTIONS];
-        for (i, action) in actions.iter().map(|action| Some(*action)).enumerate() {
-            // i will always be in bounds because the length is checked above
-            filter_actions[i] = action;
-        }
-        Ok(ArrayView::try_from_array(filter_actions, actions.len())
-            .map(|actions| Self { actions })
-            .expect("Length checked above, so this can't happen"))
-    }
+/// The criteria of what to filter for in a Standard advertisement.
+pub struct StandardFilter;
 
-    fn match_v0_actions<F: PacketFlavor>(
-        &self,
-        actions: &ActionsDataElement<F>,
-    ) -> Result<(), NoMatch> {
-        for action in self.actions.as_slice().iter() {
-            if actions.action.has_action(action.expect("This will always contain Some")) {
-                return Ok(());
-            }
-        }
-        Err(NoMatch)
-    }
-}
-
-/// The criteria of what to filter for in a V1 advertisement.
-pub struct V1Filter;
-
-impl V1Filter {
+impl StandardFilter {
     /// Filter for the provided criteria returning success if the advertisement bytes successfully
     /// match the filter criteria
     #[allow(clippy::extra_unused_type_parameters)]
-    fn match_v1_adv<'a, B, P>(
+    fn match_standard_adv<'a, B, P>(
         &self,
         _cred_book: &'a B,
         _remaining: &[u8],
-        _header: V1AdvHeader,
+        _header: V0AdvHeader,
     ) -> Result<FilterResult<B::Matched>, NoMatch>
     where
         B: CredentialBook<'a>,
         P: CryptoProvider,
     {
+        // Standard filter is not implemented yet.
         todo!()
     }
 }

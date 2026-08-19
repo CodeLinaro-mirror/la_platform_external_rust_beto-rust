@@ -7,13 +7,16 @@ license.workspace = true
 
 [features]
 jni = []
+test-utils = []
 
 [dependencies]
 async-trait = { workspace = true }
+jni = "0.22"
 thiserror.workspace = true
 uniffi.workspace = true
 log = "0.4.25"
 cfg-if.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 
 [lints]
 workspace = true

@@ -106,18 +106,21 @@ impl<C: CryptoProvider> Default for DefaultKeyStore<C> {
     }
 }
 
-impl<C: CryptoProvider + Sync + 'static> KeyStore<C> for DefaultKeyStore<C> {
-    fn ensure_key_exists() -> Result<(), KeyStoreError> {
+impl<C: CryptoProvider + Sync + 'static> DefaultKeyStore<C> {
+    fn ensure_key_exists(&self) -> Result<(), KeyStoreError> {
         if read_key_from_storage()?.is_none() {
             let mut rng = C::CryptoRng::new();
-            let key_bytes: [u8; 32] = rng.gen();
+            let key_bytes: [u8; 32] = rng.r#gen();
             let key = Aes256Key::from(key_bytes);
             write_key_to_storage(&key)?;
         }
         Ok(())
     }
+}
 
-    fn encrypt(plaintext: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
+impl<C: CryptoProvider + Sync + 'static> KeyStore<C> for DefaultKeyStore<C> {
+    fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
+        self.ensure_key_exists()?;
         let secret_key = read_key_from_storage()?.ok_or(KeyStoreError::KeyNotFound)?;
 
         let aead = <C::Aes256Gcm as AeadInit<_>>::new(&secret_key);
@@ -135,7 +138,7 @@ impl<C: CryptoProvider + Sync + 'static> KeyStore<C> for DefaultKeyStore<C> {
         Ok(result)
     }
 
-    fn decrypt(ciphertext: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
+    fn decrypt(&self, ciphertext: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
         const NONCE_SIZE: usize = 12;
         if ciphertext.len() < NONCE_SIZE {
             return Err(KeyStoreError::CryptoError(
@@ -156,7 +159,7 @@ impl<C: CryptoProvider + Sync + 'static> KeyStore<C> for DefaultKeyStore<C> {
             .map_err(|_| KeyStoreError::CryptoError("Decryption failed".to_string()))
     }
 
-    fn delete_key() -> Result<(), KeyStoreError> {
+    fn delete_key(&self) -> Result<(), KeyStoreError> {
         if read_key_from_storage()?.is_some() {
             clear_storage()
         } else {
@@ -183,7 +186,7 @@ mod tests {
     #[serial]
     fn test_ensure_key_exists_creates_key() -> Result<(), KeyStoreError> {
         setup()?;
-        DefaultKeyStore::<CryptoProviderImpl>::ensure_key_exists()?;
+        DefaultKeyStore::<CryptoProviderImpl>::default().ensure_key_exists()?;
         let key = read_key_from_storage()?;
         assert!(key.is_some());
         Ok(())
@@ -193,11 +196,12 @@ mod tests {
     #[serial]
     fn test_encrypt_decrypt_private_key() -> Result<(), KeyStoreError> {
         setup()?;
-        DefaultKeyStore::<CryptoProviderImpl>::ensure_key_exists()?;
+        let keystore = DefaultKeyStore::<CryptoProviderImpl>::default();
+        keystore.ensure_key_exists()?;
         let raw_private_key = [42u8; 32];
 
-        let encrypted_key = DefaultKeyStore::<CryptoProviderImpl>::encrypt(&raw_private_key)?;
-        let decrypted_key = DefaultKeyStore::<CryptoProviderImpl>::decrypt(&encrypted_key)?;
+        let encrypted_key = keystore.encrypt(&raw_private_key)?;
+        let decrypted_key = keystore.decrypt(&encrypted_key)?;
 
         assert_eq!(decrypted_key, raw_private_key);
         Ok(())
@@ -207,15 +211,16 @@ mod tests {
     #[serial]
     fn test_key_is_persistent_in_keystore() -> Result<(), KeyStoreError> {
         setup()?;
-        DefaultKeyStore::<CryptoProviderImpl>::ensure_key_exists()?;
+        let keystore = DefaultKeyStore::<CryptoProviderImpl>::default();
+        keystore.ensure_key_exists()?;
         let raw_private_key1 = [42u8; 32];
         let raw_private_key2 = [24u8; 32];
 
-        let encrypted_key1 = DefaultKeyStore::<CryptoProviderImpl>::encrypt(&raw_private_key1)?;
-        let encrypted_key2 = DefaultKeyStore::<CryptoProviderImpl>::encrypt(&raw_private_key2)?;
+        let encrypted_key1 = keystore.encrypt(&raw_private_key1)?;
+        let encrypted_key2 = keystore.encrypt(&raw_private_key2)?;
 
-        let decrypted_key1 = DefaultKeyStore::<CryptoProviderImpl>::decrypt(&encrypted_key1)?;
-        let decrypted_key2 = DefaultKeyStore::<CryptoProviderImpl>::decrypt(&encrypted_key2)?;
+        let decrypted_key1 = keystore.decrypt(&encrypted_key1)?;
+        let decrypted_key2 = keystore.decrypt(&encrypted_key2)?;
 
         assert_eq!(decrypted_key1, raw_private_key1);
         assert_eq!(decrypted_key2, raw_private_key2);
@@ -226,10 +231,11 @@ mod tests {
     #[serial]
     fn test_decrypt_with_invalid_data_errors() -> Result<(), KeyStoreError> {
         setup()?;
-        DefaultKeyStore::<CryptoProviderImpl>::ensure_key_exists()?;
+        let keystore = DefaultKeyStore::<CryptoProviderImpl>::default();
+        keystore.ensure_key_exists()?;
         // Using a key that is too short to be valid
         let invalid_encrypted_key = vec![1, 2, 3];
-        let result = DefaultKeyStore::<CryptoProviderImpl>::decrypt(&invalid_encrypted_key);
+        let result = keystore.decrypt(&invalid_encrypted_key);
         assert!(result.is_err());
         Ok(())
     }
@@ -238,8 +244,9 @@ mod tests {
     #[serial]
     fn test_delete_key() -> Result<(), KeyStoreError> {
         setup()?;
-        DefaultKeyStore::<CryptoProviderImpl>::ensure_key_exists()?;
-        DefaultKeyStore::<CryptoProviderImpl>::delete_key()?;
+        let keystore = DefaultKeyStore::<CryptoProviderImpl>::default();
+        keystore.ensure_key_exists()?;
+        keystore.delete_key()?;
         let key = read_key_from_storage()?;
         assert!(key.is_none());
         Ok(())
@@ -249,7 +256,7 @@ mod tests {
     #[serial]
     fn test_delete_non_existent_key_errors() -> Result<(), KeyStoreError> {
         setup()?;
-        assert!(DefaultKeyStore::<CryptoProviderImpl>::delete_key().is_err());
+        assert!(DefaultKeyStore::<CryptoProviderImpl>::default().delete_key().is_err());
         Ok(())
     }
 

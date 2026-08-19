@@ -14,7 +14,6 @@
 
 #![allow(dead_code, unused_imports)]
 
-#[cfg(feature = "encrypted_identity")]
 pub(crate) mod credentials_database;
 pub(crate) mod preferences_manager_impl;
 
@@ -54,12 +53,26 @@ impl Key for DeviceName {
     type Value = String;
 }
 
+fn platform_device_type_to_up_device_type(
+    dt: device_info::api::DeviceType,
+) -> unified_protocol_common::DeviceType {
+    match dt {
+        device_info::api::DeviceType::Phone => unified_protocol_common::DeviceType::Phone,
+        device_info::api::DeviceType::Laptop => unified_protocol_common::DeviceType::Laptop,
+        device_info::api::DeviceType::Tablet => unified_protocol_common::DeviceType::Tablet,
+        device_info::api::DeviceType::Desktop => unified_protocol_common::DeviceType::Desktop,
+        device_info::api::DeviceType::Tv => unified_protocol_common::DeviceType::Tv,
+        device_info::api::DeviceType::Watch => unified_protocol_common::DeviceType::Watch,
+        device_info::api::DeviceType::Unknown => unified_protocol_common::DeviceType::Unknown,
+    }
+}
+
 /// Device type preference.
 pub struct DeviceType {}
 impl values::Sealed for DeviceType {}
 impl IdentityManagerPreference for DeviceType {
     fn default_value() -> <Self as Key>::Value {
-        device_info::device_type() as u8
+        platform_device_type_to_up_device_type(device_info::device_type()) as u8
     }
 }
 impl Key for DeviceType {
@@ -132,6 +145,58 @@ impl Key for ProviderVisibilities {
     type Value = String;
 }
 
+/// Device profile image URI preference.
+pub struct DeviceProfileUri {}
+impl values::Sealed for DeviceProfileUri {}
+impl IdentityManagerPreference for DeviceProfileUri {
+    fn default_value() -> <Self as Key>::Value {
+        String::new()
+    }
+}
+impl Key for DeviceProfileUri {
+    const KEY: &'static str = "device_profile_uri";
+    type Value = String;
+}
+
+/// Max background visibility preference.
+pub struct MaxBackgroundVisibility {}
+impl values::Sealed for MaxBackgroundVisibility {}
+impl IdentityManagerPreference for MaxBackgroundVisibility {
+    fn default_value() -> <Self as Key>::Value {
+        unified_protocol_common::VisibilityScope::SelfScope as u32
+    }
+}
+impl Key for MaxBackgroundVisibility {
+    const KEY: &'static str = "max_background_visibility";
+    type Value = u32;
+}
+
+/// Is saved devices enabled preference.
+pub struct IsSavedDevicesEnabled {}
+impl values::Sealed for IsSavedDevicesEnabled {}
+impl IdentityManagerPreference for IsSavedDevicesEnabled {
+    fn default_value() -> <Self as Key>::Value {
+        false
+    }
+}
+impl Key for IsSavedDevicesEnabled {
+    const KEY: &'static str = "is_saved_devices_enabled";
+    type Value = bool;
+}
+
+/// Is background visibility enabled preference.
+pub struct IsBackgroundVisibilityEnabled {}
+impl values::Sealed for IsBackgroundVisibilityEnabled {}
+impl IdentityManagerPreference for IsBackgroundVisibilityEnabled {
+    fn default_value() -> <Self as Key>::Value {
+        true
+    }
+}
+impl Key for IsBackgroundVisibilityEnabled {
+    const KEY: &'static str = "is_background_visibility_enabled";
+    type Value = bool;
+}
+
 /// Encapsulates all the values for possible identity manager preferences.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IdentityManagerPreferences {
@@ -149,6 +214,14 @@ pub struct IdentityManagerPreferences {
     pub device_manufacturer: <DeviceManufacturer as Key>::Value,
     /// The visibilities configured for each provider.
     pub provider_visibilities: HashMap<String, Vec<i32>>,
+    /// The profile image URI.
+    pub device_profile_uri: <DeviceProfileUri as Key>::Value,
+    /// The max background visibility.
+    pub max_background_visibility: <MaxBackgroundVisibility as Key>::Value,
+    /// Whether saved devices is enabled.
+    pub is_saved_devices_enabled: <IsSavedDevicesEnabled as Key>::Value,
+    /// Whether background visibility is enabled.
+    pub is_background_visibility_enabled: <IsBackgroundVisibilityEnabled as Key>::Value,
 }
 
 impl Default for IdentityManagerPreferences {
@@ -161,6 +234,10 @@ impl Default for IdentityManagerPreferences {
             device_model_name: DeviceModelName::default_value(),
             device_manufacturer: DeviceManufacturer::default_value(),
             provider_visibilities: HashMap::new(),
+            device_profile_uri: DeviceProfileUri::default_value(),
+            max_background_visibility: MaxBackgroundVisibility::default_value(),
+            is_saved_devices_enabled: IsSavedDevicesEnabled::default_value(),
+            is_background_visibility_enabled: IsBackgroundVisibilityEnabled::default_value(),
         }
     }
 }
@@ -194,6 +271,26 @@ pub(crate) trait PreferencesManager: Send + Sync {
     fn set_provider_visibilities(
         &mut self,
         value: HashMap<String, Vec<i32>>,
+    ) -> Result<(), StorageError>;
+    /// Sets the device profile image URI.
+    fn set_device_profile_uri(
+        &mut self,
+        value: <DeviceProfileUri as Key>::Value,
+    ) -> Result<(), StorageError>;
+    /// Sets the max background visibility.
+    fn set_max_background_visibility(
+        &mut self,
+        value: <MaxBackgroundVisibility as Key>::Value,
+    ) -> Result<(), StorageError>;
+    /// Sets whether saved devices is enabled.
+    fn set_is_saved_devices_enabled(
+        &mut self,
+        value: <IsSavedDevicesEnabled as Key>::Value,
+    ) -> Result<(), StorageError>;
+    /// Sets whether background visibility is enabled.
+    fn set_is_background_visibility_enabled(
+        &mut self,
+        value: <IsBackgroundVisibilityEnabled as Key>::Value,
     ) -> Result<(), StorageError>;
 }
 

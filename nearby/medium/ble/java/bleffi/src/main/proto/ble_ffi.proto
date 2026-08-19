@@ -45,6 +45,8 @@ message FfiScanRequest {
 
   string uuid = 1;
   Priority priority = 2;
+  repeated bytes service_data = 3;
+  bytes service_data_mask = 4;
 }
 
 message FfiScanResult {
@@ -99,6 +101,7 @@ message FfiAdvertiseRequest {
   bytes data = 2;
   Priority priority = 3;
   bool is_connectable = 4;
+  bool is_extended = 5;
 }
 
 message FfiAdvertiseResult {

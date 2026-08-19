@@ -20,12 +20,13 @@
 //
 //
 
+use crate::medium::adhoc_network::AdhocNetworkManager;
 use crate::medium::manager::{
-    NC_BLE_SERVICE_DATA_UUID, NP_BLE_SERVICE_DATA_UUID, TXT_KEY_BROADCAST_PACKET, TXT_KEY_PORT,
-    UP_MDNS_SERVICE_TYPE,
+    TXT_KEY_BROADCAST_PACKET, TXT_KEY_PORT, UP_BLE_SERVICE_DATA_UUID, UP_MDNS_SERVICE_TYPE,
 };
 use crate::medium::{
-    BroadcastMedium, BroadcastMediumRequest, BroadcastPriority, ContentTypeHint, MediumError,
+    BroadcastMedium, BroadcastMediumRequest, BroadcastPriority, ConnectionServerInfo,
+    ContentTypeHint, MediumError, WIFI_AWARE_SERVICE_NAME,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -36,6 +37,7 @@ use std::collections::HashMap;
 use std::mem;
 use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
+use tokio_util::sync::CancellationToken;
 
 /// Manages the state and operations for broadcasting across different mediums.
 ///
@@ -54,6 +56,9 @@ pub(super) struct BroadcastState {
     /// This is an `Option` because mDNS may not always be available or enabled. When present,
     /// `MdnsBroadcast` handles the logic for mDNS advertising.
     mdns_broadcast: Option<AsyncMutex<MdnsBroadcast>>,
+    /// Manages Wi-Fi Aware publishing (broadcasting).
+    wifi_aware_broadcast: Option<AsyncMutex<WifiAwareBroadcast>>,
+    supported_mediums: Vec<BroadcastMedium>,
 }
 
 impl BroadcastState {
@@ -68,10 +73,28 @@ impl BroadcastState {
     /// * `ble` - An `Arc` to the `BleApi` for BLE operations.
     /// * `mdns_api` - An `Option<Arc<dyn MdnsApi>>` for mDNS operations. If `None`, mDNS
     ///   broadcasting will be disabled.
-    pub(super) fn new(ble: Arc<dyn BleApi>, mdns_api: Option<Arc<dyn MdnsApi>>) -> Self {
+    pub(super) fn new(
+        ble: Arc<dyn BleApi>,
+        mdns_api: Option<Arc<dyn MdnsApi>>,
+        adhoc_network_manager: Arc<dyn AdhocNetworkManager>,
+        is_wifi_aware_supported: bool,
+    ) -> Self {
+        let mut supported_mediums = vec![BroadcastMedium::BleLegacy, BroadcastMedium::BleExtended];
+        if mdns_api.is_some() {
+            supported_mediums.push(BroadcastMedium::Mdns);
+        }
+        let wifi_aware_broadcast = if is_wifi_aware_supported {
+            supported_mediums.push(BroadcastMedium::WifiAware);
+            Some(AsyncMutex::new(WifiAwareBroadcast::new(adhoc_network_manager)))
+        } else {
+            None
+        };
+
         Self {
             ble_broadcast: AsyncMutex::new(BleBroadcast::new(ble)),
             mdns_broadcast: mdns_api.map(|api| AsyncMutex::new(MdnsBroadcast::new(api))),
+            wifi_aware_broadcast,
+            supported_mediums,
         }
     }
 
@@ -112,6 +135,18 @@ impl BroadcastState {
                 warn!("Mdns broadcast update failed. {e}");
             }
         }
+        if let Some(wifi_aware_broadcast) = self.wifi_aware_broadcast.as_ref() {
+            let mut wifi_aware_broadcast = wifi_aware_broadcast.lock().await;
+            if let Err(e) = wifi_aware_broadcast
+                .update(Self::get_broadcast_request_by_medium(
+                    &requests,
+                    BroadcastMedium::WifiAware,
+                ))
+                .await
+            {
+                warn!("Wifi Aware broadcast update failed. {e:?}");
+            }
+        }
         Ok(())
     }
 
@@ -121,11 +156,7 @@ impl BroadcastState {
     /// necessary APIs (e.g., mDNS). This allows the system to adapt to different environments
     /// and configurations.
     pub(super) fn supported_broadcast_mediums(&self) -> &[BroadcastMedium] {
-        if self.mdns_broadcast.is_some() {
-            &[BroadcastMedium::BleLegacy, BroadcastMedium::BleExtended, BroadcastMedium::Mdns]
-        } else {
-            &[BroadcastMedium::BleLegacy, BroadcastMedium::BleExtended]
-        }
+        &self.supported_mediums
     }
 
     /// Filters a list of `BroadcastMediumRequest`s, returning only those that match the
@@ -246,8 +277,8 @@ impl BleBroadcast {
 
         // Determine the service UUID based on the content type hint.
         let service_uuid = match request.content_type_hint {
-            ContentTypeHint::Up => NP_BLE_SERVICE_DATA_UUID,
-            ContentTypeHint::Legacy => NC_BLE_SERVICE_DATA_UUID,
+            ContentTypeHint::Up => UP_BLE_SERVICE_DATA_UUID,
+            ContentTypeHint::Legacy => return None,
             ContentTypeHint::DctIos => {
                 todo!()
             }
@@ -349,6 +380,74 @@ impl MdnsBroadcast {
                 }
                 Err(e) => {
                     log::error!("Failed to start mDNS registration for {service_key:?}: {e:?}");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+struct WifiAwareBroadcast {
+    adhoc_network_manager: Arc<dyn AdhocNetworkManager>,
+    active_publishes: Vec<(Box<dyn wifi_aware::WifiAwarePublishHandle>, BroadcastMediumRequest)>,
+}
+
+impl WifiAwareBroadcast {
+    fn new(adhoc_network_manager: Arc<dyn AdhocNetworkManager>) -> Self {
+        Self { adhoc_network_manager, active_publishes: vec![] }
+    }
+
+    async fn update(
+        &mut self,
+        mut requests: Vec<BroadcastMediumRequest>,
+    ) -> Result<(), MediumError> {
+        let lock = self.adhoc_network_manager.adhoc_wifi_lock();
+        let _lock_guard = lock.lock().await;
+        let mut unchanged = vec![];
+        for (handle, request) in self.active_publishes.drain(..) {
+            if requests.contains(&request) {
+                requests.retain(|r| *r != request);
+                unchanged.push((handle, request));
+            } else if let Err(e) = handle.stop_publishing().await {
+                error!("Failed to stop Wi-Fi Aware publishing: {e:?}");
+            }
+        }
+        self.active_publishes.extend(unchanged);
+
+        for request in requests {
+            let udp_port = match &request.server_info {
+                Some(ConnectionServerInfo::Udp { server_port }) => *server_port,
+                _ => {
+                    error!("WifiAwareBroadcast requires UDP server info");
+                    return Err(MediumError::BroadcastStart);
+                }
+            };
+
+            let encoded_ssi = crate::medium::utils::encode_wifi_aware_ssi(&request.content);
+            let publish_config = wifi_aware::WifiAwarePublishConfig {
+                service_name: WIFI_AWARE_SERVICE_NAME.to_string(),
+                service_info: encoded_ssi,
+                port: Some(udp_port),
+                password: Some(crate::medium::WIFI_AWARE_PAIRING_PASSPHRASE.to_string()),
+                pairing_config: Some(wifi_aware::WifiAwarePairingConfig {
+                    is_pairing_enabled: true,
+                    is_pairing_match_filter_supported: false,
+                    peer_device_alias: None,
+                }),
+            };
+
+            let cancellation_token = CancellationToken::new();
+            match self
+                .adhoc_network_manager
+                .start_wifi_aware_publishing(publish_config, cancellation_token)
+                .await
+            {
+                Ok(handle) => {
+                    self.active_publishes.push((handle, request));
+                }
+                Err(e) => {
+                    error!("Failed to start Wi-Fi Aware publishing: {e:?}");
+                    return Err(MediumError::BroadcastStart);
                 }
             }
         }

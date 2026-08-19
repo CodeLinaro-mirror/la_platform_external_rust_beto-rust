@@ -19,17 +19,23 @@
 //
 //
 #[allow(clippy::unwrap_used)]
-#[cfg(all(test, feature = "encrypted_identity"))]
+#[cfg(test)]
 mod auth_impl_tests;
-#[cfg(all(test, feature = "encrypted_identity"))]
+#[cfg(test)]
 mod credential_database_impl_tests;
-#[cfg(all(test, feature = "encrypted_identity"))]
+#[cfg(test)]
 mod credential_manager_impl_tests;
-#[cfg(all(test, feature = "encrypted_identity"))]
+#[cfg(test)]
 mod fake_credentials;
 #[cfg(test)]
 mod fake_preferences;
-#[cfg(all(test, feature = "encrypted_identity"))]
+#[cfg(test)]
+mod identity_credential_provider_tests;
+#[cfg(test)]
 mod manager_impl_tests;
 #[cfg(test)]
 mod preferences_manager_impl_tests;
+#[cfg(test)]
+mod saved_devices_provider_tests;
+#[cfg(test)]
+mod temporary_credential_tests;

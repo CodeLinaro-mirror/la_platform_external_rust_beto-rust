@@ -20,7 +20,10 @@
 //
 
 package {
-    default_visibility: ["//external/rust/beto-rust/nearby:__subpackages__"],
+    default_visibility: [
+        "//external/rust/beto-rust/nearby:__subpackages__",
+        "//packages/modules/BetterTogether:__subpackages__",
+    ],
     default_applicable_licenses: ["external_rust_beto-rust_license"],
 }
 
@@ -36,12 +39,20 @@ rust_library_rlib {
     srcs: ["src/lib.rs"],
     features: [
         "std",
-        "jni",
     ],
     rustlibs: [
         "libcfg_if",
         "liblog_rust",
         "libthiserror",
+        "libtokio",
     ],
+    target: {
+        android: {
+            features: ["jni"],
+            rustlibs: [
+                "libjni",
+            ],
+        },
+    },
     proc_macros: ["libasync_trait"],
 }

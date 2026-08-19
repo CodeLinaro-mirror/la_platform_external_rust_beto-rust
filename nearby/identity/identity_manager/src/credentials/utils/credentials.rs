@@ -22,6 +22,7 @@
 
 use super::encryption;
 use crate::errors::CredentialsError;
+use crate::IDENTITY_TAG;
 
 use chrono::{DateTime, Duration, Utc};
 use credential_proto::proto::{BroadcastCredential, DeviceIdentityMetaData, DiscoveryCredential};
@@ -35,19 +36,20 @@ use ldt_np_adv::{V0IdentityToken, V0_IDENTITY_TOKEN_LEN};
 use protobuf::Serialize;
 use std::collections::HashMap;
 use up_adv::{
-    credential::{metadata, v0::V0, v1::V1},
-    extended::{V1IdentityToken, V1_IDENTITY_TOKEN_LEN},
+    credential::{fixed::Fixed, metadata, standard::Standard},
+    v0::{IdentityToken, IDENTITY_TOKEN_LEN},
 };
 
 // --- Constants, unchanged ---
-const KEY_SEED_BYTE_SIZE: usize = 32;
-const IDENTITY_TOKEN_V0_BYTE_SIZE: usize = 14;
-const IDENTITY_TOKEN_V1_BYTE_SIZE: usize = 16;
+pub(crate) const KEY_SEED_BYTE_SIZE: usize = 32;
+pub(crate) const IDENTITY_TOKEN_V0_BYTE_SIZE: usize = 14;
+pub(crate) const IDENTITY_TOKEN_V1_BYTE_SIZE: usize = 16;
+pub(crate) const HMAC_KEY_BYTE_SIZE: usize = 32;
 const CREDENTIAL_EXPIRATION_DURATION_MS: i64 = 5 * 24 * 60 * 60 * 1000; // 5 days.
 const CREDENTIAL_ACTIVE_TIME_OFFSET_MILLIS: i64 = 30 * 60 * 1000; // 30 minutes.
 
 //TODO: replace these params with phenotype flags:
-const CURRENT_CREDENTIAL_VERSION: i64 = 3;
+pub(crate) const CURRENT_CREDENTIAL_VERSION: i64 = 3;
 const REGENERATE_CREDENTIALS_TO_LATEST_VERSION: bool = false;
 
 /// Creates a pair of Local and Shared credentials.
@@ -78,6 +80,7 @@ where
         encryption::create_key_seed::<C>(IDENTITY_TOKEN_V1_BYTE_SIZE).to_vec(),
     );
     broadcast_credential.set_credential_version(CURRENT_CREDENTIAL_VERSION);
+    broadcast_credential.set_visibility_scope(metadata.visibility_scope());
 
     // 8. Convert to DiscoveryCredential, passing the provider's public key
     let discovery_credential = convert::<C>(&broadcast_credential, metadata)?;
@@ -106,21 +109,21 @@ fn convert<C: CryptoProvider>(
         .identity_token_v0()
         .try_into()
         .map_err(|_| CredentialsError::InvalidCredentialMaterial)?;
-    let identity_token_v1: [u8; V1_IDENTITY_TOKEN_LEN] = local
+    let identity_token_v1: [u8; IDENTITY_TOKEN_LEN] = local
         .identity_token_v1()
         .try_into()
         .map_err(|_| CredentialsError::InvalidCredentialMaterial)?;
     let hkdf = np_hkdf::NpKeySeedHkdf::<C>::new(key_seed);
     let metadata_bytes =
         metadata.serialize().map_err(|_| CredentialsError::InvalidCredentialMaterial)?;
-    let encrypted_metadata_bytes_v0 = metadata::encrypt_metadata::<C, V0>(
+    let encrypted_metadata_bytes_v0 = metadata::encrypt_metadata::<C, Fixed>(
         &hkdf,
         V0IdentityToken::from(identity_token_v0),
         metadata_bytes.as_slice(),
     );
-    let encrypted_metadata_bytes_v1 = metadata::encrypt_metadata::<C, V1>(
+    let encrypted_metadata_bytes_v1 = metadata::encrypt_metadata::<C, Standard>(
         &hkdf,
-        V1IdentityToken::from(identity_token_v1),
+        IdentityToken::from(identity_token_v1),
         metadata_bytes.as_slice(),
     );
     let identity_token_hmac_key_v0 =
@@ -151,6 +154,22 @@ fn convert<C: CryptoProvider>(
     cred.set_credential_version(CURRENT_CREDENTIAL_VERSION);
     cred.set_visibility_scope(visibility_scope);
 
+    // In production, the connection_signature_verification_key (RPK) is populated out-of-band by the
+    // IdentityProvider (e.g., GIdP). However, for test scenarios, we inject it here directly since
+    // FakeIdentityProvider is not generic over CryptoProvider and modifying it to compute keys
+    // would be complex. This also ensures all internal unit tests relying on create_credential_pair
+    // receive a fully well-formed DiscoveryCredential without needing provider mocking boilerplate.
+    #[cfg(any(test, feature = "test-utils"))]
+    {
+        use crypto_provider::ed25519::KeyPairImpl as _;
+        use crypto_provider::ed25519::PublicKeyImpl as _;
+        let permit = crypto_provider::ed25519::RawPrivateKeyPermit::default();
+        let raw_priv: &crypto_provider::ed25519::RawPrivateKey = key_seed;
+        let keypair = <<C as CryptoProvider>::Ed25519 as crypto_provider::ed25519::Ed25519Provider>::KeyPair::from_raw_private_key(raw_priv, &permit);
+        let public_key = keypair.public_key().to_bytes();
+        cred.set_connection_signature_verification_key(public_key.to_vec());
+    }
+
     Ok(cred)
 }
 
@@ -169,13 +188,14 @@ fn is_broadcast_credential_valid(credential: &BroadcastCredential) -> bool {
         || credential.identity_token_v0().len() != IDENTITY_TOKEN_V0_BYTE_SIZE
         || credential.identity_token_v1().len() != IDENTITY_TOKEN_V1_BYTE_SIZE
     {
-        log::warn!("Credential not advertiseable due to incorrect key material size.");
+        log::warn!(target: IDENTITY_TAG, "Credential not advertiseable due to incorrect key material size.");
         return false;
     }
 
     // Check credential version for rollback.
     if credential.credential_version() > CURRENT_CREDENTIAL_VERSION {
         log::warn!(
+            target: IDENTITY_TAG,
             "Credential version has been rolled back! Force regenerate all credentials with default version."
         );
         return false;
@@ -186,6 +206,7 @@ fn is_broadcast_credential_valid(credential: &BroadcastCredential) -> bool {
         && (credential.credential_version() != CURRENT_CREDENTIAL_VERSION)
     {
         log::warn!(
+            target: IDENTITY_TAG,
             "Dogfood testing credential upgrade: this device is force upgrading credentials to the latest released version."
         );
         return false;
@@ -204,6 +225,14 @@ pub(crate) fn find_active_credential(
     creds.iter().find(|cred| is_active_credential(cred.start_time_millis(), cred.end_time_millis()))
 }
 
+pub(crate) fn find_active_discovery_credential<'msg>(
+    creds: protobuf::RepeatedView<'msg, DiscoveryCredential>,
+) -> Option<credential_proto::proto::DiscoveryCredentialView<'msg>> {
+    creds
+        .into_iter()
+        .find(|cred| is_active_credential(cred.start_time_millis(), cred.end_time_millis()))
+}
+
 pub(crate) fn find_mut_active_credential(
     creds: &mut [BroadcastCredential],
 ) -> Option<&mut BroadcastCredential> {
@@ -212,7 +241,7 @@ pub(crate) fn find_mut_active_credential(
         .find(|cred| is_active_credential(cred.start_time_millis(), cred.end_time_millis()))
 }
 
-fn is_active_credential(start_time_millis: i64, end_time_millis: i64) -> bool {
+pub(crate) fn is_active_credential(start_time_millis: i64, end_time_millis: i64) -> bool {
     let now = Utc::now().timestamp_millis();
     ensure_valid_timestamp(start_time_millis, -CREDENTIAL_ACTIVE_TIME_OFFSET_MILLIS) <= now
         && now < ensure_valid_timestamp(end_time_millis, CREDENTIAL_ACTIVE_TIME_OFFSET_MILLIS)
@@ -234,7 +263,7 @@ pub(crate) fn replace_credential_encrypted_metadata<C: CryptoProvider>(
         .try_into()
         .expect("V0 identity token length should never be incorrect.");
     #[allow(clippy::expect_used)]
-    let identity_token_v1: [u8; V1_IDENTITY_TOKEN_LEN] = broadcast_cred
+    let identity_token_v1: [u8; IDENTITY_TOKEN_LEN] = broadcast_cred
         .identity_token_v1()
         .try_into()
         .expect("V0 identity token length should never be incorrect.");
@@ -242,14 +271,14 @@ pub(crate) fn replace_credential_encrypted_metadata<C: CryptoProvider>(
     let hkdf = np_hkdf::NpKeySeedHkdf::<C>::new(key_seed);
     let metadata_bytes = new_metadata.serialize().unwrap_or_default();
 
-    let encrypted_metadata_bytes_v0 = metadata::encrypt_metadata::<C, V0>(
+    let encrypted_metadata_bytes_v0 = metadata::encrypt_metadata::<C, Fixed>(
         &hkdf,
         V0IdentityToken::from(identity_token_v0),
         metadata_bytes.as_slice(),
     );
-    let encrypted_metadata_bytes_v1 = metadata::encrypt_metadata::<C, V1>(
+    let encrypted_metadata_bytes_v1 = metadata::encrypt_metadata::<C, Standard>(
         &hkdf,
-        V1IdentityToken::from(identity_token_v1),
+        IdentityToken::from(identity_token_v1),
         metadata_bytes.as_slice(),
     );
 

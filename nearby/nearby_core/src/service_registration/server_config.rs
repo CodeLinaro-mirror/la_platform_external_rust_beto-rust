@@ -15,7 +15,9 @@
 //
 
 use crate::api::VisibilityScope;
-use crate::medium::{ConnectionServerId, ConnectionServerInfo, ConnectionServerType};
+use crate::medium::{
+    ConnectionMedium, ConnectionServerId, ConnectionServerInfo, ConnectionServerType,
+};
 use crate::service_registration::ServiceInfo;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -32,6 +34,7 @@ pub(super) struct ConnectionServerConfigV2 {
     requested_server_types: HashSet<ConnectionServerType>,
     server_info: HashMap<ConnectionServerType, ConnectionServerInfo>,
     supported_server_types: HashSet<ConnectionServerType>,
+    pending_update: bool,
 }
 
 impl ConnectionServerConfigV2 {
@@ -41,6 +44,7 @@ impl ConnectionServerConfigV2 {
             requested_server_types: HashSet::new(),
             server_info: HashMap::new(),
             supported_server_types,
+            pending_update: false,
         }
     }
 
@@ -54,8 +58,21 @@ impl ConnectionServerConfigV2 {
             if self.supported_server_types.contains(&ConnectionServerType::L2cap) {
                 let _ = next_requested.insert(ConnectionServerType::L2cap);
             }
-            if self.supported_server_types.contains(&ConnectionServerType::Udp) {
-                let _ = next_requested.insert(ConnectionServerType::Udp);
+            if self
+                .supported_server_types
+                .contains(&ConnectionServerType::Udp(ConnectionMedium::WifiLan))
+            {
+                let _ = next_requested.insert(ConnectionServerType::Udp(ConnectionMedium::WifiLan));
+            }
+            if self
+                .supported_server_types
+                .contains(&ConnectionServerType::Udp(ConnectionMedium::WifiAware))
+            {
+                let _ =
+                    next_requested.insert(ConnectionServerType::Udp(ConnectionMedium::WifiAware));
+            }
+            if self.supported_server_types.contains(&ConnectionServerType::Nfc) {
+                let _ = next_requested.insert(ConnectionServerType::Nfc);
             }
         }
 
@@ -63,6 +80,7 @@ impl ConnectionServerConfigV2 {
             None
         } else {
             self.requested_server_types = next_requested;
+            self.pending_update = true;
             let mut action = HashMap::new();
             for &st in &self.requested_server_types {
                 let id = server_id(st);
@@ -77,6 +95,7 @@ impl ConnectionServerConfigV2 {
         &mut self,
         new_server_info: HashMap<ConnectionServerId, ConnectionServerInfo>,
     ) -> bool {
+        self.pending_update = false;
         let mut next_server_info = HashMap::new();
         for &st in &self.requested_server_types {
             let id = server_id(st);
@@ -91,6 +110,11 @@ impl ConnectionServerConfigV2 {
             self.server_info = next_server_info;
             true
         }
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn is_pending_update(&self) -> bool {
+        self.pending_update
     }
 
     #[allow(dead_code)]

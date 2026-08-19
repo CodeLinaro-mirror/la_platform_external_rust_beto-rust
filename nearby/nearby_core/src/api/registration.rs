@@ -21,7 +21,8 @@
 //
 
 use crate::api::{
-    DeviceToDeviceError, QrCodeData, ServerAuthenticationResult, ServiceId, VisibilityScope,
+    DeviceToDeviceError, OutOfBandDiscoveryPayload, ServerAuthenticationResult, ServiceId,
+    VisibilityScope,
 };
 use async_trait::async_trait;
 use tokio::sync::{oneshot, watch};
@@ -69,7 +70,7 @@ impl ServiceConfig {
 
     /// Returns the authorization policy.
     pub fn authorization_policy(&self) -> AuthenticationPolicy {
-        self.authorization_policy
+        self.authorization_policy.clone()
     }
 
     /// Option to broadcast all the time, ambiently, instead of when there is a wakeup broadcast.
@@ -132,16 +133,21 @@ pub trait RegisteredService: Send + Sync {
     /// a connection. Returns `None` if the service is unregistered.
     async fn next_session(&self) -> Option<ServerAuthenticationResult>;
 
-    /// Generates a QR code payload for this service.
+    /// Generates an out-of-band discovery payload for this service.
     ///
-    /// Out-of-band discovery via QR codes provides a secure and easy way for
+    /// Out-of-band discovery via mediums like QR codes or NFC provides a secure and easy way for
     /// clients to find and connect to this service.
-    fn get_qr_code_payload(&self) -> QrCodeData;
+    async fn get_out_of_band_discovery_payload(
+        &self,
+    ) -> Result<OutOfBandDiscoveryPayload, DeviceToDeviceError>;
 
-    /// Notifies the service that a QR code from a client has been scanned locally.
+    /// Notifies the service that an out-of-band discovery payload from a client has been received locally.
     ///
-    /// This can be used to initiate a connection back to the client that showed the QR code.
-    fn on_qr_code_payload(&self, data: QrCodeData);
+    /// This can be used to initiate a connection back to the client that shared the payload.
+    async fn on_out_of_band_discovery_payload(
+        &self,
+        data: OutOfBandDiscoveryPayload,
+    ) -> Result<(), DeviceToDeviceError>;
 
     /// Sets unsecured metadata to be sent to clients before authentication.
     ///
@@ -161,27 +167,29 @@ pub trait RegisteredService: Send + Sync {
 /// Policy governing authentication for a service connection.
 ///
 /// Specifies visibility, attestation requirements, and PIN comparison behavior.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthenticationPolicy {
+    /// Whether fallback to PIN compare is allowed if connection cannot be authenticated another way.
+    pin_compare_fallback_allowed: bool,
+    /// Whether authentication by proving possession of a previously distributed discovery
+    /// credential (public key) is allowed when the relying party has no other information
+    /// about the other device (e.g. non-mutual contacts or scanned QR codes).
+    one_way_credential_allowed: bool,
     /// The required attestation level for connecting devices.
     required_attestation_profile: AttestationProfile,
-    /// Configuration for PIN-based authentication.
-    pin_comparison: PinComparison,
+    /// The required attested application IDs.
+    required_attested_app_ids: Vec<String>,
 }
 
-/// Options for PIN comparison during connection establishment.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
-pub enum PinComparison {
-    /// PIN comparison is not allowed; only cryptographic authentication is used.
-    #[default]
-    NotAllowed,
-    /// PIN comparison is allowed as a fallback if cryptographic trust is not established.
-    FallbackAllowed {
-        /// Whether a single-button confirmation (without typing a PIN) is allowed.
-        single_confirm_allowed: bool,
-    },
-    /// Force to use PIN-code comparison even if devices can be authenticated through credential.
-    CredentialPossessionNotAllowed,
+impl Default for AuthenticationPolicy {
+    fn default() -> Self {
+        Self {
+            pin_compare_fallback_allowed: true,
+            one_way_credential_allowed: true,
+            required_attestation_profile: AttestationProfile::None,
+            required_attested_app_ids: Vec::new(),
+        }
+    }
 }
 
 impl Clone for Box<dyn RegisteredService> {
@@ -191,12 +199,29 @@ impl Clone for Box<dyn RegisteredService> {
 }
 
 impl AuthenticationPolicy {
-    /// Returns a new instance of `AuthorizationPolicy`.
+    /// Returns a new instance of `AuthenticationPolicy`.
     pub fn new(
+        pin_compare_fallback_allowed: bool,
+        one_way_credential_allowed: bool,
         required_attestation_profile: AttestationProfile,
-        pin_comparison: PinComparison,
+        required_attested_app_ids: Vec<String>,
     ) -> AuthenticationPolicy {
-        Self { required_attestation_profile, pin_comparison }
+        Self {
+            pin_compare_fallback_allowed,
+            one_way_credential_allowed,
+            required_attestation_profile,
+            required_attested_app_ids,
+        }
+    }
+
+    /// Returns whether fallback to PIN compare is allowed.
+    pub fn pin_compare_fallback_allowed(&self) -> bool {
+        self.pin_compare_fallback_allowed
+    }
+
+    /// Returns whether authentication by proving possession of a one-way discovery credential is allowed.
+    pub fn one_way_credential_allowed(&self) -> bool {
+        self.one_way_credential_allowed
     }
 
     /// Returns the required attestation profile.
@@ -204,9 +229,9 @@ impl AuthenticationPolicy {
         self.required_attestation_profile
     }
 
-    /// Returns the PIN comparison configuration.
-    pub fn pin_comparison(&self) -> PinComparison {
-        self.pin_comparison
+    /// Returns the required attested application IDs.
+    pub fn required_attested_app_ids(&self) -> &[String] {
+        &self.required_attested_app_ids
     }
 }
 
@@ -219,9 +244,12 @@ impl AuthenticationPolicy {
 /// requirements, e.g. migrating from l2cap to wifi lan and back as client sessions start and stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OptimizationProfile {
+    /// The client wants a session optimized for fast small messages.
+    #[default]
+    SmallMessage,
+
     /// The client wants high throughput to transfer a large amount of data, and is willing to accept
     /// some setup latency to do that.
-    #[default]
     BulkTransfer,
 
     /// The client is going to be streaming real data and is willing to accept a lossy connection in

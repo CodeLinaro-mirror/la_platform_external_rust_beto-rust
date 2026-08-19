@@ -28,16 +28,15 @@ use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests;
 
 #[derive(Debug)]
-pub(super) struct WifiMediumApi {
+pub(crate) struct WifiMediumApi {
     /// The Wi-Fi Direct API interface.
-    #[allow(unused)]
-    pub(super) wifi_direct_api: Arc<AsyncMutex<dyn WifiDirectMedium>>,
+    pub(crate) wifi_direct_api: Arc<AsyncMutex<dyn WifiDirectMedium>>,
     /// The Wi-Fi Utilities API interface.
-    #[allow(unused)]
-    pub(super) wifi_utilities_api: Option<Arc<dyn WifiMediumUtilities>>,
+    pub(crate) wifi_utilities_api: Option<Arc<dyn WifiMediumUtilities>>,
 }
 
 /// WifiMediumApi
@@ -49,16 +48,11 @@ impl WifiMediumApi {
     const DFS_START_FREQ_MHZ: u32 = 5260;
     const DFS_END_FREQ_MHZ: u32 = 5720;
 
-    pub(super) fn new(
+    pub(crate) fn new(
         wifi_direct_api: Arc<AsyncMutex<dyn WifiDirectMedium>>,
         wifi_utilities_api: Option<Arc<dyn WifiMediumUtilities>>,
     ) -> Self {
         Self { wifi_direct_api, wifi_utilities_api }
-    }
-
-    #[cfg_attr(not(any(test, feature = "test-util")), allow(dead_code))]
-    pub fn validate_ssid_and_passphrase(ssid: &str, passphrase: &str) -> bool {
-        !ssid.is_empty() && !passphrase.is_empty()
     }
 
     #[allow(unused)]
@@ -134,18 +128,20 @@ impl WifiMediumApi {
     }
 
     pub fn select_optimal_wifi_frequency(
-        local_frequencies: &[u32],
-        remote_frequencies: &[u32],
-        local_ap_frequency: Option<u32>,
-        remote_ap_frequency: Option<u32>,
+        client_frequencies: &[u32],
+        host_frequencies: &[u32],
+        client_ap_frequency: Option<u32>,
+        host_ap_frequency: Option<u32>,
         scan_frequencies: Option<HashMap<u32, u32>>,
     ) -> Result<u32, MediumError> {
-        log::info!("Local AP frequency:  {local_ap_frequency:?}");
-        log::info!("Remote AP frequency: {remote_ap_frequency:?}");
+        log::info!("Client AP frequency:  {client_ap_frequency:?}");
+        log::info!("Host AP frequency: {host_ap_frequency:?}");
+        log::info!("Client frequencies: {client_frequencies:?}");
+        log::info!("Host frequencies: {host_frequencies:?}");
 
-        let local_set: HashSet<_> = local_frequencies.iter().copied().collect();
-        let remote_set: HashSet<_> = remote_frequencies.iter().copied().collect();
-        let shared_frequencies: HashSet<_> = local_set.intersection(&remote_set).copied().collect();
+        let client_set: HashSet<_> = client_frequencies.iter().copied().collect();
+        let host_set: HashSet<_> = host_frequencies.iter().copied().collect();
+        let shared_frequencies: HashSet<_> = client_set.intersection(&host_set).copied().collect();
         if shared_frequencies.is_empty() {
             log::info!("No shared frequencies are available");
             return Err(MediumError::InvalidState);
@@ -168,12 +164,13 @@ impl WifiMediumApi {
             freqs_5g = Self::sort_frequencies_by_busyness(&freqs_5g, &scan_map);
         }
 
+        // Prioritize SCC on the host if possible, or on the client as a fallback
         Self::prioritize_scc_frequency_if_exists(
-            &remote_ap_frequency,
+            &client_ap_frequency,
             &mut freqs_2g,
             &mut freqs_5g,
         );
-        Self::prioritize_scc_frequency_if_exists(&local_ap_frequency, &mut freqs_2g, &mut freqs_5g);
+        Self::prioritize_scc_frequency_if_exists(&host_ap_frequency, &mut freqs_2g, &mut freqs_5g);
 
         log::info!("Available 2GHz frequencies: {freqs_2g:?}");
         log::info!("Available 5GHz frequencies: {freqs_5g:?}");

@@ -13,9 +13,11 @@ workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-ble = { workspace = true, features = ["jni"]}
+ble = { workspace = true, features = ["jni"], optional = true}
 jni.workspace = true
 protobuf.workspace = true
+uuid.workspace = true
+tokio.workspace = true
 
 [features]
-"jni" = []
+"jni" = ["dep:ble"]

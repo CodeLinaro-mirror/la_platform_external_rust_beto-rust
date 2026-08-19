@@ -396,3 +396,100 @@ pub(crate) fn generate_port(input: &str) -> u16 {
     // Map the u64 hash result to the ephemeral port range
     (MIN_PORT as u64 + (val % PORT_RANGE as u64)) as u16
 }
+
+const MAX_TXT_RECORD_ENTRY_LEN: usize = 255;
+
+/// Encodes raw advertisement bytes into a TXT record structure for Wi-Fi Aware SSI.
+/// The format is:
+/// - txtvers=1
+/// - b=<first chunk (up to 253 bytes)>
+/// - b1=<second chunk (up to 252 bytes)>
+/// - ...
+#[allow(dead_code)]
+#[allow(clippy::indexing_slicing)]
+pub(crate) fn encode_wifi_aware_ssi(adv_data: &[u8]) -> Vec<u8> {
+    let mut txt = Vec::new();
+
+    // 1. Add txtvers=1
+    let txtvers = b"txtvers=1";
+    txt.push(txtvers.len() as u8);
+    txt.extend_from_slice(txtvers);
+
+    // 2. Add b, b1, b2, ...
+    let mut offset = 0;
+    let mut chunk_idx = 0;
+    while offset < adv_data.len() {
+        let key = if chunk_idx == 0 { "b".to_string() } else { format!("b{chunk_idx}") };
+        let key_bytes = key.as_bytes();
+        // Max size of the whole entry (len + key + '=' + val) is MAX_TXT_RECORD_ENTRY_LEN+1
+        // So entry len is up to MAX_TXT_RECORD_ENTRY_LEN).
+        // len(entry) = len(key) + 1 (=) + len(val) <= MAX_TXT_RECORD_ENTRY_LEN
+        let max_val_len = MAX_TXT_RECORD_ENTRY_LEN - 1 - key_bytes.len();
+        let chunk_len = std::cmp::min(adv_data.len() - offset, max_val_len);
+        let val_bytes = &adv_data[offset..offset + chunk_len];
+
+        let mut entry = Vec::new();
+        entry.extend_from_slice(key_bytes);
+        entry.push(b'=');
+        entry.extend_from_slice(val_bytes);
+
+        txt.push(entry.len() as u8);
+        txt.extend(entry);
+
+        offset += chunk_len;
+        chunk_idx += 1;
+    }
+    txt
+}
+
+/// Decodes Wi-Fi Aware SSI TXT record bytes back into raw advertisement bytes.
+#[allow(dead_code)]
+pub(crate) fn decode_wifi_aware_ssi(txt_bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut adv_data = Vec::new();
+    let mut chunks = std::collections::HashMap::new();
+    let mut offset = 0;
+
+    while offset < txt_bytes.len() {
+        let len = *txt_bytes.get(offset).ok_or_else(|| "Index out of bounds".to_string())? as usize;
+        offset += 1;
+        if offset + len > txt_bytes.len() {
+            return Err("Truncated TXT record".to_string());
+        }
+        let entry = txt_bytes
+            .get(offset..offset + len)
+            .ok_or_else(|| "Invalid entry length".to_string())?;
+        offset += len;
+
+        if let Some(pos) = entry.iter().position(|&b| b == b'=') {
+            let key = std::str::from_utf8(
+                entry.get(..pos).ok_or_else(|| "Invalid key slice".to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+            let val = entry.get(pos + 1..).ok_or_else(|| "Invalid value slice".to_string())?;
+            let _ = chunks.insert(key.to_string(), val.to_vec());
+        } else {
+            return Err("Invalid TXT record entry (missing =)".to_string());
+        }
+    }
+
+    if let Some(txtvers) = chunks.get("txtvers") {
+        if txtvers != b"1" {
+            return Err(format!("Unsupported txtvers: {txtvers:?}"));
+        }
+    } else {
+        return Err("Missing txtvers".to_string());
+    }
+
+    let mut chunk_idx = 0;
+    loop {
+        let key = if chunk_idx == 0 { "b".to_string() } else { format!("b{chunk_idx}") };
+        if let Some(val) = chunks.remove(&key) {
+            adv_data.extend(val);
+            chunk_idx += 1;
+        } else {
+            break;
+        }
+    }
+
+    Ok(adv_data)
+}

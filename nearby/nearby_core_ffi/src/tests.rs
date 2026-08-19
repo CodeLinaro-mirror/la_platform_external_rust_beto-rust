@@ -24,3 +24,5 @@
 mod android_e2e_tests;
 #[cfg(target_os = "android")]
 mod android_fakes;
+
+mod addr_tests;

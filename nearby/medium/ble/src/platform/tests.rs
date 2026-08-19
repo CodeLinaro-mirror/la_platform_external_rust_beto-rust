@@ -24,3 +24,7 @@
 mod android_fakes;
 #[cfg(target_os = "android")]
 mod android_tests;
+
+#[cfg(feature = "test-utils")]
+#[allow(clippy::panic)]
+mod virtual_ble_tests;

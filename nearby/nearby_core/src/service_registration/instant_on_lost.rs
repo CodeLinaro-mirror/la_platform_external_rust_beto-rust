@@ -17,7 +17,7 @@
 use crate::api::VisibilityScope;
 use crate::medium::BroadcastMedium;
 use crate::service_registration::scheme_encoder::EncodingSchemeV2;
-use identity_codec::api_v2::SectionEncoding;
+use identity_codec::api::SectionEncoding;
 use identity_codec::types::AdvertisementFormat;
 use std::collections::{HashMap, HashSet};
 use std::mem;
@@ -56,12 +56,16 @@ impl InstantOnLostManagerV2 {
         &mut self,
         encoding_scheme: &EncodingSchemeV2,
         mediums: &HashSet<BroadcastMedium>,
+        has_active_temp_creds: bool,
     ) -> (Option<u64>, HashMap<BroadcastMedium, HashMap<VisibilityScope, SectionEncoding>>) {
         let mut updated_active_sections = HashSet::new();
 
         for &medium in mediums {
-            let active_visibilities =
+            let mut active_visibilities =
                 self.get_active_visibilities_for_medium(medium, encoding_scheme);
+            if has_active_temp_creds && !active_visibilities.contains(&VisibilityScope::Contacts) {
+                active_visibilities.push(VisibilityScope::Contacts);
+            }
             for scope in active_visibilities {
                 let _ = updated_active_sections
                     .insert(AdvertisementSectionKey { medium, visibility_scope: scope });
@@ -119,7 +123,10 @@ impl InstantOnLostManagerV2 {
                 }
             }
 
-            if !medium_sections.is_empty() {
+            if !medium_sections.is_empty()
+                || (has_active_temp_creds
+                    && medium.advertisement_format() == AdvertisementFormat::V1)
+            {
                 let _ = result.insert(medium, medium_sections);
             }
         }

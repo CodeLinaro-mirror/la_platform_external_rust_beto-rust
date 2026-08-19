@@ -20,70 +20,50 @@
 //
 //
 
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
-use crate::api::{CoapRequest, CoapResponse};
 use crate::api::{
     DeviceInfo, DeviceToDeviceError, HttpRequest, HttpResponse, OptimizationProfile,
     VisibilityScope, WebTransportSession,
 };
 use async_trait::async_trait;
 use std::fmt::Debug;
+use tokio::sync::oneshot;
+use tokio::sync::oneshot::Receiver;
+use tokio_util::sync::CancellationToken;
 
 /// Base trait for all types of sessions.
-pub trait Session: Send + Sync {}
-
-impl<T: Session + ?Sized> Session for Box<T> {}
-
-/// A client session that uses the Constrained Application Protocol (CoAP) for communication.
-///
-/// CoAP is a specialized web transfer protocol for use with constrained nodes and
-/// constrained networks (e.g., low-power, lossy). It provides a request/response
-/// interaction model between application endpoints and includes key concepts of the Web
-/// such as URIs and Internet media types.
 #[async_trait]
-pub trait SmallMessageClientSession: Session {
-    /// Sends a CoAP request and returns the response.
-    ///
-    /// This is an asynchronous operation that waits for the peer to acknowledge
-    /// and respond to the request.
-    #[cfg(not(any(feature = "blaze", feature = "soong")))]
-    async fn send_request(&self, request: CoapRequest)
-        -> Result<CoapResponse, DeviceToDeviceError>;
-
-    /// Creates a new high-bandwidth session (HTTP/3) from this session.
-    ///
-    /// Negotiating a high-bandwidth medium is a heavyweight operation and will trigger radio medium
-    /// and bandwidth upgrades. This can add setup time if a high-bandwidth medium is not already
-    /// available.
-    ///
-    /// The call will block until the high bandwidth session is available.
-    ///
-    /// High-bandwidth sessions can be expensive in terms of power and should only be held when high
-    /// throughput is needed.
-    ///
-    /// These sessions are not hierarchical, meaning the client is responsible for tracking and closing
-    /// them independently.
-    ///
-    /// # Arguments
-    /// * `optimization_profile` - The optimization profile for the new session.
-    ///
-    /// # Returns
-    /// A [Result] containing the [HighBandwidthClientSession] on success.
-    async fn split_high_bandwidth_session(
-        &self,
-        optimization_profile: OptimizationProfile,
-    ) -> Result<Box<dyn HighBandwidthClientSession>, DeviceToDeviceError>;
+pub trait Session: Send + Sync {
+    /// Returns the unique identifier for this client session.
+    fn client_session_id(&self) -> &ClientSessionId;
 
     /// Closes the session and releases resources.
-    async fn close(self: Box<Self>);
+    async fn close(&self);
+
+    /// Notifies session close event.
+    fn on_closed(&self) -> Option<oneshot::Receiver<()>>;
 }
 
-/// Represents a high-bandwidth client-side session with a nearby device.
-///
-/// A high-bandwidth session provides additional methods for creating HTTP and
-/// WebTransport clients.
 #[async_trait]
-pub trait HighBandwidthClientSession: SmallMessageClientSession {
+impl<T: Session + ?Sized> Session for Box<T> {
+    fn client_session_id(&self) -> &ClientSessionId {
+        self.as_ref().client_session_id()
+    }
+
+    async fn close(&self) {
+        self.as_ref().close().await;
+    }
+
+    fn on_closed(&self) -> Option<Receiver<()>> {
+        (**self).on_closed()
+    }
+}
+
+/// A client-side session with a nearby device.
+///
+/// Provides methods for sending HTTP requests, creating WebTransport sessions,
+/// and splitting off new sessions with different optimization profiles.
+#[async_trait]
+pub trait ClientSession: Session {
     /// Sends an HTTP request and returns the response.
     async fn send_request(&self, request: HttpRequest)
         -> Result<HttpResponse, DeviceToDeviceError>;
@@ -93,17 +73,23 @@ pub trait HighBandwidthClientSession: SmallMessageClientSession {
         &self,
     ) -> Result<Box<dyn WebTransportSession>, DeviceToDeviceError>;
 
-    /// Creates a new client session optimized for fast small messages (CoAP) from this session.
+    /// Creates a new client session from this session with the specified optimization profile.
     ///
-    /// These sessions are not hierarchical, meaning the client is responsible for tracking and closing
-    /// them independently.
+    /// Negotiating a new session is a heavyweight operation and will trigger radio medium
+    /// upgrades or downgrades.
+    ///
+    /// The call will block until the new session is available.
+    ///
+    /// # Arguments
+    /// * `optimization_profile` - The optimization profile for the new session.
     ///
     /// # Returns
-    /// A [Result] containing the [SmallMessageClientSession] on success.
-    #[cfg(not(any(feature = "blaze", feature = "soong")))]
-    async fn split_small_message_session(
+    /// A [Result] containing the new [ClientSession] on success.
+    async fn split_session(
         &self,
-    ) -> Result<Box<dyn SmallMessageClientSession>, DeviceToDeviceError>;
+        optimization_profile: OptimizationProfile,
+        cancellation_token: CancellationToken,
+    ) -> Result<Box<dyn ClientSession>, DeviceToDeviceError>;
 }
 
 /// Represents the result of an authentication attempt.
@@ -128,35 +114,78 @@ pub enum AuthenticationResult<S: Session> {
 }
 
 /// A handler for managing the PIN code comparison process.
+#[async_trait]
 pub trait PinCompareHandler<S: Session>: Send + Sync + Debug {
+    /// Returns the client session ID.
+    fn client_session_id(&self) -> &ClientSessionId;
+
+    /// Returns the device info.
+    fn device_info(&self) -> &DeviceInfo;
+
     /// Returns the PIN code to be displayed to the user.
     fn pin_code(&self) -> &str;
     /// Retrieves the unsecured metadata provided by the peer, if any.
     fn unsecured_metadata(&self) -> Option<&[u8]>;
-    /// Returns true if a single-button confirmation (without typing a PIN) is allowed.
-    fn pin_compare_single_confirm_allowed(&self) -> bool;
     /// Accepts the PIN code and returns the established session.
-    fn accept(self: Box<Self>) -> Result<S, DeviceToDeviceError>;
+    async fn accept(self: Box<Self>) -> Result<S, DeviceToDeviceError>;
     /// Rejects the PIN code and terminates the connection attempt.
-    fn reject(self: Box<Self>);
+    async fn reject(self: Box<Self>);
+}
+
+/// Error indicating a failure to parse a `ClientSessionId` into a `u64`.
+#[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
+pub enum ClientSessionIdError {
+    /// The string is not a valid hex string.
+    #[error("invalid hex: {0}")]
+    InvalidHex(String),
+    /// The decoded byte length is invalid (must be exactly 8 bytes for u64).
+    #[error("invalid length: expected 8 bytes, got {0}")]
+    InvalidLength(usize),
 }
 
 /// Identifier for an individual client session.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct ClientSessionId(pub String);
+
+impl From<u64> for ClientSessionId {
+    fn from(id: u64) -> Self {
+        ClientSessionId(hex::encode(id.to_le_bytes()))
+    }
+}
+
+impl TryFrom<ClientSessionId> for u64 {
+    type Error = ClientSessionIdError;
+
+    fn try_from(id: ClientSessionId) -> Result<Self, Self::Error> {
+        let bytes =
+            hex::decode(&id.0).map_err(|e| ClientSessionIdError::InvalidHex(e.to_string()))?;
+        let array: [u8; 8] =
+            bytes.try_into().map_err(|v: Vec<u8>| ClientSessionIdError::InvalidLength(v.len()))?;
+        Ok(u64::from_le_bytes(array))
+    }
+}
+
+impl TryFrom<&ClientSessionId> for u64 {
+    type Error = ClientSessionIdError;
+
+    fn try_from(id: &ClientSessionId) -> Result<Self, Self::Error> {
+        let bytes =
+            hex::decode(&id.0).map_err(|e| ClientSessionIdError::InvalidHex(e.to_string()))?;
+        let array: [u8; 8] =
+            bytes.try_into().map_err(|v: Vec<u8>| ClientSessionIdError::InvalidLength(v.len()))?;
+        Ok(u64::from_le_bytes(array))
+    }
+}
 
 /// Represents a server-side session, established when a client connects to a registered
 /// service.
 ///
 /// This session represents an ongoing interaction with a single connected client.
-/// It provides a stream of [`ServerSessionEvent`]s to handle incoming requests.
+/// It provides a stream of [`ServerSideClientSessionEvent`]s to handle incoming requests.
 #[async_trait]
-pub trait ServerSession: Session {
+pub trait ServerSideClientSession: Session {
     /// Clones the session into a new box.
-    fn box_clone(&self) -> Box<dyn ServerSession>;
-
-    /// Returns the unique identifier for this client session.
-    fn client_session_id(&self) -> &ClientSessionId;
+    fn box_clone(&self) -> Box<dyn ServerSideClientSession>;
 
     /// Returns the device information associated with the remote client.
     fn device(&self) -> &DeviceInfo;
@@ -168,18 +197,15 @@ pub trait ServerSession: Session {
     ///
     /// This method waits for incoming requests (HTTP, CoAP, etc.) or state changes.
     /// Returns `None` if the session has ended or been closed.
-    async fn server_session_event(&self) -> Option<ServerSessionEvent>;
+    async fn client_session_event(&self) -> Option<ServerSideClientSessionEvent>;
 }
 
-/// Events that can occur on a [`ServerSession`].
+/// Events that can occur on a [`ServerSideClientSession`].
 ///
 /// These events represent incoming requests from a connected client.
-pub enum ServerSessionEvent {
+pub enum ServerSideClientSessionEvent {
     /// An incoming HTTP request.
     Http(Box<dyn HttpRequestHandler>),
-    /// An incoming CoAP request.
-    #[cfg(not(any(feature = "blaze", feature = "soong")))]
-    Coap(Box<dyn CoapRequestHandler>),
     /// An incoming WebTransport session request.
     WebTransport(Box<dyn WebTransportSession>),
 }
@@ -187,30 +213,64 @@ pub enum ServerSessionEvent {
 /// Trait for handling incoming HTTP requests on the server side.
 #[async_trait]
 pub trait HttpRequestHandler: Send + Sync {
-    /// Returns the received HTTP request.
-    fn request(&self) -> &HttpRequest;
+    /// Takes ownership of the received HTTP request, if available.
+    fn take_request(&self) -> Option<HttpRequest>;
     /// Sends an HTTP response back to the client.
     async fn respond(&self, response: HttpResponse) -> Result<(), DeviceToDeviceError>;
 }
 
-/// Trait for handling incoming CoAP requests on the server side.
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
-#[async_trait]
-pub trait CoapRequestHandler: Send + Sync {
-    /// Returns the received CoAP request.
-    fn request(&self) -> &CoapRequest;
-    /// Sends a CoAP response back to the client.
-    async fn respond(&self, response: CoapResponse) -> Result<(), DeviceToDeviceError>;
-}
-
-impl Clone for Box<dyn ServerSession> {
-    fn clone(&self) -> Box<dyn ServerSession> {
+impl Clone for Box<dyn ServerSideClientSession> {
+    fn clone(&self) -> Box<dyn ServerSideClientSession> {
         self.box_clone()
     }
 }
 
 /// Represents the result of an authentication attempt from the server side.
-pub type ServerAuthenticationResult = AuthenticationResult<Box<dyn ServerSession>>;
+pub type ServerAuthenticationResult = AuthenticationResult<Box<dyn ServerSideClientSession>>;
 
 /// A handler for managing the PIN code comparison process on the server side.
-pub type ServerPinCompareHandler = dyn PinCompareHandler<Box<dyn ServerSession>>;
+pub type ServerPinCompareHandler = dyn PinCompareHandler<Box<dyn ServerSideClientSession>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::DeviceInfo;
+
+    #[test]
+    fn test_client_session_id_default() {
+        let session_id = ClientSessionId::default();
+        assert_eq!(session_id.0, "");
+    }
+
+    #[test]
+    fn test_client_session_id_conversions() {
+        let original: u64 = 0x1234567890abcdef;
+        let session_id = ClientSessionId::from(original);
+
+        let parsed_owned = u64::try_from(session_id.clone());
+        assert_eq!(parsed_owned, Ok(original));
+
+        let parsed_ref = u64::try_from(&session_id);
+        assert_eq!(parsed_ref, Ok(original));
+
+        // Test non-hex characters returns InvalidHex error
+        let invalid_hex = ClientSessionId("not-hex-chars-12".to_string());
+        assert!(matches!(u64::try_from(invalid_hex), Err(ClientSessionIdError::InvalidHex(_))));
+
+        // Test odd length returns InvalidHex error
+        let odd_len = ClientSessionId("1".to_string());
+        assert!(matches!(u64::try_from(odd_len), Err(ClientSessionIdError::InvalidHex(_))));
+
+        // Test valid hex but invalid byte length (must be 8 bytes / 16 chars)
+        let short_len = ClientSessionId("12".to_string());
+        assert_eq!(u64::try_from(short_len), Err(ClientSessionIdError::InvalidLength(1)));
+    }
+
+    #[test]
+    fn test_device_info_default() {
+        let device_info = DeviceInfo::default();
+        assert_eq!(device_info.id(), 0);
+        assert_eq!(device_info.name().raw_device_name(), "");
+        assert_eq!(device_info.profile_image_url(), None);
+    }
+}

@@ -51,6 +51,9 @@ use std::time::Duration;
 pub mod api;
 /// Module to provide BLE implementation.
 pub mod platform;
+/// Virtual BLE module for multi-device simulation.
+#[cfg(feature = "test-utils")]
+pub mod virtual_ble;
 
 /// Ble to access BLE APIs.
 /// Return [`dyn BleApi`] to swap the implementation for different platforms.
@@ -66,7 +69,14 @@ impl Clone for Ble {
 #[allow(unused_variables)]
 pub fn get(request_timeout: Duration) -> Result<Ble, BleLibError> {
     cfg_if::cfg_if! {
-        if #[cfg(target_vendor = "apple")] {
+        if #[cfg(feature = "jni")] {
+            use crate::platform::android_jni::JniBle as BleImpl;
+            let ble = BleImpl::get(request_timeout)?;
+            Ok(Box::new(ble))
+        } else if #[cfg(target_os = "android")] {
+           let ble = crate::platform::android::AndroidBle::get(request_timeout)?;
+           Ok(Box::new(ble))
+        } else if #[cfg(target_vendor = "apple")] {
             use crate::platform::macos::Ble as BleImpl;
             let ble = BleImpl::get(request_timeout)?;
             Ok(Box::new(ble))
@@ -74,17 +84,6 @@ pub fn get(request_timeout: Duration) -> Result<Ble, BleLibError> {
             use crate::platform::windows::Ble as BleImpl;
             let ble = BleImpl::get(request_timeout)?;
             Ok(Box::new(ble))
-        } else if #[cfg(target_os = "android")] {
-            cfg_if::cfg_if! {
-                if #[cfg(feature = "jni")] {
-                    use crate::platform::android_jni::JniBle as BleImpl;
-                    let ble = BleImpl::get(request_timeout)?;
-                    Ok(Box::new(ble))
-                } else {
-                    let ble = crate::platform::android::AndroidBle::get(request_timeout)?;
-                    Ok(Box::new(ble))
-                }
-            }
         } else {
             Err(BleLibError::BleUnsupported)
         }

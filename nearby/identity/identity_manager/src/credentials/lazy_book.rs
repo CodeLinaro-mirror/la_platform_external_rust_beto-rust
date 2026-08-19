@@ -26,10 +26,10 @@ use credential_proto::proto::DiscoveryCredential;
 use std::sync::Arc;
 use unified_protocol_common::ProviderName;
 use up_adv::credential::book::CredentialBook;
+use up_adv::credential::fixed;
 use up_adv::credential::matched::MatchedCredentialWithId;
-use up_adv::credential::v0::V0DiscoveryCredential;
-use up_adv::credential::v1::V1DiscoveryCredential;
-use up_adv::extended::identity_hint::IdentityHint;
+use up_adv::credential::standard;
+use up_adv::v0::identity_hint::IdentityHint;
 
 /// A credential book that loads credentials from the database on demand.
 ///
@@ -63,6 +63,7 @@ impl LazyDiscoveryCredentialBook {
                     database
                         .get_remote_credentials(provider_name)
                         .ok()
+                        .flatten()
                         .map(|book| {
                             book.contacts_remote_credentials()
                                 .into_iter()
@@ -78,31 +79,32 @@ impl LazyDiscoveryCredentialBook {
 
 impl<'a> CredentialBook<'a> for LazyDiscoveryCredentialBook {
     type Matched = EncryptedMetadata;
-    type V0Crypto = V0DiscoveryCredential;
-    type V1Crypto = V1DiscoveryCredential;
-    type V0Iterator = Box<dyn Iterator<Item = (Self::V0Crypto, Self::Matched)> + 'a + Send>;
-    type V1Iterator = Box<dyn Iterator<Item = (Self::V1Crypto, Self::Matched)> + 'a + Send>;
+    type FixedCrypto = fixed::FixedDiscoveryCredential;
+    type StandardCrypto = standard::DiscoveryCredential;
+    type FixedIterator = Box<dyn Iterator<Item = (Self::FixedCrypto, Self::Matched)> + 'a + Send>;
+    type StandardIterator =
+        Box<dyn Iterator<Item = (Self::StandardCrypto, Self::Matched)> + 'a + Send>;
 
-    fn v0_iter(&'a self) -> Self::V0Iterator {
+    fn fixed_iter(&'a self) -> Self::FixedIterator {
         Self::iter_creds(self.database.as_ref(), &self.provider_names, |cred| {
             let key_seed: [u8; 32] = cred.key_seed().try_into().ok()?;
             let hmac: [u8; 32] = cred.identity_token_hmac_key_v0().try_into().ok()?;
-            let v0_cred = V0DiscoveryCredential::new(key_seed, hmac);
+            let fixed_cred = fixed::FixedDiscoveryCredential::new(key_seed, hmac);
             Some((
-                v0_cred,
+                fixed_cred,
                 EncryptedMetadata::new(cred.encrypted_metadata_bytes_v0().to_vec(), cred.id()),
             ))
         })
     }
 
-    fn v1_iter(&'a self) -> Self::V1Iterator {
+    fn standard_iter(&'a self) -> Self::StandardIterator {
         Self::iter_creds(self.database.as_ref(), &self.provider_names, |cred| {
             let key_seed: [u8; 32] = cred.key_seed().try_into().ok()?;
             let short_hmac: [u8; 32] =
                 cred.identity_token_short_salt_adv_hmac_key_v1().try_into().ok()?;
             let extended_hmac: [u8; 32] =
                 cred.identity_token_extended_salt_adv_hmac_key_v1().try_into().ok()?;
-            let v1_cred = V1DiscoveryCredential::new(
+            let standard_cred = standard::DiscoveryCredential::new(
                 key_seed,
                 // TODO: Use actual identity hint from credential.
                 IdentityHint::from_byte(0),
@@ -110,7 +112,7 @@ impl<'a> CredentialBook<'a> for LazyDiscoveryCredentialBook {
                 extended_hmac,
             );
             Some((
-                v1_cred,
+                standard_cred,
                 EncryptedMetadata::new(cred.encrypted_metadata_bytes_v1().to_vec(), cred.id()),
             ))
         })
@@ -120,7 +122,9 @@ impl<'a> CredentialBook<'a> for LazyDiscoveryCredentialBook {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity_storage::credentials_database::CredentialsDatabase;
+    use crate::identity_storage::credentials_database::{
+        CredentialsDatabase, SavedDevicesDatabase,
+    };
     use credential_proto::proto::RemoteCredentialBook;
     use std::sync::Mutex;
     use storage::StorageError;
@@ -133,10 +137,10 @@ mod tests {
         fn get_remote_credentials(
             &self,
             provider_name: &ProviderName,
-        ) -> Result<RemoteCredentialBook, StorageError> {
+        ) -> Result<Option<RemoteCredentialBook>, StorageError> {
             #[allow(clippy::unwrap_used)]
             self.calls.lock().unwrap().push(provider_name.clone());
-            Ok(RemoteCredentialBook::default())
+            Ok(Some(RemoteCredentialBook::default()))
         }
         fn insert_remote_credentials(
             &self,
@@ -180,6 +184,23 @@ mod tests {
         }
     }
 
+    impl SavedDevicesDatabase for MockDatabase {
+        fn insert_saved_device_records(
+            &self,
+            _: credential_proto::proto::SavedDeviceRecordBook,
+        ) -> Result<(), StorageError> {
+            Ok(())
+        }
+        fn get_saved_device_records(
+            &self,
+        ) -> Result<credential_proto::proto::SavedDeviceRecordBook, StorageError> {
+            Ok(Default::default())
+        }
+        fn delete_all_records(&self) -> Result<(), StorageError> {
+            Ok(())
+        }
+    }
+
     #[allow(clippy::unwrap_used)]
     #[test]
     fn test_lazy_loading() {
@@ -191,10 +212,10 @@ mod tests {
         assert!(db.calls.lock().unwrap().is_empty());
 
         // Iterate
-        let mut v1_iter = book.v1_iter();
+        let mut standard_iter = book.standard_iter();
 
         // Next triggers load of p1
-        assert!(v1_iter.next().is_none()); // Mock returns empty book
+        assert!(standard_iter.next().is_none()); // Mock returns empty book
 
         let calls = db.calls.lock().unwrap();
         // It might load p1 then p2 looking for credentials?

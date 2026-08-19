@@ -13,7 +13,7 @@
 # limitations under the License.
 
 load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
-load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library")
+load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test")
 
 package(
     default_applicable_licenses = ["//third_party/beto_core:license"],
@@ -45,5 +45,14 @@ check_dependencies(
         "manual",
         "noandroid",
         "notap",
+    ],
+)
+
+rust_test(
+    name = "keystore_test",
+    crate = ":keystore",
+    deps = [
+        "//third_party/beto_core/nearby/crypto/crypto_provider_default",
+        "//third_party/rust/serial_test/v3:serial_test",
     ],
 )

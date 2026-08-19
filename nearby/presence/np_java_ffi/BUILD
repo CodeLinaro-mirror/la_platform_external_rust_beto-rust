@@ -100,6 +100,7 @@ android_library_with_nullness_check(
     manifest = "AndroidManifest.xml",
     deps = [
         ":np_java_ffi_java",
+        ":np_java_ffi_so",
     ],
 )
 

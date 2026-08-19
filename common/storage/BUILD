@@ -13,7 +13,7 @@
 # limitations under the License.
 
 load("//devtools/deps/check:deps_check.bzl", "check_dependencies")
-load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test_suite")
+load("//third_party/bazel_rules/rules_rust/rust:defs.bzl", "rust_library", "rust_test")
 load("//tools/build_defs/build_test:build_test.bzl", "build_test")
 
 package(
@@ -31,7 +31,41 @@ rust_library(
     crate_features = [
         "database_storage",
         "blaze",
-        "test-fake",
+    ] + select({
+        # Enable SQLite storage backend for Apple (iOS/macOS) targets.
+        "//tools/cc_target_os:apple": ["sqlite"],
+        "//conditions:default": [],
+    }),
+    proc_macro_deps = [
+        "//third_party/rust/async_trait/v0_1:async_trait",
+    ],
+    visibility = [
+        "//third_party/beto_core:__subpackages__",
+    ],
+    deps = [
+        "//third_party/rust/directories/v5:directories",
+        "//third_party/rust/futures/v0_3:futures",
+        "//third_party/rust/log/v0_4:log",
+        "//third_party/rust/thiserror/v2:thiserror",
+    ] + select({
+        "//tools/cc_target_os:apple": [
+            "//third_party/rust/objc2/v0_6:objc2",
+            "//third_party/rust/objc2_foundation/v0_3:objc2_foundation",
+            "//third_party/rust/rusqlite/v0_32:rusqlite",
+        ],
+        "//conditions:default": ["//third_party/rust/serde_json/v1:serde_json"],
+    }),
+)
+
+rust_library(
+    name = "storage_with_sqlite",
+    srcs = glob(
+        include = ["src/**/*.rs"],
+    ),
+    crate_features = [
+        "database_storage",
+        "sqlite",
+        "blaze",
     ],
     proc_macro_deps = [
         "//third_party/rust/async_trait/v0_1:async_trait",
@@ -54,10 +88,41 @@ rust_library(
     }),
 )
 
-rust_test_suite(
-    name = "integration_suite",
+rust_library(
+    name = "storage_test_fake",
+    testonly = True,
+    srcs = glob(
+        include = ["src/**/*.rs"],
+    ),
+    crate_features = [
+        "database_storage",
+        "blaze",
+        "test-fake",
+    ],
+    proc_macro_deps = [
+        "//third_party/rust/async_trait/v0_1:async_trait",
+    ],
+    visibility = [
+        "//third_party/beto_core:__subpackages__",
+    ],
+    deps = [
+        "//third_party/rust/directories/v5:directories",
+        "//third_party/rust/futures/v0_3:futures",
+        "//third_party/rust/log/v0_4:log",
+        "//third_party/rust/thiserror/v2:thiserror",
+    ] + select({
+        "//tools/cc_target_os:apple": [
+            "//third_party/rust/objc2/v0_6:objc2",
+            "//third_party/rust/objc2_foundation/v0_3:objc2_foundation",
+        ],
+        "//conditions:default": ["//third_party/rust/serde_json/v1:serde_json"],
+    }),
+)
+
+rust_test(
+    name = "storage_impl_tests",
     size = "small",
-    srcs = glob(["tests/*.rs"]),
+    srcs = ["tests/storage_impl_tests.rs"],
     rustc_flags = [
         "--cfg=blaze",
     ],
@@ -68,10 +133,28 @@ rust_test_suite(
     ],
 )
 
+rust_test(
+    name = "database_storage_tests",
+    size = "small",
+    srcs = ["tests/database_storage_tests.rs"],
+    aliases = {
+        ":storage_with_sqlite": "storage",
+    },
+    rustc_flags = [
+        "--cfg=blaze",
+    ],
+    deps = [
+        ":storage_with_sqlite",
+        "//third_party/rust/env_logger/v0_11:env_logger",
+        "//third_party/rust/log/v0_4:log",
+    ],
+)
+
 build_test(
     name = "storage_build_test",
     targets = [
         ":storage",
+        ":storage_with_sqlite",
     ],
 )
 

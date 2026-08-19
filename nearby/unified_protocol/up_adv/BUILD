@@ -26,6 +26,7 @@ rust_library(
     srcs = glob(
         include = ["src/**/*.rs"],
     ),
+    aliases = {"//third_party/rust/ciborium/v0_2:ciborium_no_std": "ciborium"},
     compatible_with = ["//buildenv/target:non_prod"],
     crate_features = [
         "alloc",
@@ -47,7 +48,9 @@ rust_library(
         "//third_party/beto_core/nearby/presence/np_hkdf",
         "//third_party/beto_core/nearby/presence/sink",
         "//third_party/beto_core/nearby/presence/xts_aes",
-        "//third_party/rust/itertools/v0_12:itertools",
+        "//third_party/beto_core/nearby/unified_protocol/ssh_filter",
+        "//third_party/rust/ciborium/v0_2:ciborium_no_std",
+        "//third_party/rust/itertools/v0_14:itertools",
         "//third_party/rust/lazy_static/v1:lazy_static",
         "//third_party/rust/nom/v7:nom",
         "//third_party/rust/rand/v0_8:rand",

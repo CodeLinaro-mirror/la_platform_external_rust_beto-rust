@@ -24,3 +24,7 @@
 /// Module to test BLE FFI.
 #[cfg(feature = "jni")]
 pub mod ffi_test;
+
+/// Module to test BLE API.
+#[cfg(feature = "jni")]
+pub mod api_test;

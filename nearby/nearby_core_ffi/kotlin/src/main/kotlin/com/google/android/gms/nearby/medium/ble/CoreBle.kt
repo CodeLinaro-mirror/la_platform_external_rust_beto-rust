@@ -88,14 +88,25 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
   private val l2capSockets = ConcurrentHashMap<L2capConnectionToken, PlatformBluetoothSocket>()
   private val nextL2capConnectionToken = AtomicLong(1)
 
+  /**
+   * Starts a BLE scan based on the provided [ScanRequestFfi].
+   *
+   * This function configures and starts the scan using the Android Bluetooth LE APIs, then hands
+   * off the management of the active scan to a [CoreScanEventReceiver] instance.
+   *
+   * @param filter The [ScanRequestFfi] containing the filter and priority for the scan.
+   * @return A [ScanEventReceiver] instance for receiving scan events.
+   * @throws ScanException.InvalidScanFilterUuid if the filter UUID is invalid.
+   * @throws ScanException.StartFailure if the scan failed to start in the Android layer.
+   */
   @RequiresPermission(Manifest.permission.BLUETOOTH_SCAN)
   @RequiresApi(Build.VERSION_CODES.O)
   override fun startScan(filter: ScanRequestFfi): ScanEventReceiver {
-    Log.i(TAG, "start BLE scanning: $filter")
+    Log.i(TAG, "Starting BLE scan; filter: $filter")
     val serviceUuid =
       uuid(filter.filterUuid)
         ?: run {
-          Log.e(TAG, "Invalid uuid length")
+          Log.e(TAG, "Failed to start BLE scan: invalid UUID length")
           throw ScanException.InvalidScanFilterUuid()
         }
     val scanMode = calculateScanMode(filter.priority)
@@ -108,50 +119,92 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
         .setLegacy(false)
         .build()
 
-    // We create two filters to handle different advertising patterns that are common in BLE:
-    // 1. Devices advertising with the service UUID in the dedicated service UUID field. This is the
-    //    standard way to announce a service.
-    // 2. Devices advertising with service data, which also implicitly includes the service UUID.
-    //    This is often used to broadcast a small amount of data related to the service.
-    val scanFilters =
-      listOf(
-        ScanFilter.Builder().setServiceUuid(serviceUuid).build(),
-        ScanFilter.Builder().setServiceData(serviceUuid, byteArrayOf(), byteArrayOf()).build(),
-      )
+    val serviceDataList = filter.serviceData
+    val serviceDataMask = filter.serviceDataMask
+
+    val scanFilters = buildList {
+      if (serviceDataList != null && serviceDataMask != null) {
+        // If service data and mask are provided, we create a filter for each service data and mask.
+        for (serviceData in serviceDataList) {
+          add(
+            ScanFilter.Builder().setServiceData(serviceUuid, serviceData, serviceDataMask).build()
+          )
+        }
+      } else {
+        // We create two filters to handle different advertising patterns that are common in BLE:
+        // 1. Devices advertising with the service UUID in the dedicated service UUID field. This is
+        //    the standard way to announce a service.
+        // 2. Devices advertising with service data, which also implicitly includes the service
+        //    UUID. This is often used to broadcast a small amount of data related to the service.
+        add(ScanFilter.Builder().setServiceUuid(serviceUuid).build())
+        add(ScanFilter.Builder().setServiceData(serviceUuid, byteArrayOf(), byteArrayOf()).build())
+      }
+    }
     val channel = Channel<ScanEventFfi>(Channel.UNLIMITED)
     val callback =
       object : PlatformScanCallback {
         override fun onScanResult(callbackType: Int, result: PlatformScanResult) {
-          val scanResult = convertScanResult(result, serviceUuid) ?: return
-          channel.trySend(ScanEventFfi.Result(scanResult)).onFailure {
-            Log.e(TAG, "Failed to send scan result!")
+          val scanResultFfi =
+            ScanResultFfi(
+              bleAddress = result.bleAddress,
+              data = result.data,
+              dataType =
+                when (result.dataType) {
+                  PlatformScanDataType.SERVICE_DATA -> ScanDataType.SERVICE_DATA
+                  PlatformScanDataType.DEVICE_NAME -> ScanDataType.DEVICE_NAME
+                },
+              txPowerLevel = result.txPowerLevel.toShort(),
+              rssi = result.rssi.toShort(),
+            )
+          channel.trySend(ScanEventFfi.Result(scanResultFfi)).onFailure {
+            Log.e(TAG, "Failed to send BLE scan result")
           }
         }
 
         override fun onScanFailed(errorCode: Int) {
           channel.trySend(ScanEventFfi.StartFailure).onFailure {
-            Log.e(TAG, "Failed to send scan start failure!")
+            Log.e(TAG, "Failed to send BLE scan failure event!")
           }
         }
       }
 
-    platformBle.startScan(scanFilters, scanSettings, callback)
+    try {
+      platformBle.startScan(scanFilters, scanSettings, callback)
+    } catch (e: Exception) {
+      Log.e(TAG, "Start BLE scan failed", e)
+      throw ScanException.StartFailure()
+    }
 
-    Log.i(TAG, "BLE start scanning called: $scanFilters, $scanSettings.")
+    Log.i(TAG, "BLE scan started successfully; filters: $scanFilters, settings: $scanSettings")
     // The CoreScanEventReceiver takes ownership of the scan session, including the BLE
     // scanner, the channel for communicating events, and the scan callback. It is now
     // responsible for stopping the scan when requested by the Rust layer.
     return CoreScanEventReceiver(platformBle, channel, callback)
   }
 
+  /**
+   * Starts a BLE advertising session based on the provided [AdvertisingRequestFfi].
+   *
+   * This function configures and starts the advertising session using the Android Bluetooth LE
+   * APIs, then hands off the management of the active advertising session to a
+   * [CoreAdvertisingHandle] instance.
+   *
+   * @param request The [AdvertisingRequestFfi] containing the service UUID, data, and priority for
+   *   the advertising session.
+   * @return A [AdvertisingHandleFfi] instance for managing the advertising session.
+   * @throws AdvertisingException.InvalidServiceUuid if the service UUID is invalid.
+   * @throws AdvertisingException.AdvertisingDataTooLong if the advertising data is too long.
+   * @throws AdvertisingException.StartFailure if the advertising session failed to start in the
+   *   Android layer.
+   */
   @RequiresApi(Build.VERSION_CODES.O)
   @RequiresPermission(Manifest.permission.BLUETOOTH_ADVERTISE)
   override fun startAdvertising(request: AdvertisingRequestFfi): AdvertisingHandleFfi {
-    Log.i(TAG, "start advertising: $request")
+    Log.i(TAG, "Starting BLE advertising; request: $request")
     val serviceUuid =
       uuid(request.serviceUuid)
         ?: run {
-          Log.e(TAG, "Invalid uuid length")
+          Log.e(TAG, "Failed to start BLE advertising: invalid service UUID length")
           throw AdvertisingException.InvalidServiceUuid()
         }
     val advertiseData =
@@ -163,28 +216,28 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
 
     Log.i(
       TAG,
-      "Raw advertisement data for $serviceUuid: ${request.data.joinToString { "%02X".format(it) }}",
+      "BLE raw advertising data for service UUID $serviceUuid: ${request.data.joinToString("") { "%02x".format(it) }}",
     )
 
     val channel = Channel<AdvertisingEventFfi>(Channel.UNLIMITED)
     val advertisingCallback =
       object : PlatformAdvertisingSetCallback {
         override fun onAdvertisingSetStarted(
-          advertisingSet: PlatformAdvertisingSet,
+          advertisingSet: PlatformAdvertisingSet?,
           txPower: Int,
           status: Int,
         ) {
           if (status == AdvertisingSetCallback.ADVERTISE_SUCCESS) {
-            Log.i(TAG, "Advertising started successfully")
+            Log.i(TAG, "BLE advertising started successfully")
             val unused = channel.trySend(AdvertisingEventFfi.START_SUCCESS)
           } else {
-            Log.e(TAG, "Advertising failed to start with error code: $status")
+            Log.e(TAG, "BLE advertising failed to start; errorCode: $status")
             val unused = channel.trySend(AdvertisingEventFfi.START_FAILURE)
           }
         }
 
         override fun onAdvertisingSetStopped(advertisingSet: PlatformAdvertisingSet) {
-          Log.i(TAG, "Advertising stopped successfully")
+          Log.i(TAG, "BLE advertising stopped successfully")
         }
       }
     val advertisingSetParameters =
@@ -205,13 +258,24 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
         advertisingCallback,
       )
     } catch (e: Exception) {
-      Log.e(TAG, "startAdvertisingSet crashed", e)
+      Log.e(TAG, "startAdvertisingSet failed in BLE platform", e)
+      throw AdvertisingException.StartFailure()
     }
-    Log.i(TAG, "startAdvertisingSet called")
+    Log.i(TAG, "Started BLE advertising successfully")
 
     return CoreAdvertisingHandle(platformBle, channel, advertisingCallback)
   }
 
+  /**
+   * Starts a L2CAP server based on the provided [L2capServerFfi].
+   *
+   * This function configures and starts the L2CAP server using the Android Bluetooth LE APIs, then
+   * hands off the management of the active L2CAP server to a [CoreL2capServer] instance.
+   *
+   * @return A [L2capServerFfi] instance for managing the L2CAP server.
+   * @throws L2capConnectionException.ServerStartFailure if the L2CAP server failed to start in the
+   *   Android layer.
+   */
   @RequiresApi(Build.VERSION_CODES.Q)
   @RequiresPermission(
     allOf = [Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE]
@@ -223,22 +287,35 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
         platformBle.startL2capServer() ?: throw IOException("Failed to start L2CAP server")
       l2capServerSockets[serverSocket.getPsm()] = serverSocket
       CoreL2capServer(serverSocket, l2capSockets, nextL2capConnectionToken)
-    } catch (e: IOException) {
+    } catch (e: Exception) {
       Log.e(TAG, "Failed to start L2CAP server", e)
       throw L2capConnectionException.ServerStartFailure()
     }
   }
 
+  /**
+   * Starts a L2CAP connection to a remote device.
+   *
+   * This function configures and starts the L2CAP connection using the Android Bluetooth LE APIs,
+   * then hands off the management of the active L2CAP connection to a [L2capConnectionToken]
+   * instance.
+   *
+   * @param bleAddress The Bluetooth address of the remote device.
+   * @param psm The PSM of the remote device.
+   * @return A [L2capConnectionToken] instance for managing the L2CAP connection.
+   * @throws L2capConnectionException.FailedToConnect if the L2CAP connection failed to start in the
+   *   Android layer.
+   */
   @RequiresApi(Build.VERSION_CODES.Q)
   @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
   override fun l2capConnect(bleAddress: String, psm: UShort): L2capConnectionToken {
-    Log.i(TAG, "Starting L2CAP connection to $bleAddress:$psm.")
+    Log.i(TAG, "Starting L2CAP connection to $bleAddress on PSM $psm.")
     val socket =
       try {
         platformBle.createInsecureL2capChannel(bleAddress, psm.toInt())
           ?: throw IOException("Failed to create L2CAP channel")
-      } catch (e: IOException) {
-        Log.e(TAG, "Failed to create L2CAP channel", e)
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to create L2CAP channel for $bleAddress on PSM $psm", e)
         throw L2capConnectionException.FailedToConnect()
       }
 
@@ -247,82 +324,164 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
       val token = L2capConnectionToken(nextL2capConnectionToken.getAndIncrement().toULong())
       l2capSockets[token] = socket
       return token
-    } catch (e: IOException) {
-      Log.e(TAG, "Failed to connect to L2CAP socket", e)
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to connect to L2CAP socket for $bleAddress on PSM $psm", e)
+      socket.close()
       throw L2capConnectionException.FailedToConnect()
     }
   }
 
-  @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+  /**
+   * Reads data from a L2CAP connection.
+   *
+   * This function reads data from a L2CAP connection using the Android Bluetooth LE APIs.
+   *
+   * @param token The [L2capConnectionToken] the token representing an L2CAP connection.
+   * @param expectSize the expected size of the data to be read.
+   * @return A [ByteArray] data read from the L2CAP connection.
+   * @throws L2capConnectionException.ExceedMaxPacketSize if the expected size of the data to be
+   *   read exceeds the maximum L2CAP allowed size.
+   * @throws L2capConnectionException.SocketNotFound if the socket is not found.
+   * @throws L2capConnectionException.IoException if an I/O error occurred during the L2CAP
+   *   connection.
+   */
   override fun l2capRead(token: L2capConnectionToken, expectSize: UInt): ByteArray {
+    if (expectSize > MAX_L2CAP_PACKET_SIZE) {
+      Log.e(
+        TAG,
+        "Requested read size $expectSize exceeds maximum L2CAP allowed size $MAX_L2CAP_PACKET_SIZE",
+      )
+      throw L2capConnectionException.ExceedMaxPacketSize()
+    }
     val socket =
       l2capSockets[token]
         ?: run {
-          Log.e(TAG, "Socket not found for token ${token.id}")
-          throw L2capConnectionException.ConnectionClosed()
+          Log.e(TAG, "L2CAP read failed: socket not found for token ${token.id}")
+          throw L2capConnectionException.SocketNotFound()
         }
     return try {
       val size = expectSize.toInt()
       val buffer = ByteArray(size)
-      val bytesRead = socket.read(buffer, 0, size)
-      if (bytesRead < size) {
-        // If readNBytes returns less than size, it means the stream ended prematurely.
-        l2capSockets.remove(token)
-        socket.close()
-        Log.e(TAG, "Read failed: Expected $size bytes, but only read $bytesRead bytes.")
-        throw L2capConnectionException.ConnectionClosed()
+      var totalBytesRead = 0
+
+      while (totalBytesRead < size) {
+        val requestedBytes = size - totalBytesRead
+        val bytesRead = socket.read(buffer, totalBytesRead, requestedBytes)
+        if (bytesRead < 0) {
+          throw IOException("L2CAP read failed: reached end of stream")
+        }
+        totalBytesRead += bytesRead
       }
-      Log.i(TAG, "Read L2CAP connection ${buffer.joinToString("") { "%02x".format(it) }}.")
+
       buffer
-    } catch (e: IOException) {
-      l2capSockets.remove(token)
-      socket.close()
-      Log.e(TAG, "Read failed", e)
-      throw L2capConnectionException.ConnectionClosed()
+    } catch (e: Exception) {
+      l2capSockets.remove(token)?.let { removedSocket ->
+        Log.e(TAG, "L2CAP Read failed for token ${token.id}", e)
+        try {
+          removedSocket.close()
+        } catch (closeException: Exception) {
+          Log.e(TAG, "L2CAP socket close failed for token ${token.id}", closeException)
+        }
+      } ?: Log.i(TAG, "L2CAP Read failed: socket already removed or closed.")
+      throw L2capConnectionException.IoException()
     }
   }
 
+  /**
+   * Writes data to a L2CAP connection.
+   *
+   * This function writes data to a L2CAP connection using the Android Bluetooth LE APIs.
+   *
+   * @param token The [L2capConnectionToken] the token representing an L2CAP connection.
+   * @param data The data to be written.
+   * @throws L2capConnectionException.ExceedMaxPacketSize if the expected size of the data to be
+   *   written exceeds the maximum L2CAP allowed size.
+   * @throws L2capConnectionException.SocketNotFound if the socket is not found.
+   * @throws L2capConnectionException.IoException if an I/O error occurred during the L2CAP
+   *   connection.
+   */
   override fun l2capWrite(token: L2capConnectionToken, data: ByteArray) {
-    Log.i(TAG, "Write to L2CAP connection ${data.joinToString("") { "%02x".format(it) }}.")
+    if (data.size.toUInt() > MAX_L2CAP_PACKET_SIZE) {
+      Log.e(
+        TAG,
+        "Requested write size ${data.size} exceeds maximum L2CAP allowed size $MAX_L2CAP_PACKET_SIZE",
+      )
+      throw L2capConnectionException.ExceedMaxPacketSize()
+    }
     val socket =
       l2capSockets[token]
         ?: run {
-          Log.e(TAG, "Socket not found for token ${token.id}")
-          throw L2capConnectionException.ConnectionClosed()
+          Log.e(TAG, "Socket not found in L2CAP write for token ${token.id}")
+          throw L2capConnectionException.SocketNotFound()
         }
     try {
       socket.write(data, 0, data.size)
-    } catch (e: IOException) {
-      l2capSockets.remove(token)
-      socket.close()
-      Log.e(TAG, "Write failed", e)
-      throw L2capConnectionException.ConnectionClosed()
+    } catch (e: Exception) {
+      l2capSockets.remove(token)?.let { removedSocket ->
+        Log.e(TAG, "L2CAP Write failed for token ${token.id}", e)
+        try {
+          removedSocket.close()
+        } catch (closeException: Exception) {
+          Log.e(TAG, "L2CAP socket close failed for token ${token.id}", closeException)
+        }
+      } ?: Log.i(TAG, "L2CAP Write failed: socket already removed or closed.")
+      throw L2capConnectionException.IoException()
     }
   }
 
+  /**
+   * Flushes the L2CAP connection.
+   *
+   * This function flushes the L2CAP connection using the Android Bluetooth LE APIs.
+   *
+   * @param token The [L2capConnectionToken] the token representing an L2CAP connection.
+   */
   override fun l2capFlush(token: L2capConnectionToken) {
     val socket =
       l2capSockets[token]
         ?: run {
-          Log.e(TAG, "Socket not found for token ${token.id}")
-          throw L2capConnectionException.ConnectionClosed()
+          Log.e(TAG, "L2CAP Socket not found for token ${token.id}")
+          return
         }
     try {
       socket.flush()
-    } catch (e: IOException) {
-      l2capSockets.remove(token)
-      socket.close()
-      Log.e(TAG, "Flush failed", e)
-      throw L2capConnectionException.ConnectionClosed()
+    } catch (e: Exception) {
+      l2capSockets.remove(token)?.let { removedSocket ->
+        Log.e(TAG, "L2CAP Flush failed for token ${token.id}", e)
+        try {
+          removedSocket.close()
+        } catch (closeException: Exception) {
+          Log.e(TAG, "L2CAP socket close failed for token ${token.id}", closeException)
+        }
+      } ?: Log.i(TAG, "L2CAP Flush failed for token ${token.id}: socket already removed or closed.")
     }
   }
 
+  /**
+   * Closes the L2CAP connection.
+   *
+   * This function closes the L2CAP connection using the Android Bluetooth LE APIs.
+   *
+   * @param token The [L2capConnectionToken] the token representing an L2CAP connection.
+   */
   override fun l2capClose(token: L2capConnectionToken) {
-    l2capSockets.remove(token)?.close()
+    Log.i(TAG, "Closing L2CAP connection for token ${token.id}")
+    try {
+      l2capSockets.remove(token)?.close()
+    } catch (e: Exception) {
+      Log.e(TAG, "L2CAP Close failed for token ${token.id}", e)
+    }
   }
 
+  /**
+   * Connects to a GATT server at the specified Bluetooth address.
+   *
+   * @param bleAddress The Bluetooth address of the remote device.
+   * @return A [GattClientFfi] instance for managing the GATT connection.
+   * @throws GattErrorFfi.ConnectionTimeout if the GATT connection timed out.
+   */
   override fun connectGatt(bleAddress: String): GattClientFfi {
-    Log.i(TAG, "Connecting GATT to $bleAddress")
+    Log.i(TAG, "Connecting to GATT server at address $bleAddress")
 
     try {
       val clientInstance = CoreBleGattClient(platformBle, bleAddress)
@@ -332,11 +491,18 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
         throw GattErrorFfi.PlatformException()
       }
     } catch (e: Exception) {
-      Log.e(TAG, "Error connecting GATT", e)
+      Log.e(TAG, "Failed to connect to GATT server at address $bleAddress", e)
       throw GattErrorFfi.ConnectionTimeout()
     }
   }
 
+  /**
+   * Starts a GATT server with the specified service.
+   *
+   * @param service The [GattServiceFfi] instance for managing the GATT service.
+   * @return A [GattServerFfi] instance for managing the GATT server.
+   * @throws GattErrorFfi.ServerStartFailed if the GATT server failed to start.
+   */
   override fun startGattServer(service: GattServiceFfi): GattServerFfi {
     Log.i(TAG, "Starting GATT server")
     try {
@@ -376,6 +542,7 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
       return try {
         channel.receive()
       } catch (_: ClosedReceiveChannelException) {
+        Log.i(TAG, "BLE Scan session ended.")
         // The channel is closed, which signals the end of the scan session.
         null
       }
@@ -383,7 +550,11 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
 
     @RequiresPermission(Manifest.permission.BLUETOOTH_SCAN)
     override fun stopScan() {
-      platformBle.stopScan(activeScanCallback)
+      try {
+        platformBle.stopScan(activeScanCallback)
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to stop BLE scan", e)
+      }
     }
   }
 
@@ -409,6 +580,7 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
         channel.receive()
       } catch (_: ClosedReceiveChannelException) {
         // The channel is closed, which signals the end of the advertising session.
+        Log.i(TAG, "BLE Advertising session ended.")
         null
       }
     }
@@ -416,8 +588,12 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
     @RequiresPermission(Manifest.permission.BLUETOOTH_ADVERTISE)
     @RequiresApi(Build.VERSION_CODES.O)
     override fun stopAdvertising() {
-      Log.i(TAG, "Advertising stopped.")
-      platformBle.stopAdvertisingSet(advertisingCallback)
+      Log.i(TAG, "BLE Advertising stopped.")
+      try {
+        platformBle.stopAdvertisingSet(advertisingCallback)
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to stop BLE advertising", e)
+      }
     }
   }
 
@@ -429,7 +605,12 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     @RequiresApi(Build.VERSION_CODES.Q)
     override fun psm(): UShort {
-      return serverSocket.getPsm().toUShort()
+      try {
+        return serverSocket.getPsm().toUShort()
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to get PSM for L2CAP server", e)
+        return 0u
+      }
     }
 
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
@@ -438,7 +619,7 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
         val socket = serverSocket.accept()
         val token = L2capConnectionToken(nextL2capConnectionToken.getAndIncrement().toULong())
         l2capSockets[token] = socket
-        Log.i(TAG, "Incoming L2CAP connection")
+        Log.i(TAG, "Incoming L2CAP connection accepted; token: ${token.id}")
         token
       } catch (_: IOException) {
         null
@@ -446,7 +627,11 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
     }
 
     override fun stop() {
-      serverSocket.close()
+      try {
+        serverSocket.close()
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to close L2CAP server socket", e)
+      }
     }
   }
 
@@ -455,6 +640,7 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
     private const val TAG = "BETO_CORE_MEDIUM_BLE"
     private const val GATT_SERVER_OPEN_TIMEOUT_MS = 3000L
     private const val GATT_CLIENT_CONNECT_TIMEOUT_MS = 10000L
+    private const val MAX_L2CAP_PACKET_SIZE = 65536u // 64KB
 
     // The standard Bluetooth Base UUID is used for deriving 128-bit UUIDs from shorter 16-bit or
     // 32-bit UUIDs, which is a common practice in BLE.
@@ -543,50 +729,6 @@ class CoreBle(private val platformBle: PlatformBle) : BleFfi {
         AdvertisePriorityFfi.BALANCED -> AdvertisingSetParameters.TX_POWER_MEDIUM
         AdvertisePriorityFfi.LOW_POWER -> AdvertisingSetParameters.TX_POWER_LOW
       }
-    }
-
-    /**
-     * Converts an Android [ScanResult] to our custom FFI [ScanResultFfi], making it suitable for
-     * passing to the Rust layer.
-     *
-     * This function handles two common advertising patterns to maximize compatibility with
-     * different BLE devices:
-     * 1. The advertisement data is in the service data field. This is the preferred method.
-     * 2. The service UUID is advertised, and the data is in the device name field. This is a
-     *    fallback for devices that use this pattern.
-     */
-    @RequiresApi(Build.VERSION_CODES.O)
-    private fun convertScanResult(
-      scanResult: PlatformScanResult,
-      uuid: ParcelUuid,
-    ): ScanResultFfi? {
-      val serviceData = scanResult.serviceData[uuid]
-      if (serviceData != null) {
-        return ScanResultFfi(
-          bleAddress = scanResult.bleAddress,
-          data = serviceData,
-          dataType = ScanDataType.SERVICE_DATA,
-          txPowerLevel = scanResult.txPowerLevel,
-          rssi = scanResult.rssi,
-        )
-      }
-      // If service data is not found, check if the service UUID is present in the list of
-      // advertised service UUIDs and, if so, use the device name as the data payload. This
-      // provides a fallback mechanism for devices that don't use service data.
-      if (!scanResult.serviceUuids.contains(uuid)) {
-        // Can't find the UUID in service data or service uuid fields, so we can't associate
-        // this scan result with the requested service.
-        return null
-      }
-      val deviceNameBytes = scanResult.deviceName?.toByteArray() ?: return null
-
-      return ScanResultFfi(
-        bleAddress = scanResult.bleAddress,
-        data = deviceNameBytes,
-        dataType = ScanDataType.DEVICE_NAME,
-        txPowerLevel = scanResult.txPowerLevel,
-        rssi = scanResult.rssi,
-      )
     }
   }
 }

@@ -24,3 +24,4 @@
 
 pub mod gatt_socket;
 pub mod l2cap_socket;
+pub mod nfc_socket;

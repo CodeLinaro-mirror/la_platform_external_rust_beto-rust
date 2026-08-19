@@ -20,7 +20,5 @@
 //
 //
 
-mod engine_tests;
 mod engine_v2_tests;
-mod manager_tests;
 mod manager_v2_tests;

@@ -7,7 +7,10 @@ license.workspace = true
 
 [dependencies]
 unified_protocol_common = { workspace = true }
+boring = { workspace = true }
 async-trait = { workspace = true }
+hkdf = { workspace = true }
+sha2 = { workspace = true }
 coap = { version="0.24", default-features = false, features = [] }
 coap-lite = { version="0.13.3" }
 rand = { workspace = true } # Assuming features like ["std", "std_rng"] are in the workspace definition
@@ -16,7 +19,6 @@ log = { workspace = true } # Added log, as env_logger depends on it
 thiserror.workspace = true
 futures.workspace = true
 bytes.workspace = true
-uuid.workspace = true
 tokio-util = { workspace = true, features = ["full"] }
 
 [dev-dependencies]
@@ -29,4 +31,7 @@ workspace = true
 # Optional: Add feature flags if needed
 [features]
 default = ["use_rfc7252_impl"]
-"use_rfc7252_impl" = []
+use_rfc7252_impl = []
+blaze = []
+std = []
+

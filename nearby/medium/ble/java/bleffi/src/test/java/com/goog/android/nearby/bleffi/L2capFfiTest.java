@@ -49,8 +49,8 @@ public class L2capFfiTest {
   @Before
   public void setUp() {
     Context context = ApplicationProvider.getApplicationContext();
-    BleTest.initOnce(context);
     mBleFfiTest = new BleFfiTest(null);
+    Ble.initOnce(context);
     BluetoothAdapter mAdapter = context.getSystemService(BluetoothManager.class).getAdapter();
     String bleAddress = "00:11:22:33:44:55";
     mRemoteDevice = mAdapter.getRemoteDevice(bleAddress);
@@ -61,8 +61,8 @@ public class L2capFfiTest {
     long serverHandle = mBleFfiTest.startL2capServer();
     assertNotEquals(0, serverHandle);
 
-    L2capServer.BluetoothServerSocketImpl serverSocket =
-        (L2capServer.BluetoothServerSocketImpl) mBleFfiTest.getServerSocket(serverHandle);
+    BluetoothServerSocketImpl serverSocket =
+        (BluetoothServerSocketImpl) mBleFfiTest.getServerSocket(serverHandle);
     assertNotNull(serverSocket);
     ShadowBluetoothServerSocket shadowServerSocket = Shadow.extract(serverSocket.mServerSocket);
     shadowServerSocket.deviceConnected(mRemoteDevice);
@@ -70,8 +70,7 @@ public class L2capFfiTest {
     long socketHandle = mBleFfiTest.accept(serverHandle);
     assertNotEquals(0, socketHandle);
 
-    L2capServer.BluetoothSocketImpl socket =
-        (L2capServer.BluetoothSocketImpl) mBleFfiTest.getSocket(socketHandle);
+    BluetoothSocketImpl socket = (BluetoothSocketImpl) mBleFfiTest.getSocket(socketHandle);
     assertNotNull(socket);
     assertEquals(mRemoteDevice, socket.mSocket.getRemoteDevice());
 

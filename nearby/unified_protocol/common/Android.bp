@@ -31,9 +31,13 @@ rust_library_rlib {
     min_sdk_version: "apex_inherit",
     srcs: ["src/lib.rs"],
     rustlibs: [
+        "libcrossbeam_queue",
+        "liblibc",
+        "liblog_rust",
+        "libssh_filter",
+        "libtokio",
         "libup_adv",
         "libuuid",
-        "libtokio",
     ],
     proc_macros: ["libasync_trait"],
 }

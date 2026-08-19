@@ -20,5 +20,5 @@
 //
 //
 
-pub(super) mod credentials;
+pub(crate) mod credentials;
 pub(super) mod encryption;

@@ -27,6 +27,7 @@ use crate::platform::macos::peripheral_manager::{
 use crate::platform::macos::{Advertiser, AdvertisingEvent};
 use async_trait::async_trait;
 use log::warn;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::spawn;
 use tokio::sync::watch;
@@ -44,44 +45,43 @@ impl AdvertiseHandle for Advertiser {
 impl Advertiser {
     pub(crate) fn new(
         request_timeout: Duration,
+        peripheral_manager: Arc<PeripheralManager>,
         ble_state_sender: Sender<BleState>,
     ) -> Result<Self, AdvertiseError> {
         let (advertise_event_sender, _advertiser_receiver) =
             watch::channel(AdvertisingEvent::default());
-        Ok(Self {
-            request_timeout,
-            peripheral_manager: PeripheralManager::new()
-                .map_err(|_| AdvertiseError::FailedToStart)?,
-            ble_state_sender,
-            advertise_event_sender,
-        })
+        Ok(Self { request_timeout, peripheral_manager, ble_state_sender, advertise_event_sender })
     }
 
     pub(crate) async fn start_advertise(
         &mut self,
         request: AdvertiseRequest,
     ) -> Result<(), AdvertiseError> {
-        self.observe_peripheral_events()?;
         let mut receiver = self.ble_state_sender.subscribe();
+        self.observe_peripheral_events()?;
         let state = AdvertisingState::from(self.peripheral_manager.get_state());
         match state {
             AdvertisingState::Unknown => {
                 let mut ble_advertise_turned_on = false;
-                let _ = timeout(self.request_timeout, async {
-                    loop {
-                        if receiver.changed().await.is_err() {
-                            warn!("The BLE is in a bad state.");
-                            break;
-                        }
+                if receiver.borrow_and_update().advertise == AdvertisingState::On {
+                    ble_advertise_turned_on = true;
+                } else {
+                    let _ = timeout(self.request_timeout, async {
+                        loop {
+                            if receiver.changed().await.is_err() {
+                                warn!("The BLE is in a bad state.");
+                                break;
+                            }
 
-                        let state = receiver.borrow().advertise;
-                        if state == AdvertisingState::On {
-                            ble_advertise_turned_on = true;
-                            break;
+                            let state = receiver.borrow().advertise;
+                            if state == AdvertisingState::On {
+                                ble_advertise_turned_on = true;
+                                break;
+                            }
                         }
-                    }
-                })
-                .await;
+                    })
+                    .await;
+                }
                 if !ble_advertise_turned_on {
                     return Err(AdvertiseError::BluetoothDisabled);
                 }
@@ -91,14 +91,19 @@ impl Advertiser {
         };
 
         if *self.advertise_event_sender.borrow() != AdvertisingEvent::Started {
-            self.peripheral_manager.start_advertise(request);
             let mut receiver = self.advertise_event_sender.subscribe();
-            if timeout(self.request_timeout, receiver.changed()).await.is_err() {
-                warn!("Failed to start advertise request.");
-                return Err(AdvertiseError::FailedToStart);
-            }
+            self.peripheral_manager.start_advertise(request);
             if *receiver.borrow_and_update() != AdvertisingEvent::Started {
-                return Err(AdvertiseError::FailedToStart);
+                if timeout(self.request_timeout, receiver.changed()).await.is_err() {
+                    warn!(
+                        "Failed to start advertise request after timeout {:?}",
+                        self.request_timeout
+                    );
+                    return Err(AdvertiseError::FailedToStart);
+                }
+                if *receiver.borrow_and_update() != AdvertisingEvent::Started {
+                    return Err(AdvertiseError::FailedToStart);
+                }
             }
         }
 
@@ -112,13 +117,11 @@ impl Advertiser {
     fn observe_peripheral_events(&self) -> Result<(), AdvertiseError> {
         let sender = self.ble_state_sender.clone();
         let advertise_sender = self.advertise_event_sender.clone();
-        let mut rx = self.peripheral_manager.subscribe_to_events()?;
+        let mut rx = self.peripheral_manager.subscribe();
         // Tokio task does not need to be polled to do work.
         #[allow(clippy::let_underscore_future)]
         let _ = spawn(async move {
-            // The loop will be broken when tx is dropped together with the PeripheralManager.
-            // The PeripheralManager is owned by the Advertiser, which is consumed by stop_advertise().
-            while let Some(event) = rx.recv().await {
+            while let Ok(event) = rx.recv().await {
                 match event {
                     PeripheralManagerDelegateEvent::StateUpdated { state } => {
                         let val = sender.borrow().scan;
@@ -140,6 +143,7 @@ impl Advertiser {
                             warn!("Failed to send fail to start advertising event.");
                         }
                     }
+                    _ => {}
                 }
             }
         });

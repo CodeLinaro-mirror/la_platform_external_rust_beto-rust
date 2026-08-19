@@ -59,10 +59,9 @@ public class MultiScanTest {
 
   @Test
   public void startScanSucceed() {
-    assertTrue(BleTest.initOnce(mContext));
-    BleTest bleTestOne = BleTest.create();
+    BleTest bleTestOne = BleTest.create(mContext);
     assertNotNull(bleTestOne);
-    BleTest bleTestTwo = BleTest.create();
+    BleTest bleTestTwo = BleTest.create(mContext);
     assertNotNull(bleTestTwo);
 
     FfiScanRequest requestOne = FfiScanRequest.newBuilder().setUuid(TEST_UUID_1).build();
@@ -141,8 +140,8 @@ public class MultiScanTest {
   private List<String> getUuidOfActiveScans(List<ScanParams> activeScans) {
     ArrayList<String> uuids = new ArrayList<String>();
     for (ScanParams params : activeScans) {
-      assertEquals(1, params.scanFilters().size());
-      ScanFilter filter = params.scanFilters().getFirst();
+      assertEquals(2, params.scanFilters().size());
+      ScanFilter filter = params.scanFilters().get(1);
       assertNotNull(filter.getServiceUuid());
       uuids.add(filter.getServiceUuid().toString());
     }

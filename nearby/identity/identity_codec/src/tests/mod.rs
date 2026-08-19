@@ -20,11 +20,10 @@
 //
 //
 
-#[cfg(all(test, feature = "encrypted_identity"))]
+#[cfg(test)]
 mod codec_impl_encrypted_tests;
+
 #[cfg(test)]
 mod codec_impl_public_tests;
-#[cfg(all(test, feature = "encrypted_identity"))]
-mod codec_v2_impl_encrypted_tests;
 #[cfg(test)]
-mod codec_v2_impl_public_tests;
+mod oob_tests;

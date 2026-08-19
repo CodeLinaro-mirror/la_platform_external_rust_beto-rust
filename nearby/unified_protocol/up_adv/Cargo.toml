@@ -14,6 +14,7 @@ ldt_np_adv.workspace = true
 ldt.workspace = true
 np_hkdf.workspace = true
 xts_aes.workspace = true
+ssh_filter.workspace = true
 crypto_provider.workspace = true
 strum.workspace = true
 strum_macros.workspace = true
@@ -23,11 +24,12 @@ sink.workspace = true
 tinyvec.workspace = true
 itertools = { workspace = true, default-features = false }
 thiserror.workspace = true
+ciborium = { workspace = true, optional = true }
 [features]
 default = ["alloc"]
 devtools = []
 testing = []
-alloc = ["crypto_provider/alloc"]
+alloc = ["crypto_provider/alloc", "dep:ciborium"]
 # adds std::error::Error impls
 std = ["alloc"]
 
@@ -57,11 +59,6 @@ name = "generate_test_data"
 required-features = ["alloc", "devtools"]
 
 [[test]]
-name = "examples_v0"
-path = "tests/examples_v0.rs"
-required-features = ["alloc"]
-
-[[test]]
-name = "examples_v1"
-path = "tests/examples_v1.rs"
+name = "examples"
+path = "tests/examples.rs"
 required-features = ["alloc"]

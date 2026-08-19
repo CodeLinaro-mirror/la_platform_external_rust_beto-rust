@@ -27,6 +27,7 @@ rust_library(
     deps = [
         "//third_party/beto_core/nearby/unified_protocol/common:unified_protocol_common",
         "//third_party/beto_core/nearby/unified_protocol/up_wire_proto/proto:up_wire_rust_proto",
+        "//third_party/beto_core/nearby/unified_protocol/up_wire_proto/proto:up_wire_v0_3_rust_proto",
         "//third_party/protobuf/rust:protobuf",
     ],
 )

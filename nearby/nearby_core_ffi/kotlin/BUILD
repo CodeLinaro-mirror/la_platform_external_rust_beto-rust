@@ -14,6 +14,7 @@
 
 load("//mobile/build:build_defs.bzl", "android_jni_library")
 load("//tools/build_defs/android:rules.bzl", "android_binary", "android_instrumentation_test", "android_library")
+load("//tools/build_defs/kotlin:rules.bzl", "kt_android_local_test")
 
 package(
     default_applicable_licenses = ["//third_party/beto_core:license"],
@@ -43,7 +44,60 @@ android_jni_library(
     }),
     visibility = ["//visibility:public"],
     deps = [
-        "//third_party/beto_core/nearby/nearby_core_ffi:betocore_lib",
+        "//third_party/beto_core/nearby/nearby_core_ffi:betocore",
+    ],
+)
+
+android_library(
+    name = "betocore_common",
+    srcs = glob([
+        "src/main/kotlin/com/google/android/gms/nearby/common/*.kt",
+    ]),
+    visibility = ["//visibility:public"],
+    deps = [],
+)
+
+android_library(
+    name = "betocore_core",
+    srcs = glob([
+        "src/main/kotlin/com/google/android/gms/nearby/core/*.kt",
+    ]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party/beto_core/nearby/nearby_core_ffi:betocore_kotlin_android",
+        "//third_party/java/android/android_sdk_linux/extras/android/compatibility/v4",
+        "//third_party/java/androidx/appcompat",
+        "//third_party/java/androidx/core/ktx",
+        "//third_party/kotlin/kotlinx_coroutines:kotlinx_coroutines-android",
+    ],
+)
+
+android_library(
+    name = "betocore_mediums",
+    srcs = glob([
+        "src/main/kotlin/com/google/android/gms/nearby/medium/**/*.kt",
+    ]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party/beto_core/nearby/nearby_core_ffi:betocore_kotlin_android",
+        "//third_party/java/android/android_sdk_linux/extras/android/compatibility/v4",
+        "//third_party/java/androidx/appcompat",
+        "//third_party/java/androidx/core/ktx",
+        "//third_party/kotlin/kotlinx_coroutines:kotlinx_coroutines-android",
+    ],
+)
+
+android_library(
+    name = "betocore_storage",
+    srcs = glob([
+        "src/main/kotlin/com/google/android/gms/nearby/storage/*.kt",
+    ]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party/beto_core/nearby/nearby_core_ffi:betocore_kotlin_android",
+        "//third_party/java/android/android_sdk_linux/extras/android/compatibility/v4",
+        "//third_party/java/androidx/appcompat",
+        "//third_party/java/androidx/core/ktx",
     ],
 )
 
@@ -54,16 +108,21 @@ android_jni_library(
 android_library(
     name = "betocore_client",
     srcs = glob([
-        "src/main/kotlin/com/google/android/gms/nearby/**/*.kt",
+        "src/main/kotlin/com/google/android/gms/nearby/betocore/*.kt",
     ]),
-    disable_lint_checks = [
-        "CheckReturnValue",
-        "NewApi",
-    ],
     proguard_specs = ["betocore_client_ffi.pro"],
     visibility = ["//visibility:public"],
-    exports = ["//third_party/beto_core/nearby/nearby_core_ffi:betocore_kotlin_android"],
+    exports = [
+        ":betocore_core",
+        ":betocore_mediums",
+        ":betocore_storage",
+        "//third_party/beto_core/nearby/nearby_core_ffi:betocore_kotlin_android",
+    ],
     deps = [
+        ":betocore_core",
+        ":betocore_mediums",
+        ":betocore_storage",
+        "//logs/proto/wireless/beto/nearby:presence_client_log_java_proto_lite",
         "//third_party/beto_core/nearby/nearby_core_ffi:betocore_kotlin_android",
         "//third_party/java/android/android_sdk_linux/extras/android/compatibility/v4",
         "//third_party/java/androidx/appcompat",
@@ -84,14 +143,16 @@ android_library(
     name = "NearbyCoreTestLib",
     testonly = 1,
     srcs = ["src/androidTest/kotlin/com/google/android/gms/nearby/betocore/NearbyCoreTest.kt"],
+    tags = ["manual"],
     deps = [
         ":betocore_client",
         ":betocore_client_native",
         "//third_party/android/androidx_test/core",
         "//third_party/android/androidx_test/ext/junit",
-        "//third_party/android/androidx_test/runner/monitor",
         "//third_party/java/junit:junit-android",
         "//third_party/java/truth:truth-android",
+        "//third_party/kotlin/kotlinx_coroutines:kotlinx_coroutines-android",
+        "//third_party/kotlin/mockito_kotlin:mockito_kotlin-android",
     ],
 )
 
@@ -101,7 +162,7 @@ android_binary(
     manifest = "src/androidTest/AndroidManifest.xml",
     manifest_values = {
         "minSdkVersion": "21",
-        "targetSdkVersion": "33",
+        "targetSdkVersion": "34",
     },
     deps = [
         ":NearbyCoreTestLib",
@@ -111,7 +172,37 @@ android_binary(
 
 android_instrumentation_test(
     name = "NearbyCoreTest",
-    target_device = "//tools/mobile/devices/android/generic_phone:google_33_x86_64",
+    target_device = "//tools/mobile/devices/android/generic_phone:google_34_x86_64",
     test_app = ":NearbyCoreTestApp",
     test_class = "com.google.android.gms.nearby.betocore.NearbyCoreTest",
+)
+
+kt_android_local_test(
+    name = "AndroidUdpSocketTest",
+    srcs = ["src/test/kotlin/com/google/android/gms/nearby/core/AndroidUdpSocketTest.kt"],
+    manifest = "src/androidTest/AndroidManifest.xml",
+    test_class = "com.google.android.gms.nearby.core.AndroidUdpSocketTest",
+    deps = [
+        ":betocore_core",
+        "//third_party/android/androidx_test/core",
+        "//third_party/android/androidx_test/ext/junit",
+        "//third_party/java/truth:truth-android",
+        "//third_party/kotlin/kotlinx_coroutines:kotlinx_coroutines-android",
+        "//third_party/kotlin/kotlinx_coroutines:kotlinx_coroutines_test-jvm",
+    ],
+)
+
+android_library(
+    name = "quickshare_mediums",
+    srcs = glob([
+        "src/main/kotlin/com/google/android/gms/nearby/medium/ble/**/*.kt",
+    ]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party/beto_core/nearby/sharing/quick_share_ffi/kotlin:quickshare_kotlin_android",
+        "//third_party/java/android/android_sdk_linux/extras/android/compatibility/v4",
+        "//third_party/java/androidx/appcompat",
+        "//third_party/java/androidx/core/ktx",
+        "//third_party/kotlin/kotlinx_coroutines:kotlinx_coroutines-android",
+    ],
 )
