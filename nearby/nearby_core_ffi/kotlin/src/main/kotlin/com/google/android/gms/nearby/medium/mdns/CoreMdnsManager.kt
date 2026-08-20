@@ -31,10 +31,12 @@ import android.os.Build
 import android.os.ext.SdkExtensions
 import android.util.Log
 import com.google.android.gms.nearby.medium.mdns.CoreMdnsManager.Companion.TAG
+import com.google.android.gms.nearby.medium.mdns.ffi.MdnsDiscoveryErrorFfi
 import com.google.android.gms.nearby.medium.mdns.ffi.MdnsDiscoveryEventFfi
 import com.google.android.gms.nearby.medium.mdns.ffi.MdnsDiscoveryHandleFfi
 import com.google.android.gms.nearby.medium.mdns.ffi.MdnsDiscoveryRequestFfi
 import com.google.android.gms.nearby.medium.mdns.ffi.MdnsFfi
+import com.google.android.gms.nearby.medium.mdns.ffi.MdnsRegistrationErrorFfi
 import com.google.android.gms.nearby.medium.mdns.ffi.MdnsRegistrationEventFfi
 import com.google.android.gms.nearby.medium.mdns.ffi.MdnsRegistrationHandleFfi
 import com.google.android.gms.nearby.medium.mdns.ffi.MdnsRegistrationRequestFfi
@@ -43,6 +45,7 @@ import com.google.android.gms.nearby.medium.mdns.ffi.MdnsServiceInfoErrorFfi
 import com.google.android.gms.nearby.medium.mdns.ffi.MdnsServiceInfoKeyFfi
 import com.google.android.gms.nearby.medium.mdns.ffi.MdnsServiceInfoResolvingErrorFfi
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.onFailure
 import kotlinx.coroutines.channels.trySendBlocking
@@ -54,16 +57,11 @@ import kotlinx.coroutines.channels.trySendBlocking
  * designed to be called from the Rust side via the Uniffi bridge.
  */
 class CoreMdnsManager(private val platformMdns: PlatformMdns) : MdnsFfi {
-  constructor(context: Context) : this(AndroidPlatformMdns(context))
+  constructor(context: Context) : this(AndroidMdns(context))
 
   private val activeRegistrations = ConcurrentHashMap<String, PlatformRegistrationListener>()
 
-  // Caches for discovery
-  private val foundServicesCache = ConcurrentHashMap<MdnsServiceInfoKeyFfi, NsdServiceInfo>()
-  private val activeApi35Callbacks =
-    ConcurrentHashMap<MdnsServiceInfoKeyFfi, PlatformServiceInfoCallback>()
-  private val activeLegacyListeners =
-    ConcurrentHashMap<MdnsServiceInfoKeyFfi, PlatformResolveListener>()
+  // Active discoveries registry
   private val activeDiscoveries = ConcurrentHashMap<String, PlatformDiscoveryListener>()
 
   /**
@@ -79,7 +77,9 @@ class CoreMdnsManager(private val platformMdns: PlatformMdns) : MdnsFfi {
         serviceName = request.serviceName
         serviceType = request.serviceType
         port = request.port.toInt()
-        request.attributes.forEach { (key: String, value: String) -> setAttribute(key, value) }
+        for ((key, value) in request.attributes) {
+          setAttribute(key, value)
+        }
       }
 
     val channel = Channel<MdnsRegistrationEventFfi>(Channel.UNLIMITED)
@@ -87,7 +87,7 @@ class CoreMdnsManager(private val platformMdns: PlatformMdns) : MdnsFfi {
       object : PlatformRegistrationListener {
         override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
           Log.i(TAG, "Service registered: ${serviceInfo.serviceName}")
-          activeRegistrations[request.serviceName] = this
+          activeRegistrations[serviceInfo.serviceName] = this
           channel.trySendBlocking(MdnsRegistrationEventFfi.SERVICE_REGISTERED).onFailure { e ->
             Log.e(TAG, "Failed to send Registered event", e)
           }
@@ -98,11 +98,12 @@ class CoreMdnsManager(private val platformMdns: PlatformMdns) : MdnsFfi {
           channel.trySendBlocking(MdnsRegistrationEventFfi.REGISTRATION_FAILED).onFailure { e ->
             Log.e(TAG, "Failed to send RegisterFailed event", e)
           }
+          channel.close()
         }
 
         override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
           Log.i(TAG, "Service unregistered: ${serviceInfo.serviceName}")
-          activeRegistrations.remove(request.serviceName)
+          activeRegistrations.remove(serviceInfo.serviceName)
           channel.close()
         }
 
@@ -111,7 +112,14 @@ class CoreMdnsManager(private val platformMdns: PlatformMdns) : MdnsFfi {
         }
       }
 
-    platformMdns.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, registrationListener)
+    try {
+      platformMdns.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, registrationListener)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to start service registration physically", e)
+      throw MdnsRegistrationErrorFfi.RegistrationFailed()
+    }
     return CoreMdnsRegistrationHandle(
       request.serviceName,
       channel,
@@ -130,6 +138,11 @@ class CoreMdnsManager(private val platformMdns: PlatformMdns) : MdnsFfi {
     Log.i(TAG, "Starting mDNS service discovery for: ${request.serviceType}")
     val channel = Channel<MdnsDiscoveryEventFfi>(Channel.UNLIMITED)
 
+    val foundServicesCache = ConcurrentHashMap<MdnsServiceInfoKeyFfi, NsdServiceInfo>()
+    val activeApi35Callbacks =
+      ConcurrentHashMap<MdnsServiceInfoKeyFfi, PlatformServiceInfoCallback>()
+    val activeLegacyListeners = ConcurrentHashMap<MdnsServiceInfoKeyFfi, PlatformResolveListener>()
+
     val discoveryListener =
       object : PlatformDiscoveryListener {
         override fun onDiscoveryStarted(serviceType: String) {
@@ -142,7 +155,11 @@ class CoreMdnsManager(private val platformMdns: PlatformMdns) : MdnsFfi {
 
         override fun onServiceFound(serviceInfo: NsdServiceInfo) {
           val key = serviceInfo.toMdnsServiceInfoKeyFfi()
-          Log.i(TAG, "Service Found: $key")
+          Log.d(TAG, "Service Found: $key, Local registered services: ${activeRegistrations.keys}")
+          if (activeRegistrations.containsKey(key.serviceName)) {
+            Log.i(TAG, "Filtering out self-discovered service (name match): $key")
+            return
+          }
           foundServicesCache[key] = serviceInfo
           val event = MdnsDiscoveryEventFfi.ServiceFound(key = key)
           channel.trySendBlocking(event).onFailure { e ->
@@ -172,12 +189,20 @@ class CoreMdnsManager(private val platformMdns: PlatformMdns) : MdnsFfi {
         }
       }
 
+    try {
+      platformMdns.discoverServices(
+        request.serviceType,
+        NsdManager.PROTOCOL_DNS_SD,
+        discoveryListener,
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to start service discovery physically", e)
+      throw MdnsDiscoveryErrorFfi.StartDiscoveryFailed()
+    }
+
     activeDiscoveries[request.serviceType] = discoveryListener
-    platformMdns.discoverServices(
-      request.serviceType,
-      NsdManager.PROTOCOL_DNS_SD,
-      discoveryListener,
-    )
 
     return CoreMdnsDiscoveryHandle(
       request.serviceType,
@@ -205,7 +230,7 @@ fun NsdServiceInfo.toMdnsServiceInfoKeyFfi(): MdnsServiceInfoKeyFfi {
 fun NsdServiceInfo.toMdnsResultFfi(): MdnsResultFfi {
   val rawAttributes = this.attributes ?: emptyMap()
   val attributes = HashMap<String, ByteArray>()
-  rawAttributes.forEach { (key, value) ->
+  for ((key, value) in rawAttributes) {
     if (value != null) {
       attributes[key] = value
     }
@@ -254,8 +279,11 @@ private class CoreMdnsRegistrationHandle(
     Log.i(TAG, "Stopping registration for $service_name")
     try {
       platformMdns.unregisterService(listener)
-    } catch (e: IllegalArgumentException) {
-      Log.w(TAG, "Listener not registered: $e")
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to stop service registration physically", e)
+      throw MdnsRegistrationErrorFfi.UnregistrationFailed()
     }
     channel.close()
   }
@@ -306,7 +334,11 @@ private class CoreMdnsDiscoveryHandle(
             channel
               .trySendBlocking(MdnsDiscoveryEventFfi.ServiceResolved(key = key, result = result))
               .onFailure { e -> Log.e(TAG, "Failed to send ServiceResolved", e) }
-            platformMdns.unregisterServiceInfoCallback(this)
+            try {
+              platformMdns.unregisterServiceInfoCallback(this)
+            } catch (e: Exception) {
+              Log.e(TAG, "Failed to unregister ServiceInfoCallback in onServiceUpdated", e)
+            }
             activeApi35Callbacks.remove(key)
           }
 
@@ -315,7 +347,11 @@ private class CoreMdnsDiscoveryHandle(
             channel.trySendBlocking(MdnsDiscoveryEventFfi.ServiceLost(key = key)).onFailure { e ->
               Log.e(TAG, "Failed to send ServiceLost", e)
             }
-            platformMdns.unregisterServiceInfoCallback(this)
+            try {
+              platformMdns.unregisterServiceInfoCallback(this)
+            } catch (e: Exception) {
+              Log.e(TAG, "Failed to unregister ServiceInfoCallback in onServiceLost", e)
+            }
             activeApi35Callbacks.remove(key)
           }
 
@@ -343,10 +379,12 @@ private class CoreMdnsDiscoveryHandle(
       activeApi35Callbacks[key] = callback
       try {
         platformMdns.registerServiceInfoCallback(serviceInfo, callback)
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         Log.e(TAG, "Failed to register ServiceInfoCallback for $key", e)
         activeApi35Callbacks.remove(key)
-        throw MdnsServiceInfoErrorFfi.NotSupported() // Or a more specific error
+        throw MdnsServiceInfoErrorFfi.Internal()
       }
     } else {
       Log.d(TAG, "Resolving with ResolveListener for $key")
@@ -386,10 +424,12 @@ private class CoreMdnsDiscoveryHandle(
       activeLegacyListeners[key] = listener
       try {
         platformMdns.resolveService(serviceInfo, listener)
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         Log.e(TAG, "Failed to call resolveService for $key", e)
         activeLegacyListeners.remove(key)
-        throw MdnsServiceInfoErrorFfi.NotSupported() // Or a more specific error
+        throw MdnsServiceInfoErrorFfi.Internal()
       }
     }
   }
@@ -401,8 +441,11 @@ private class CoreMdnsDiscoveryHandle(
         Log.i(TAG, "Stopping resolution with ServiceInfoCallback for $key")
         try {
           platformMdns.unregisterServiceInfoCallback(it)
-        } catch (e: IllegalArgumentException) {
-          Log.w(TAG, "ServiceInfoCallback not registered for $key: $e")
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.e(TAG, "Failed to stop resolving physically for $key", e)
+          throw MdnsServiceInfoErrorFfi.Internal()
         }
       }
     } else {
@@ -416,17 +459,20 @@ private class CoreMdnsDiscoveryHandle(
     Log.i(TAG, "Stopping discovery for $serviceType")
     try {
       platformMdns.stopServiceDiscovery(discoveryListener)
-    } catch (e: IllegalArgumentException) {
-      Log.w(TAG, "DiscoveryListener not registered: $e")
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to stop discovery physically", e)
+      throw MdnsDiscoveryErrorFfi.StopDiscoveryFailed()
     }
     activeDiscoveries.remove(serviceType)
 
     // Stop any active API 35+ resolvers
-    activeApi35Callbacks.forEach { (_, callback) ->
+    for (callback in activeApi35Callbacks.values) {
       try {
         platformMdns.unregisterServiceInfoCallback(callback)
-      } catch (e: IllegalArgumentException) {
-        // Ignore if already unregistered
+      } catch (e: Exception) {
+        // Ignore if other exception
       }
     }
     activeApi35Callbacks.clear()

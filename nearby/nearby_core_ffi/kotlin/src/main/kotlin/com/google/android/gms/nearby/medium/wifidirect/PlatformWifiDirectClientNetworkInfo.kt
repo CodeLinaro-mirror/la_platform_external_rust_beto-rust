@@ -28,8 +28,11 @@ data class PlatformWifiDirectClientNetworkInfo(
   /** Interface on which the P2P group is operating. */
   val interfaceName: String,
 
-  /** IPv4 address of the P2P network interface. */
+  /** IPv6 address of the P2P network interface. */
   val interfaceIpAddr: String,
+
+  /** The scope ID of the interface. */
+  val scopeId: UShort,
 
   /** Token identifying the group that was joined. */
   val groupToken: UInt,

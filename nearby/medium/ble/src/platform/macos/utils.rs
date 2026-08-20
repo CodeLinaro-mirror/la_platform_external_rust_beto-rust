@@ -26,8 +26,9 @@ use crate::api::{
     AdvertiseError, AdvertisingState, BleLibError, BleResult, BleState, ScanError, ScanFilter,
     ScanningState,
 };
-use crate::platform::macos::ascii85::decode;
 use crate::platform::macos::central_manager_delegate::Peripheral;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use log::warn;
 use objc2::rc::Retained;
 use objc2_core_bluetooth::{CBManagerState, CBUUID};
@@ -176,18 +177,29 @@ pub(crate) fn peripheral_to_ble_result(
     let map: HashMap<BleUuid, Vec<u8>> = match &filter.uuid.uuid_type {
         ServiceDataUuid => {
             let mut data_map = value.service_data.clone();
-            if service_uuids.contains(filter_uuid) {
-                if let Some(name) = &value.local_name {
-                    if let Ok(decoded_data) = decode(name.as_str()) {
-                        let _ = data_map.insert(*filter_uuid, decoded_data);
-                    } else {
-                        warn!(
-                            "Failed to decode service_data for {filter_uuid:?}, local name is: {name:?}"
-                        );
+            // Spec precedence: return service data directly if present (even if empty).
+            // If missing, fallback to local name.
+            match data_map.get(filter_uuid) {
+                // Present but empty -> ignore broadcast per spec.
+                Some(data) if data.is_empty() => HashMap::new(),
+                Some(_) => data_map,
+                // Missing -> fallback to Complete Local Name if the service is advertised.
+                None => {
+                    if service_uuids.contains(filter_uuid) {
+                        if let Some(name) = &value.local_name {
+                            // Decode the fallback name using standard Base64 per Unified Protocol spec.
+                            if let Ok(decoded_data) = STANDARD.decode(name.as_str()) {
+                                let _ = data_map.insert(*filter_uuid, decoded_data);
+                            } else {
+                                warn!(
+                                    "Failed to decode service_data for {filter_uuid:?}, local name is: {name:?}"
+                                );
+                            }
+                        }
                     }
+                    data_map
                 }
             }
-            data_map
         }
         ServiceUuid => {
             if service_uuids.contains(filter_uuid) {
@@ -255,7 +267,7 @@ mod tests {
     #[test]
     fn test_service_data_in_local_name() {
         let filter_uuid: [u8; 2] = [0xf1, 0xfc];
-        let local_name = "ab";
+        let local_name = "YWI=";
         let peripheral = Peripheral {
             identifier: Identifier::new(Uuid::default()),
             service_uuids: vec![BleUuid::Uuid16(filter_uuid), BleUuid::Uuid16([0xaa, 0xbb])],
@@ -267,9 +279,10 @@ mod tests {
         let filter = ScanFilter {
             uuid: TypedBleUuid { uuid: BleUuid::Uuid16(filter_uuid), uuid_type: ServiceDataUuid },
             allow_extended_adv: true,
+            ..ScanFilter::default()
         };
         let expected_data =
-            HashMap::from([(BleUuid::Uuid16(filter_uuid), decode(local_name).unwrap())]);
+            HashMap::from([(BleUuid::Uuid16(filter_uuid), STANDARD.decode(local_name).unwrap())]);
         let result = peripheral_to_ble_result(peripheral, &filter);
         assert!(result.is_ok());
         let ble_result = result.unwrap();
@@ -295,6 +308,7 @@ mod tests {
         let filter = ScanFilter {
             uuid: TypedBleUuid { uuid: BleUuid::Uuid16(filter_uuid), uuid_type: ServiceDataUuid },
             allow_extended_adv: true,
+            ..ScanFilter::default()
         };
         let result = peripheral_to_ble_result(peripheral, &filter);
         assert!(result.is_ok());
@@ -314,7 +328,11 @@ mod tests {
             tx_power_level: None,
             rssi: Some(-60),
         };
-        let filter = ScanFilter { uuid: filter_typed_uuid, allow_extended_adv: false };
+        let filter = ScanFilter {
+            uuid: filter_typed_uuid,
+            allow_extended_adv: false,
+            ..ScanFilter::default()
+        };
         let result = peripheral_to_ble_result(peripheral, &filter);
         assert!(result.is_err());
     }
@@ -333,6 +351,7 @@ mod tests {
         let filter = ScanFilter {
             uuid: TypedBleUuid { uuid: filter_uuid, uuid_type: ServiceDataUuid },
             allow_extended_adv: false,
+            ..ScanFilter::default()
         };
         let result = peripheral_to_ble_result(peripheral, &filter);
         assert!(result.is_err());
@@ -353,9 +372,57 @@ mod tests {
         let filter = ScanFilter {
             uuid: TypedBleUuid { uuid: filter_uuid, uuid_type: ServiceUuid },
             allow_extended_adv: false,
+            ..ScanFilter::default()
         };
         let result = peripheral_to_ble_result(peripheral, &filter);
         let expected_data = HashMap::from([(filter_uuid, Vec::new())]);
         assert_eq!(result.unwrap().data, expected_data);
+    }
+
+    #[test]
+    fn test_service_data_present_ignores_local_name() {
+        let filter_uuid: [u8; 2] = [0xf1, 0xfc];
+        let mut service_data = HashMap::new();
+        let data = vec![1, 2, 3];
+        let _ = service_data.insert(BleUuid::Uuid16(filter_uuid), data.clone());
+        let peripheral = Peripheral {
+            identifier: Identifier::new(Uuid::default()),
+            service_uuids: vec![BleUuid::Uuid16(filter_uuid)],
+            service_data,
+            local_name: Some("YWI=".to_string()), // "YWI=" is valid base64, but should be ignored
+            tx_power_level: None,
+            rssi: Some(-65),
+        };
+        let filter = ScanFilter {
+            uuid: TypedBleUuid { uuid: BleUuid::Uuid16(filter_uuid), uuid_type: ServiceDataUuid },
+            allow_extended_adv: true,
+            ..ScanFilter::default()
+        };
+        let result = peripheral_to_ble_result(peripheral, &filter);
+        assert!(result.is_ok());
+        let ble_result = result.unwrap();
+        assert_eq!(ble_result.data.get(&filter.uuid.uuid), Some(&data));
+    }
+
+    #[test]
+    fn test_service_data_present_but_empty_fails_and_does_not_fallback() {
+        let filter_uuid: [u8; 2] = [0xf1, 0xfc];
+        let mut service_data = HashMap::new();
+        let _ = service_data.insert(BleUuid::Uuid16(filter_uuid), Vec::new());
+        let peripheral = Peripheral {
+            identifier: Identifier::new(Uuid::default()),
+            service_uuids: vec![BleUuid::Uuid16(filter_uuid)],
+            service_data,
+            local_name: Some("YWI=".to_string()), // valid base64, but should not fallback
+            tx_power_level: None,
+            rssi: Some(-65),
+        };
+        let filter = ScanFilter {
+            uuid: TypedBleUuid { uuid: BleUuid::Uuid16(filter_uuid), uuid_type: ServiceDataUuid },
+            allow_extended_adv: true,
+            ..ScanFilter::default()
+        };
+        let result = peripheral_to_ble_result(peripheral, &filter);
+        assert!(result.is_err());
     }
 }

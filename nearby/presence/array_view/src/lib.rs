@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A no_std friendly array wrapper to expose a variable length prefix of the array.
+//! A `no_std` friendly array wrapper to expose a variable length prefix of the array.
 #![no_std]
 
 #[cfg(feature = "std")]

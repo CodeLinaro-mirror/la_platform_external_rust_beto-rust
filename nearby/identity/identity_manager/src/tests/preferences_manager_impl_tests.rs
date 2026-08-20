@@ -23,8 +23,9 @@
 
 use crate::identity_storage::{
     preferences_manager_impl::PreferencesManagerImpl, DeviceId, DeviceManufacturer,
-    DeviceModelName, DeviceName, DeviceType, IdentityManagerPreference, IdentityManagerPreferences,
-    InstanceType, PreferencesManager,
+    DeviceModelName, DeviceName, DeviceProfileUri, DeviceType, IdentityManagerPreference,
+    IdentityManagerPreferences, InstanceType, IsBackgroundVisibilityEnabled, IsSavedDevicesEnabled,
+    MaxBackgroundVisibility, PreferencesManager,
 };
 use serial_test::serial;
 use std::{collections::HashMap, path::PathBuf};
@@ -37,6 +38,9 @@ fn new_for_test(path: PathBuf) -> PreferencesManagerImpl<impl PreferenceKeyValue
     // Replicate the logic of `get_all_preferences` to initialize the watcher
     // correctly for the tests. This is a workaround for the type inference
     // issue with the `impl Trait` return type of `storage::get_store`.
+    use crate::identity_storage::{
+        DeviceProfileUri, IsSavedDevicesEnabled, MaxBackgroundVisibility,
+    };
     let device_name = repository.get::<DeviceName>().unwrap_or(DeviceName::default_value());
     let device_type = repository.get::<DeviceType>().unwrap_or(DeviceType::default_value());
     let device_id = repository.get::<DeviceId>().unwrap_or(DeviceId::default_value()).to_be_bytes();
@@ -45,6 +49,17 @@ fn new_for_test(path: PathBuf) -> PreferencesManagerImpl<impl PreferenceKeyValue
         repository.get::<DeviceModelName>().unwrap_or(DeviceModelName::default_value());
     let device_manufacturer =
         repository.get::<DeviceManufacturer>().unwrap_or(DeviceManufacturer::default_value());
+    let device_profile_uri =
+        repository.get::<DeviceProfileUri>().unwrap_or(DeviceProfileUri::default_value());
+    let max_background_visibility = repository
+        .get::<MaxBackgroundVisibility>()
+        .unwrap_or(MaxBackgroundVisibility::default_value());
+    let is_saved_devices_enabled =
+        repository.get::<IsSavedDevicesEnabled>().unwrap_or(IsSavedDevicesEnabled::default_value());
+    let is_background_visibility_enabled = repository
+        .get::<IsBackgroundVisibilityEnabled>()
+        .unwrap_or(IsBackgroundVisibilityEnabled::default_value());
+
     let initial_prefs = IdentityManagerPreferences {
         device_name,
         device_type,
@@ -53,6 +68,10 @@ fn new_for_test(path: PathBuf) -> PreferencesManagerImpl<impl PreferenceKeyValue
         device_model_name,
         device_manufacturer,
         provider_visibilities: HashMap::new(),
+        device_profile_uri,
+        max_background_visibility,
+        is_saved_devices_enabled,
+        is_background_visibility_enabled,
     };
     let (sender, _) = tokio::sync::watch::channel(initial_prefs);
 
@@ -272,4 +291,127 @@ async fn test_device_manufacturer_watcher_notified() {
 
     assert!(receiver.changed().await.is_ok());
     assert_eq!(receiver.borrow().device_manufacturer, new_manufacturer);
+}
+
+#[test]
+#[serial]
+fn test_device_profile_uri_default() {
+    let dir = tempdir().expect("test expectation failed");
+    let file_path = dir.path().join("test.json");
+    let manager = new_for_test(file_path);
+    assert_eq!(manager.subscribe().borrow().device_profile_uri, DeviceProfileUri::default_value());
+}
+
+#[test]
+#[serial]
+fn test_set_and_get_device_profile_uri() {
+    let dir = tempdir().expect("test expectation failed");
+    let file_path = dir.path().join("test.json");
+    let mut manager = new_for_test(file_path);
+    let new_uri = "https://example.com/photo.jpg".to_string();
+
+    assert!(manager.set_device_profile_uri(new_uri.clone()).is_ok());
+    assert_eq!(manager.subscribe().borrow().device_profile_uri, new_uri);
+}
+
+#[tokio::test]
+#[serial]
+async fn test_device_profile_uri_watcher_notified() {
+    let dir = tempdir().expect("test expectation failed");
+    let file_path = dir.path().join("test.json");
+    let mut manager = new_for_test(file_path);
+    let mut receiver = manager.subscribe();
+
+    assert_eq!(receiver.borrow().device_profile_uri, DeviceProfileUri::default_value());
+
+    let new_uri = "https://example.com/new_photo.jpg".to_string();
+    manager.set_device_profile_uri(new_uri.clone()).expect("test expectation failed");
+
+    assert!(receiver.changed().await.is_ok());
+    assert_eq!(receiver.borrow().device_profile_uri, new_uri);
+}
+
+#[test]
+#[serial]
+fn test_max_background_visibility_default() {
+    let dir = tempdir().expect("test expectation failed");
+    let file_path = dir.path().join("test.json");
+    let manager = new_for_test(file_path);
+    assert_eq!(
+        manager.subscribe().borrow().max_background_visibility,
+        MaxBackgroundVisibility::default_value()
+    );
+}
+
+#[test]
+#[serial]
+fn test_set_and_get_max_background_visibility() {
+    let dir = tempdir().expect("test expectation failed");
+    let file_path = dir.path().join("test.json");
+    let mut manager = new_for_test(file_path);
+    let new_visibility = unified_protocol_common::VisibilityScope::Contacts as u32;
+
+    assert!(manager.set_max_background_visibility(new_visibility).is_ok());
+    assert_eq!(manager.subscribe().borrow().max_background_visibility, new_visibility);
+}
+
+#[tokio::test]
+#[serial]
+async fn test_max_background_visibility_watcher_notified() {
+    let dir = tempdir().expect("test expectation failed");
+    let file_path = dir.path().join("test.json");
+    let mut manager = new_for_test(file_path);
+    let mut receiver = manager.subscribe();
+
+    assert_eq!(
+        receiver.borrow().max_background_visibility,
+        MaxBackgroundVisibility::default_value()
+    );
+
+    let new_visibility = unified_protocol_common::VisibilityScope::Everyone as u32;
+    manager.set_max_background_visibility(new_visibility).expect("test expectation failed");
+
+    assert!(receiver.changed().await.is_ok());
+    assert_eq!(receiver.borrow().max_background_visibility, new_visibility);
+}
+
+#[test]
+#[serial]
+fn test_is_saved_devices_enabled_default() {
+    let dir = tempdir().expect("test expectation failed");
+    let file_path = dir.path().join("test.json");
+    let manager = new_for_test(file_path);
+    assert_eq!(
+        manager.subscribe().borrow().is_saved_devices_enabled,
+        IsSavedDevicesEnabled::default_value()
+    );
+}
+
+#[test]
+#[serial]
+fn test_set_and_get_is_saved_devices_enabled() {
+    let dir = tempdir().expect("test expectation failed");
+    let file_path = dir.path().join("test.json");
+    let mut manager = new_for_test(file_path);
+    let new_val = true;
+
+    assert!(manager.set_is_saved_devices_enabled(new_val).is_ok());
+    assert_eq!(manager.subscribe().borrow().is_saved_devices_enabled, new_val);
+}
+
+#[tokio::test]
+#[serial]
+async fn test_is_saved_devices_enabled_watcher_notified() {
+    let dir = tempdir().expect("test expectation failed");
+    let file_path = dir.path().join("test.json");
+    let mut manager = new_for_test(file_path);
+    let mut receiver = manager.subscribe();
+
+    assert_eq!(receiver.borrow().is_saved_devices_enabled, IsSavedDevicesEnabled::default_value());
+
+    let new_val = true;
+    manager.set_is_saved_devices_enabled(new_val).expect("test expectation failed");
+
+    assert!(receiver.changed().await.is_ok());
+    assert_eq!(receiver.borrow().is_saved_devices_enabled, new_val);
 }

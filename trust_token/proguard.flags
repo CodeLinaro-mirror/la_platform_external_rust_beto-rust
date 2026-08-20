@@ -1,0 +1,2 @@
+# Preserve trusttoken JNI APIs. These APIs include symbols referenced from JNI.
+-keep class com.google.android.security.trusttoken.** { *; }

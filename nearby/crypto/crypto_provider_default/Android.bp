@@ -27,7 +27,10 @@ rust_library_rlib {
     min_sdk_version: "apex_inherit",
     srcs: ["src/lib.rs"],
     features: ["boringssl"],
-    visibility: ["//external/rust/beto-rust:__subpackages__"],
+    visibility: [
+        "//external/rust/beto-rust:__subpackages__",
+        "//packages/modules/BetterTogether:__subpackages__",
+    ],
     rustlibs: [
         "libcfg_if",
         "libcrypto_provider",

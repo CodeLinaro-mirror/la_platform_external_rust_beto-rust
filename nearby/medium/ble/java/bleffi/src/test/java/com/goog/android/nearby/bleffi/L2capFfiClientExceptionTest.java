@@ -42,8 +42,8 @@ public class L2capFfiClientExceptionTest {
   public void setUp() {
     MyShadowBluetoothSocket.exceptionToThrow = null;
     Context context = ApplicationProvider.getApplicationContext();
-    BleTest.initOnce(context);
     mBleFfiTest = new BleFfiTest(null);
+    Ble.initOnce(context);
   }
 
   @Test
@@ -53,8 +53,7 @@ public class L2capFfiClientExceptionTest {
     long socketHandle = mBleFfiTest.createL2capClientSocket(mBleAddress, psm);
     assertNotEquals(0, socketHandle);
 
-    L2capServer.BluetoothSocketImpl socket =
-        (L2capServer.BluetoothSocketImpl) mBleFfiTest.getSocket(socketHandle);
+    BluetoothSocketImpl socket = (BluetoothSocketImpl) mBleFfiTest.getSocket(socketHandle);
     assertNotNull(socket);
 
     MyShadowBluetoothSocket.exceptionToThrow = new IOException("Test Exception");

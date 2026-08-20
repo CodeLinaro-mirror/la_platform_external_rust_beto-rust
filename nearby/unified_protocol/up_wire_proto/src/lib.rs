@@ -40,10 +40,30 @@
 )]
 #[cfg(not(any(feature = "blaze", feature = "soong")))]
 pub mod proto {
-    include!(concat!(env!("OUT_DIR"), "/protobuf_generated/generated.rs"));
+    #[allow(nonstandard_style, missing_docs, unused_imports, clippy::all)]
+    pub mod control_frame_v2 {
+        include!(concat!(env!("OUT_DIR"), "/protobuf_generated/control_frame.u.pb.rs"));
+    }
+
+    pub use control_frame_v2::*;
+
+    /// Version 0.3 of the control frame proto.
+    pub mod v0_3 {
+        #[allow(nonstandard_style, missing_docs, unused_imports, clippy::all)]
+        pub mod control_frame_v3 {
+            include!(concat!(env!("OUT_DIR"), "/protobuf_generated/control_frame_v0_3.u.pb.rs"));
+        }
+
+        pub use control_frame_v3::*;
+    }
 }
 
 #[cfg(any(feature = "blaze", feature = "soong"))]
 pub mod proto {
     pub use up_wire_rust_proto::*;
+
+    /// Version 0.3 of the control frame proto.
+    pub mod v0_3 {
+        pub use up_wire_v0_3_rust_proto::*;
+    }
 }

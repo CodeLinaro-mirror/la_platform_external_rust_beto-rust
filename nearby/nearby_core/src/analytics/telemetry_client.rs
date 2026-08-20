@@ -18,12 +18,12 @@
 
 use anyhow::Error;
 use async_trait::async_trait;
-use core_analytics_proto::PresenceClientLog;
+use core_analytics_proto::BetoCoreLog;
 use std::result::Result;
 
 /// A trait for handling telemetry, e.g. via clearcut or GMSCore logger.
 #[async_trait]
 pub trait TelemetryClient {
-    // TODO: update the proto type to the wrapper proto.
-    async fn log(&mut self, log: PresenceClientLog) -> Result<(), Error>;
+    /// Logs a `BetoCoreLog` event.
+    async fn log(&mut self, log: BetoCoreLog) -> Result<(), Error>;
 }

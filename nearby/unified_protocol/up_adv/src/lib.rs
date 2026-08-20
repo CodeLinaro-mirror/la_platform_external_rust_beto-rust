@@ -12,14 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Serialization and deserialization for v0 (legacy) and v1 (extended) Nearby Presence
-//! advertisements.
+//! Serialization and deserialization for Nearby Presence advertisements.
 //!
-//! See `tests/examples_v0.rs` and `tests/examples_v1.rs` for some tests that show common
+//! See `tests/examples.rs` for some tests that show common
 //! deserialization scenarios.
 
 #![no_std]
-#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic, dead_code)]
 
 #[cfg(any(test, feature = "alloc"))]
 extern crate alloc;
@@ -35,19 +34,20 @@ pub use tinyvec::ArrayVec;
 
 use crate::buffer::AdvBuffer;
 use crate::credential::matched::MatchedCredential;
-use crate::extended::{
-    deserialize::{deser_decrypt_v1, V1AdvertisementContents},
+use crate::v0::{
+    deserialize::{
+        deser_decrypt, deser_decrypt_fixed_format, deser_unencrypted_fixed_format,
+        AdvertisementContents, EncryptedFixedFormatContents, UnencryptedFixedFormatContents,
+    },
     MIN_BUFFER_CAPACITY,
 };
 use crate::{
     credential::book::CredentialBook,
-    header::UpVersionHeader,
-    legacy::{deser_decrypt_v0, V0AdvertisementContents},
+    header::{FixedFormatType, V0AdvHeader},
 };
 use core::fmt::Debug;
 use crypto_provider::CryptoProvider;
 use deserialization_arena::DeserializationArena;
-use legacy::data_elements::DataElementDeserializeError;
 
 #[cfg(test)]
 mod tests;
@@ -59,16 +59,16 @@ pub mod buffer;
 pub mod credential;
 /// Arena for zero-copy deserialization.
 pub mod deserialization_arena;
-/// Types for V1 (extended) advertisements.
-pub mod extended;
 /// Advertisement filtering logic.
 pub mod filter;
-mod header;
-mod helpers;
-/// Types for V0 (legacy) advertisements.
-pub mod legacy;
+/// Module for advertisement header.
+pub mod header;
+/// Helpers for UP advertisement parsing/serialization.
+pub mod helpers;
 /// Data shared between advertisement sections.
 pub mod shared_data;
+/// Types for Standard (v0) advertisements.
+pub mod v0;
 /// Canonical form of UP's service UUID.
 ///
 /// Note that UUIDs are encoded in BT frames in little-endian order, so these bytes may need to be
@@ -97,15 +97,23 @@ where
     Buf: AdvBuffer,
     P: CryptoProvider,
 {
-    let (remaining, header) = UpVersionHeader::parse(adv)
-        .map_err(|_e| AdvDeserializationError::VersionHeaderParseError)?;
-    match header {
-        UpVersionHeader::V0(encoding) => deser_decrypt_v0::<C, P>(encoding, cred_book, remaining)
-            .map(DeserializedAdvertisement::V0),
-        UpVersionHeader::V1(header) => {
-            deser_decrypt_v1::<C, Buf, P>(arena, cred_book, remaining, header)
-                .map(DeserializedAdvertisement::V1)
+    let (remaining, header) =
+        V0AdvHeader::parse(adv).map_err(|_e| AdvDeserializationError::VersionHeaderParseError)?;
+
+    match header.fixed_format_type() {
+        FixedFormatType::Encrypted => deser_decrypt_fixed_format::<C, Buf, P>(
+            arena,
+            cred_book,
+            remaining,
+            header.fixed_format_type(),
+        )
+        .map(DeserializedAdvertisement::EncryptedFixedFormat),
+        FixedFormatType::Unencrypted => {
+            deser_unencrypted_fixed_format::<Buf>(arena, remaining, header.fixed_format_type())
+                .map(DeserializedAdvertisement::UnencryptedFixedFormat)
         }
+        _ => deser_decrypt::<C, Buf, P>(arena, cred_book, remaining, header)
+            .map(DeserializedAdvertisement::Standard),
     }
 }
 
@@ -113,26 +121,36 @@ where
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeserializedAdvertisement<'adv, M: MatchedCredential> {
-    /// A V0 advertisement.
-    V0(V0AdvertisementContents<'adv, M>),
-    /// A V1 advertisement.
-    V1(V1AdvertisementContents<'adv, M>),
+    /// A Standard advertisement.
+    Standard(AdvertisementContents<'adv, M>),
+    /// A Standard Encrypted Fixed Format advertisement (BLE legacy encrypted).
+    EncryptedFixedFormat(EncryptedFixedFormatContents<M>),
+    /// A Standard Unencrypted Fixed Format advertisement (BLE legacy unencrypted).
+    UnencryptedFixedFormat(UnencryptedFixedFormatContents<'adv>),
 }
 
 impl<'adv, M: MatchedCredential> DeserializedAdvertisement<'adv, M> {
-    /// Attempts to cast this deserialized advertisement into the `V0AdvertisementContents`
-    /// variant. If the underlying advertisement is not V0, this will instead return `None`.
-    pub fn into_v0(self) -> Option<V0AdvertisementContents<'adv, M>> {
+    /// Attempts to cast this deserialized advertisement into the `AdvertisementContents`
+    /// variant. If the underlying advertisement is not Standard, this will instead return `None`.
+    pub fn into_standard(self) -> Option<AdvertisementContents<'adv, M>> {
         match self {
-            Self::V0(x) => Some(x),
+            Self::Standard(x) => Some(x),
             _ => None,
         }
     }
-    /// Attempts to cast this deserialized advertisement into the `V1AdvertisementContents`
-    /// variant. If the underlying advertisement is not V1, this will instead return `None`.
-    pub fn into_v1(self) -> Option<V1AdvertisementContents<'adv, M>> {
+    /// Attempts to cast this deserialized advertisement into the `EncryptedFixedFormatContents`
+    /// variant. If the underlying advertisement is not fixed format, this will instead return `None`.
+    pub fn into_encrypted_fixed_format(self) -> Option<EncryptedFixedFormatContents<M>> {
         match self {
-            Self::V1(x) => Some(x),
+            Self::EncryptedFixedFormat(x) => Some(x),
+            _ => None,
+        }
+    }
+    /// Attempts to cast this deserialized advertisement into the `UnencryptedFixedFormatContents`
+    /// variant. If the underlying advertisement is not unencrypted fixed format, this will instead return `None`.
+    pub fn into_unencrypted_fixed_format(self) -> Option<UnencryptedFixedFormatContents<'adv>> {
+        match self {
+            Self::UnencryptedFixedFormat(x) => Some(x),
             _ => None,
         }
     }
@@ -184,28 +202,8 @@ impl std::error::Error for AdvDeserializationError {}
 pub enum AdvDeserializationErrorDetailsHazmat {
     /// Parsing the overall advertisement or DE structure failed
     AdvertisementDeserializeError,
-    /// Deserializing an individual DE from its DE contents failed
-    V0DataElementDeserializeError(DataElementDeserializeError),
     /// Non-identity DE contents must not be empty
     NoPublicDataElements,
-}
-
-impl From<legacy::deserialize::AdvDeserializeError> for AdvDeserializationError {
-    fn from(err: legacy::deserialize::AdvDeserializeError) -> Self {
-        match err {
-            legacy::deserialize::AdvDeserializeError::NoDataElements => {
-                AdvDeserializationError::ParseError {
-                    details_hazmat: AdvDeserializationErrorDetailsHazmat::NoPublicDataElements,
-                }
-            }
-            legacy::deserialize::AdvDeserializeError::InvalidStructure => {
-                AdvDeserializationError::ParseError {
-                    details_hazmat:
-                        AdvDeserializationErrorDetailsHazmat::AdvertisementDeserializeError,
-                }
-            }
-        }
-    }
 }
 
 // trivial Debug/Display that won't leak anything
@@ -224,8 +222,8 @@ impl fmt::Display for AdvDeserializationErrorDetailsHazmat {
 #[cfg(feature = "std")]
 impl std::error::Error for AdvDeserializationErrorDetailsHazmat {}
 
-/// DE length is out of range (e.g. > 4 bits for encoded V0, > max DE size for actual V0, >127 for
-/// V1) or invalid for the relevant DE type.
+/// DE length is out of range (e.g. > max DE size for actual Fixed, >127 for
+/// Standard) or invalid for the relevant DE type.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DeLengthOutOfRange;
 

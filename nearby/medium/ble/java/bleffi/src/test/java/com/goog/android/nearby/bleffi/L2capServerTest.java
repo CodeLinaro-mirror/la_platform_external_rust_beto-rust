@@ -33,7 +33,6 @@ import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import com.goog.android.nearby.bleffi.L2capServer.BluetoothSocketImpl;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import org.junit.Before;
@@ -49,33 +48,35 @@ public class L2capServerTest {
   public void setUp() {
     Context context = ApplicationProvider.getApplicationContext();
     mAdapter = context.getSystemService(BluetoothManager.class).getAdapter();
-    mL2capServer = new L2capServer(mAdapter);
+    mL2capServer = new L2capServer();
+    mL2capServer.update(mAdapter);
+
     String bleAddress = "00:11:22:33:44:55";
     mRemoteDevice = mAdapter.getRemoteDevice(bleAddress);
   }
 
   @Test
   public void L2capServer_start_and_accept() throws IOException {
-    L2capServer.BluetoothServerSocketImpl serverSocket =
-        (L2capServer.BluetoothServerSocketImpl) mL2capServer.startL2capServer();
+    BluetoothServerSocketImpl serverSocket =
+        (BluetoothServerSocketImpl) mL2capServer.startL2capServer();
 
     ShadowBluetoothServerSocket shadowServerSocket = Shadow.extract(serverSocket.mServerSocket);
     shadowServerSocket.deviceConnected(mRemoteDevice);
 
-    L2capServer.BluetoothSocketImpl socket = (BluetoothSocketImpl) serverSocket.accept();
+    BluetoothSocketImpl socket = (BluetoothSocketImpl) serverSocket.accept();
     assertNotNull(socket);
     assertEquals(mRemoteDevice, socket.mSocket.getRemoteDevice());
   }
 
   @Test
   public void L2capServer_read() throws IOException {
-    L2capServer.BluetoothServerSocketImpl serverSocket =
-        (L2capServer.BluetoothServerSocketImpl) mL2capServer.startL2capServer();
+    BluetoothServerSocketImpl serverSocket =
+        (BluetoothServerSocketImpl) mL2capServer.startL2capServer();
 
     ShadowBluetoothServerSocket shadowServerSocket = Shadow.extract(serverSocket.mServerSocket);
     shadowServerSocket.deviceConnected(mRemoteDevice);
 
-    L2capServer.BluetoothSocketImpl socket = (BluetoothSocketImpl) serverSocket.accept();
+    BluetoothSocketImpl socket = (BluetoothSocketImpl) serverSocket.accept();
     ShadowBluetoothSocket shadowSocket = Shadow.extract(socket.mSocket);
     byte[] input_data = {1, 2, 3, 4};
     shadowSocket.getInputStreamFeeder().write(input_data);
@@ -90,13 +91,13 @@ public class L2capServerTest {
 
   @Test
   public void L2capServer_write() throws IOException {
-    L2capServer.BluetoothServerSocketImpl serverSocket =
-        (L2capServer.BluetoothServerSocketImpl) mL2capServer.startL2capServer();
+    BluetoothServerSocketImpl serverSocket =
+        (BluetoothServerSocketImpl) mL2capServer.startL2capServer();
 
     ShadowBluetoothServerSocket shadowServerSocket = Shadow.extract(serverSocket.mServerSocket);
     shadowServerSocket.deviceConnected(mRemoteDevice);
 
-    L2capServer.BluetoothSocketImpl socket = (BluetoothSocketImpl) serverSocket.accept();
+    BluetoothSocketImpl socket = (BluetoothSocketImpl) serverSocket.accept();
     byte[] input_data = {1, 2, 3, 4};
     socket.write(input_data);
     ShadowBluetoothSocket shadowSocket = Shadow.extract(socket.mSocket);

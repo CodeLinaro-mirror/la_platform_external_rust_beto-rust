@@ -19,6 +19,7 @@
 #![allow(unsafe_code)]
 use crate::platform::android_jni::BLE_ENV;
 use jni::objects::GlobalRef;
+use std::io::{Read, Write};
 use thiserror::Error;
 
 /// Errors returned from L2CAP operations.
@@ -44,6 +45,7 @@ pub enum L2capError {
 /// Return by start_l2cap_server.
 /// Hold a reference to BluetoothServerSocket.
 /// Used to accept incoming L2CAP connections.
+#[derive(Clone)]
 pub struct L2capServer {
     /// reference to BleFfi$BluetoothServerSocketInterface.
     pub server_socket: GlobalRef,
@@ -54,6 +56,7 @@ impl L2capServer {
     /// Return a `L2capSocket` when succeeded. Return a `L2capError` otherwise.
     pub fn accept(&self) -> Result<L2capSocket, L2capError> {
         let (jvm, _) = BLE_ENV.get().ok_or(L2capError::BleEnvEmpty)?;
+        let _guard = jvm.attach_current_thread().map_err(|e| L2capError::JniFail(e))?;
         let mut env = jvm.get_env()?;
         let j_object = env
             .call_method(
@@ -73,13 +76,22 @@ impl L2capServer {
     /// Close the server socket.
     pub fn close(self) -> Result<(), L2capError> {
         let (jvm, _) = BLE_ENV.get().ok_or(L2capError::BleEnvEmpty)?;
-        let mut env = jvm.get_env()?;
+        let mut env = jvm.attach_current_thread().map_err(|_| L2capError::BleEnvEmpty)?;
         let _ = env.call_method(&self.server_socket, "close", "()V", &[])?;
         Ok(())
+    }
+
+    /// Get the PSM of the server.
+    pub fn get_psm(&self) -> Result<i32, L2capError> {
+        let (jvm, _) = BLE_ENV.get().ok_or(L2capError::BleEnvEmpty)?;
+        let mut env = jvm.attach_current_thread().map_err(|_| L2capError::BleEnvEmpty)?;
+        let psm = env.call_method(&self.server_socket, "getPsm", "()I", &[])?.i()?;
+        Ok(psm)
     }
 }
 
 /// A socket to read from and write to the remote peer.
+#[derive(Clone)]
 pub struct L2capSocket {
     /// reference to BleFfi$BluetoothSocketInterface object in Java.
     pub socket: GlobalRef,
@@ -89,48 +101,129 @@ impl L2capSocket {
     /// Connect to a L2CAP server, called in a L2CAP client side only.
     pub fn connect(&self) -> Result<(), L2capError> {
         let (jvm, _) = BLE_ENV.get().ok_or(L2capError::BleEnvEmpty)?;
-        let mut env = jvm.get_env()?;
+        let mut env = jvm.attach_current_thread().map_err(|_| L2capError::BleEnvEmpty)?;
         let success = env.call_method(&self.socket, "connect", "()Z", &[])?.z()?;
         if !success {
             return Err(L2capError::L2capFail);
         }
         Ok(())
     }
-    /// Read data from the socket.
-    pub fn read(&self) -> Result<Vec<u8>, L2capError> {
-        let (jvm, _) = BLE_ENV.get().ok_or(L2capError::BleEnvEmpty)?;
-        let mut env = jvm.get_env()?;
-        let mut buffer = [0u8; 1024];
-        let j_buffer = unsafe { env.new_direct_byte_buffer(buffer.as_mut_ptr(), buffer.len())? };
-        let read_bytes = env
-            .call_method(&self.socket, "read", "(Ljava/nio/ByteBuffer;)I", &[(&j_buffer).into()])?
-            .i()?;
-        if read_bytes == -1 {
-            return Err(L2capError::L2capEoF);
-        }
-        if read_bytes < -1 {
-            return Err(L2capError::L2capFail);
-        }
-        Ok(buffer.get(..read_bytes as usize).ok_or(L2capError::L2capFail)?.to_vec())
-    }
-
-    /// Write data to the socket.
-    pub fn write(&self, data: &[u8]) -> Result<(), L2capError> {
-        let (jvm, _) = BLE_ENV.get().ok_or(L2capError::BleEnvEmpty)?;
-        let mut env = jvm.get_env()?;
-        let j_array = env.byte_array_from_slice(data)?;
-        let success = env.call_method(&self.socket, "write", "([B)Z", &[(&j_array).into()])?.z()?;
-        if !success {
-            return Err(L2capError::L2capFail);
-        }
-        Ok(())
-    }
-
     /// Close the socket.
     pub fn close(self) -> Result<(), L2capError> {
         let (jvm, _) = BLE_ENV.get().ok_or(L2capError::BleEnvEmpty)?;
-        let mut env = jvm.get_env()?;
+        let mut env = jvm.attach_current_thread().map_err(|_| L2capError::BleEnvEmpty)?;
         let _ = env.call_method(&self.socket, "close", "()V", &[])?;
+        Ok(())
+    }
+}
+
+impl Read for L2capSocket {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let (jvm, _) = BLE_ENV
+            .get()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "BLE_ENV is empty"))?;
+        let mut env = jvm.attach_current_thread().map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI get_env failed: {:?}", e))
+        })?;
+        let j_buffer = unsafe {
+            env.new_direct_byte_buffer(buf.as_mut_ptr(), buf.len()).map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!("Failed to create direct byte buffer: {:?}", e),
+                )
+            })?
+        };
+        let read_bytes = env
+            .call_method(&self.socket, "read", "(Ljava/nio/ByteBuffer;)I", &[(&j_buffer).into()])
+            .map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    format!("JNI call read failed: {:?}", e),
+                )
+            })?
+            .i()
+            .map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!("JNI get int failed: {:?}", e),
+                )
+            })?;
+        if read_bytes == -1 {
+            return Ok(0);
+        }
+        if read_bytes < -1 {
+            return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Read failed"));
+        }
+        Ok(read_bytes as usize)
+    }
+}
+
+impl Write for L2capSocket {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let (jvm, _) = BLE_ENV
+            .get()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "BLE_ENV is empty"))?;
+        let mut env = jvm.attach_current_thread().map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI get_env failed: {:?}", e))
+        })?;
+        let j_array = env.byte_array_from_slice(buf).map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("Failed to create byte array: {:?}", e),
+            )
+        })?;
+        let success = env
+            .call_method(&self.socket, "write", "([B)Z", &[(&j_array).into()])
+            .map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    format!("JNI call write failed: {:?}", e),
+                )
+            })?
+            .z()
+            .map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!("JNI get boolean failed: {:?}", e),
+                )
+            })?;
+        if !success {
+            return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Write failed"));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let (jvm, _) = BLE_ENV
+            .get()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "BLE_ENV is empty"))?;
+        let mut env = jvm.get_env().map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI get_env failed: {:?}", e))
+        })?;
+        let success = env
+            .call_method(&self.socket, "flush", "()Z", &[])
+            .map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    format!("JNI call flush failed: {:?}", e),
+                )
+            })?
+            .z()
+            .map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!("JNI get boolean failed: {:?}", e),
+                )
+            })?;
+        if !success {
+            return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Flush failed"));
+        }
         Ok(())
     }
 }

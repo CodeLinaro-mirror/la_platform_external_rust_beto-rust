@@ -1,4 +1,4 @@
-// Copyright 2025 Google LLC
+// Copyright 2026 Google LLC
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 //
@@ -18,192 +18,81 @@
 //
 // limitations under the License.
 //
-//
 
-use crate::broadcast::fast_init_scan::FastInitScanState;
-
-use crate::discovery::engine::device_state::DeviceStateTracker;
-use crate::discovery::engine::fast_init_state::FastInitStateTracker;
 use crate::discovery::engine::ScanRequest;
-use crate::discovery::fast_init_adv::DiscoveryType;
-use crate::discovery::{DeviceUniqueId, DiscoveredDeviceInfo, DiscoveryEnginePriority};
-use crate::medium::{MediumScanPriority, Rssi, ScanId, ScanMedium, ScanResult};
+use crate::discovery::{
+    DeviceUniqueId, DiscoveredDeviceInfo, DiscoveryEnginePriority, Result as DiscoveryResult,
+};
+use crate::medium::{MediumScanPriority, ScanEvent, ScanId, ScanMedium};
+use crate::service_registration::wakeup_scan::WakeupScanState;
 use crate::system_state::ScreenState;
-use common::data_elements::{CoreDataElement, DeviceCapability};
+
 use identity_codec::api::Codec;
-use log::{info, warn};
+use log::debug;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use tokio::sync::mpsc::error::TrySendError;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
+
+use super::device_state::DeviceStateTracker;
+use super::wakeup_state::WakeupStateTracker;
+use super::DiscoveryEngineStateManager;
 
 const BACKGROUND_SCAN_MEDIUMS: [ScanMedium; 2] = [ScanMedium::Ble, ScanMedium::Mdns];
 
-/// Manages the state of the discovery engine.
-///
-/// This struct is the central authority for discovery state. It tracks the discovery priority,
-/// screen state, and the set of discovered devices (via `DeviceStateTracker`). It is also
-/// responsible for calculating the appropriate scan parameters and issuing scan requests to the
-/// `MediumManager`.
-pub(super) struct StateManager {
+/// An implementation of `DiscoveryEngineStateManager`
+pub(crate) struct DiscoveryEngineStateManagerImpl {
     device_state_tracker: DeviceStateTracker,
     screen_state: ScreenState,
     priority: DiscoveryEnginePriority,
-    fast_init_scan_enabled: bool,
-    fast_init_state_tracker: FastInitStateTracker,
-    rssi_senders: HashMap<DeviceUniqueId, mpsc::Sender<Rssi>>,
+    wakeup_scan_enabled: bool,
+    wakeup_state_tracker: WakeupStateTracker,
     supported_scan_mediums: HashSet<ScanMedium>,
+    fixed_identity_hashes: Vec<identity_codec::api::FixedIdentityHash>,
     scan_request: ScanRequest,
+    migration_session_id_sender:
+        tokio::sync::broadcast::Sender<([u8; 7], Option<crate::medium::ScannedConnectionInfo>)>,
 }
 
-impl StateManager {
-    pub(super) fn new(
+impl DiscoveryEngineStateManagerImpl {
+    pub(crate) fn new(
         identity_codec: Arc<dyn Codec>,
-
         supported_scan_mediums: HashSet<ScanMedium>,
     ) -> Self {
+        let (migration_session_id_sender, _) = tokio::sync::broadcast::channel(16);
         Self {
-            device_state_tracker: DeviceStateTracker::new(identity_codec.clone()),
+            device_state_tracker: DeviceStateTracker::new(identity_codec),
             screen_state: Default::default(),
             priority: DiscoveryEnginePriority::Off,
-            fast_init_scan_enabled: false,
-            fast_init_state_tracker: FastInitStateTracker::new(),
-            rssi_senders: Default::default(),
+            wakeup_scan_enabled: false,
+            wakeup_state_tracker: WakeupStateTracker::new(),
             supported_scan_mediums,
+            fixed_identity_hashes: vec![],
             scan_request: Default::default(),
+            migration_session_id_sender,
         }
-    }
-
-    /// Returns a receiver for the current list of discovered devices.
-    pub(super) fn subscribe_to_device_report(
-        &self,
-    ) -> watch::Receiver<HashMap<DeviceUniqueId, DiscoveredDeviceInfo>> {
-        self.device_state_tracker.subscribe()
-    }
-
-    /// Returns a receiver for the current state of fast init scan.
-    pub(super) fn subscribe_to_fast_init_scan_state(&self) -> watch::Receiver<FastInitScanState> {
-        self.fast_init_state_tracker.subscribe()
-    }
-
-    /// Returns a receiver for RSSI updates for the given device.
-    pub(super) fn subscribe_to_rssi_report(
-        &mut self,
-        device_unique_id: DeviceUniqueId,
-    ) -> Option<mpsc::Receiver<Rssi>> {
-        if !self.device_state_tracker.has_device(&device_unique_id) {
-            return None;
-        }
-        let (rssi_sender, rssi_receiver) = mpsc::channel::<Rssi>(1);
-        let _ = self.rssi_senders.insert(device_unique_id, rssi_sender);
-        Some(rssi_receiver)
-    }
-
-    /// Sets the discovery priority.
-    ///
-    /// This may result in a new scan request being issued.
-    pub(super) fn set_priority(
-        &mut self,
-        priority: DiscoveryEnginePriority,
-    ) -> Option<ScanRequest> {
-        if self.priority == priority {
-            return None;
-        }
-        self.priority = priority;
-        self.calc_request()
-    }
-
-    /// Updates the screen state.
-    ///
-    /// This may result in a new scan request being issued.
-    pub(super) fn screen_state_changed(
-        &mut self,
-        _screen_state: ScreenState,
-    ) -> Option<ScanRequest> {
-        if self.screen_state == _screen_state {
-            return None;
-        }
-        self.screen_state = _screen_state;
-        self.calc_request()
-    }
-
-    /// Called when a device is discovered.
-    ///
-    /// This can be either a standard presence advertisement or a control advertisement (e.g. for
-    /// Fast Init). Standard advertisements are processed by the `DeviceStateTracker`, while control
-    /// advertisements are handled separately.
-    pub(super) fn on_discovered(&mut self, scan_id: ScanId, scan_result: ScanResult) {
-        if let Some(data_elements) =
-            self.device_state_tracker.device_info_discovered(scan_id, scan_result)
-        {
-            self.process_control_advertisement(scan_id, data_elements);
-        }
-    }
-
-    /// Called when a device is lost. This event is reported to both the `FastInitStateTracker`
-    /// and the `DeviceStateTracker` to handle both types of advertisements.
-    pub(super) fn on_lost(&mut self, scan_id: ScanId) {
-        self.fast_init_state_tracker.fast_init_adv_lost(scan_id);
-        self.device_state_tracker.device_info_lost(scan_id);
-    }
-
-    /// Called when the RSSI of a discovered device changes.
-    pub(super) fn on_rssi_update(&mut self, scan_id: ScanId, rssi: Rssi) {
-        self.fast_init_state_tracker.rssi_reported(scan_id, rssi);
-        if let Some(device_unique_id) = self.device_state_tracker.get_device_id(scan_id) {
-            if let Some(sender) = self.rssi_senders.get_mut(&device_unique_id) {
-                if let Err(e) = sender.try_send(rssi) {
-                    match e {
-                        TrySendError::Full(_) => {
-                            warn!("RSSI queue is full, drop the latest value.");
-                        }
-                        TrySendError::Closed(_) => {
-                            warn!("RSSI queue is closed, drop the sender.");
-                            let _ = self.rssi_senders.remove(&device_unique_id);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    pub(super) fn enable_fast_init_scan(&mut self) -> Option<ScanRequest> {
-        if self.fast_init_scan_enabled {
-            return None;
-        }
-        self.fast_init_scan_enabled = true;
-        self.calc_request()
-    }
-
-    pub(super) fn disable_fast_init_scan(&mut self) -> Option<ScanRequest> {
-        if !self.fast_init_scan_enabled {
-            return None;
-        }
-        self.fast_init_scan_enabled = false;
-        self.fast_init_state_tracker.clear();
-        self.calc_request()
-    }
-
-    /// Called when discovery credentials have been refreshed.
-    ///
-    /// This triggers a check in the `DeviceStateTracker` to remove any devices that are no longer
-    /// discoverable with the new credentials.
-    pub(super) fn on_discovery_credential_refresh(&mut self) {
-        self.device_state_tracker.discovery_credential_refresh();
     }
 
     fn calc_request(&mut self) -> Option<ScanRequest> {
         let new_request = {
             if self.screen_state != ScreenState::Unlocked {
-                ScanRequest::default()
+                if self.wakeup_scan_enabled && !self.fixed_identity_hashes.is_empty() {
+                    ScanRequest {
+                        priority: MediumScanPriority::Passive,
+                        mediums: HashSet::from_iter([ScanMedium::Ble]),
+                        fixed_identity_hashes: Some(self.fixed_identity_hashes.clone()),
+                    }
+                } else {
+                    ScanRequest::default()
+                }
             } else {
                 match self.priority {
                     DiscoveryEnginePriority::Off => {
-                        if self.fast_init_scan_enabled {
-                            // Even if we don't have any discovery request, we need to scan for Fast Init
+                        if self.wakeup_scan_enabled {
+                            // Even if we don't have any discovery request, we need to scan for wakeup
                             ScanRequest {
                                 priority: MediumScanPriority::Active,
                                 mediums: HashSet::from_iter([ScanMedium::Ble]),
+                                fixed_identity_hashes: None,
                             }
                         } else {
                             ScanRequest::default()
@@ -212,15 +101,12 @@ impl StateManager {
                     DiscoveryEnginePriority::Passive => ScanRequest {
                         priority: MediumScanPriority::Passive,
                         mediums: HashSet::from_iter(BACKGROUND_SCAN_MEDIUMS.iter().copied()),
+                        fixed_identity_hashes: None,
                     },
-                    DiscoveryEnginePriority::Ambient => ScanRequest {
-                        priority: MediumScanPriority::Active,
-                        mediums: HashSet::from_iter(BACKGROUND_SCAN_MEDIUMS.iter().copied()),
-                    },
-
                     DiscoveryEnginePriority::Active => ScanRequest {
                         priority: MediumScanPriority::Active,
                         mediums: HashSet::from_iter(self.supported_scan_mediums.iter().copied()),
+                        fixed_identity_hashes: None,
                     },
                 }
             }
@@ -232,52 +118,115 @@ impl StateManager {
         Some(new_request)
     }
 
-    /// Parses and processes a control advertisement.
-    ///
-    /// Control advertisements are not for discovering devices but for sending commands to the
-    /// discovery engine. Currently, the only supported control advertisement is for Fast Init.
-    ///
-    /// A valid Fast Init control advertisement must contain:
-    /// - Service IDs (`ServiceId`)
-    /// - Device requirements (`DeviceCapability`)
-    /// - A discovery type (`DiscoveryType`)
-    fn process_control_advertisement(&self, scan_id: ScanId, data_elements: Vec<CoreDataElement>) {
-        // Right now, we only have one type of control adv: Fast Init, which comes with
-        // requirements DE.
-        let mut requirements: Option<HashSet<DeviceCapability>> = None;
-        let mut service_ids = HashSet::new();
-        let mut discovery_type: Option<DiscoveryType> = None;
-        for data_element in data_elements {
-            match data_element {
-                CoreDataElement::ServiceIds(ids) => {
-                    service_ids.extend(ids);
-                }
-                CoreDataElement::Requirements(capabilities) => {
-                    requirements = Some(HashSet::from_iter(capabilities));
-                }
-                CoreDataElement::DiscoveryType(adv_type) => {
-                    discovery_type = Some(adv_type);
-                }
-                _ => {
-                    // Any other data element type is not expected in a Fast Init control
-                    // advertisement, so we treat the advertisement as invalid.
-                    return;
+    fn process_control_advertisement(
+        &mut self,
+        id: ScanId,
+        event: super::device_state::DiscoveredEvent,
+    ) {
+        match event {
+            super::device_state::DiscoveredEvent::Wakeup { service_id, visibility_scope } => {
+                self.wakeup_state_tracker.wakeup_adv_detected(id, service_id, visibility_scope);
+            }
+            super::device_state::DiscoveredEvent::MigrationSessionId {
+                session_ids,
+                connection_info,
+            } => {
+                for session_id in session_ids {
+                    let _ = self
+                        .migration_session_id_sender
+                        .send((session_id, connection_info.clone()));
                 }
             }
         }
-        if service_ids.is_empty() {
-            // Fast init must specify which service id it wants to trigger.
-            return;
+    }
+}
+
+impl DiscoveryEngineStateManager for DiscoveryEngineStateManagerImpl {
+    fn set_priority(
+        &mut self,
+        priority: DiscoveryEnginePriority,
+    ) -> DiscoveryResult<Option<ScanRequest>> {
+        if self.priority == priority {
+            return Ok(None);
         }
-        // Also, the adv must specify have a requirements DE and discovery type DE.
-        if let (Some(requirements), Some(discovery_type)) = (requirements, discovery_type) {
-            info!("Fast Init detected: {service_ids:?}, {discovery_type:?} {requirements:?}");
-            self.fast_init_state_tracker.fast_init_adv_detected(
-                scan_id,
-                service_ids,
-                discovery_type,
-                requirements,
-            )
+        self.priority = priority;
+        Ok(self.calc_request())
+    }
+
+    fn on_screen_state_changed(
+        &mut self,
+        state: ScreenState,
+    ) -> DiscoveryResult<Option<ScanRequest>> {
+        if self.screen_state == state {
+            return Ok(None);
         }
+        self.screen_state = state;
+        Ok(self.calc_request())
+    }
+
+    fn on_fixed_identity_hash_changed(
+        &mut self,
+        hashes: Vec<identity_codec::api::FixedIdentityHash>,
+    ) -> DiscoveryResult<Option<ScanRequest>> {
+        self.fixed_identity_hashes = hashes;
+        Ok(self.calc_request())
+    }
+
+    fn on_scan_event(&mut self, event: ScanEvent) {
+        debug!("DiscoveryEngineStateManagerImpl: Received scan event: {event:?}");
+        match event {
+            ScanEvent::Discovered { id, result } => {
+                if let Some(discovered_event) =
+                    self.device_state_tracker.device_info_discovered(id, result)
+                {
+                    self.process_control_advertisement(id, discovered_event);
+                }
+            }
+            ScanEvent::Lost { id } => {
+                self.wakeup_state_tracker.wakeup_adv_lost(id);
+                self.device_state_tracker.device_info_lost(id);
+            }
+            ScanEvent::Rssi { id: _, rssi: _ } => {
+                // RSSI tracking left as a future expansion if needed in V2.
+            }
+        }
+    }
+
+    fn on_discovery_credential_changed(&mut self) {
+        self.device_state_tracker.discovery_credential_refresh();
+    }
+
+    fn subscribe_to_device_report(
+        &self,
+    ) -> watch::Receiver<HashMap<DeviceUniqueId, DiscoveredDeviceInfo>> {
+        self.device_state_tracker.subscribe()
+    }
+
+    fn subscribe_to_wakeup_scan_state(&self) -> watch::Receiver<WakeupScanState> {
+        self.wakeup_state_tracker.subscribe()
+    }
+
+    fn subscribe_to_migration_session_id(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<([u8; 7], Option<crate::medium::ScannedConnectionInfo>)>
+    {
+        self.migration_session_id_sender.subscribe()
+    }
+
+    fn enable_wakeup_scan(&mut self) -> DiscoveryResult<Option<ScanRequest>> {
+        if self.wakeup_scan_enabled {
+            return Ok(None);
+        }
+        self.wakeup_scan_enabled = true;
+        Ok(self.calc_request())
+    }
+
+    fn disable_wakeup_scan(&mut self) -> DiscoveryResult<Option<ScanRequest>> {
+        if !self.wakeup_scan_enabled {
+            return Ok(None);
+        }
+        self.wakeup_scan_enabled = false;
+        self.wakeup_state_tracker.clear();
+        Ok(self.calc_request())
     }
 }

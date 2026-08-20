@@ -16,17 +16,18 @@
 //! the credentials to try for either advertisement version.
 //! See [`CredentialBookBuilder`] for batteries-included implementations.
 
-use crate::credential::{
-    source::{CredentialSource, SliceCredentialSource},
-    v0::{V0DiscoveryCryptoMaterial, V0},
-    v1::{
-        MicExtendedSaltSectionIdentityResolutionMaterial,
-        MicExtendedSaltSectionVerificationMaterial, MicShortSaltSectionIdentityResolutionMaterial,
-        MicShortSaltSectionVerificationMaterial, V1DiscoveryCryptoMaterial, V1,
-    },
-    DiscoveryMetadataCryptoMaterial, MatchableCredential, MatchedCredential, ProtocolVersion,
+use crate::credential::fixed::{Fixed, FixedDiscoveryCryptoMaterial};
+use crate::credential::source::{CredentialSource, SliceCredentialSource};
+use crate::credential::standard::{
+    DiscoveryCryptoMaterial, MicExtendedSaltSectionIdentityResolutionMaterial,
+    MicExtendedSaltSectionVerificationMaterial, MicShortSaltSectionIdentityResolutionMaterial,
+    MicShortSaltSectionVerificationMaterial, Standard,
 };
-use crate::extended::identity_hint::IdentityHint;
+use crate::credential::DiscoveryMetadataCryptoMaterial;
+use crate::credential::MatchableCredential;
+use crate::credential::MatchedCredential;
+use crate::credential::ProtocolVersion;
+use crate::v0::identity_hint::IdentityHint;
 use core::{
     borrow::Borrow,
     iter::{Chain, Map},
@@ -54,27 +55,27 @@ where
     /// held within this credential-book. May lend from the credential-book.
     type Matched: MatchedCredential;
 
-    /// The type of V0 crypto-materials yielded by this credential-book.
-    type V0Crypto: V0DiscoveryCryptoMaterial;
+    /// The type of Fixed crypto-materials yielded by this credential-book.
+    type FixedCrypto: FixedDiscoveryCryptoMaterial;
 
-    /// The type of V1 crypto-materials yielded by this credential-book.
-    type V1Crypto: V1DiscoveryCryptoMaterial;
+    /// The type of Standard crypto-materials yielded by this credential-book.
+    type StandardCrypto: DiscoveryCryptoMaterial;
 
-    /// The iterator type returned from [`CredentialBook#v0_iter()`],
+    /// The iterator type returned from [`CredentialBook#fixed_iter()`],
     /// which yields `(crypto-material, match_data)` pairs.
     /// This is a lending iterator which may borrow things from `self`.
-    type V0Iterator: Iterator<Item = (Self::V0Crypto, Self::Matched)>;
+    type FixedIterator: Iterator<Item = (Self::FixedCrypto, Self::Matched)>;
 
-    /// The iterator type returned from [`CredentialBook#v1_iter()`],
+    /// The iterator type returned from [`CredentialBook#standard_iter()`],
     /// which yields `(crypto-material, match_data)` pairs.
     /// This is a lending iterator which may borrow things from `self`.
-    type V1Iterator: Iterator<Item = (Self::V1Crypto, Self::Matched)>;
+    type StandardIterator: Iterator<Item = (Self::StandardCrypto, Self::Matched)>;
 
-    /// Returns an iterator over V0 credentials in this credential book.
-    fn v0_iter(&'a self) -> Self::V0Iterator;
+    /// Returns an iterator over Fixed credentials in this credential book.
+    fn fixed_iter(&'a self) -> Self::FixedIterator;
 
-    /// Returns an iterator over V1 credentials in this credential book.
-    fn v1_iter(&'a self) -> Self::V1Iterator;
+    /// Returns an iterator over Standard credentials in this credential book.
+    fn standard_iter(&'a self) -> Self::StandardIterator;
 }
 
 impl<'a, T> CredentialBook<'a> for &'a T
@@ -82,17 +83,17 @@ where
     T: CredentialBook<'a>,
 {
     type Matched = T::Matched;
-    type V0Crypto = T::V0Crypto;
-    type V1Crypto = T::V1Crypto;
-    type V0Iterator = T::V0Iterator;
-    type V1Iterator = T::V1Iterator;
+    type FixedCrypto = T::FixedCrypto;
+    type StandardCrypto = T::StandardCrypto;
+    type FixedIterator = T::FixedIterator;
+    type StandardIterator = T::StandardIterator;
 
-    fn v0_iter(&'a self) -> Self::V0Iterator {
-        (*self).v0_iter()
+    fn fixed_iter(&'a self) -> Self::FixedIterator {
+        (*self).fixed_iter()
     }
 
-    fn v1_iter(&'a self) -> Self::V1Iterator {
-        (*self).v1_iter()
+    fn standard_iter(&'a self) -> Self::StandardIterator {
+        (*self).standard_iter()
     }
 }
 
@@ -105,21 +106,27 @@ pub struct CredentialBookBuilder<M: MatchedCredential> {
 impl<M: MatchedCredential> CredentialBookBuilder<M> {
     /// Constructs a [`CachedSliceCredentialBook`] from the given slices of discovery credentials,
     /// populating its internal buffers of cached credential crypto-materials for up to the
-    /// given number of credentials in each version (up to `N0` credentials cached in V0,
-    /// and up to `N1` credentials cached in `V1`.)
-    pub fn build_cached_slice_book<'a, const N0: usize, const N1: usize, P: CryptoProvider>(
-        v0_creds: &'a [MatchableCredential<V0, M>],
-        v1_creds: &'a [MatchableCredential<V1, M>],
-    ) -> CachedSliceCredentialBook<'a, M, N0, N1> {
-        let v0_source = SliceCredentialSource::new(v0_creds);
-        let v0_cache = init_cache_from_source::<V0, _, N0, P>(&v0_source);
-        let v0_source = CachedCredentialSource::<_, _, N0>::new(v0_source, v0_cache);
+    /// given number of credentials in each version (up to `N_FIXED` credentials cached in Fixed,
+    /// and up to `N_STANDARD` credentials cached in `Standard`.)
+    pub fn build_cached_slice_book<
+        'a,
+        const N_FIXED: usize,
+        const N_STANDARD: usize,
+        P: CryptoProvider,
+    >(
+        fixed_creds: &'a [MatchableCredential<Fixed, M>],
+        standard_creds: &'a [MatchableCredential<Standard, M>],
+    ) -> CachedSliceCredentialBook<'a, M, N_FIXED, N_STANDARD> {
+        let fixed_source = SliceCredentialSource::new(fixed_creds);
+        let fixed_cache = init_cache_from_source::<Fixed, _, N_FIXED, P>(&fixed_source);
+        let fixed_source = CachedCredentialSource::<_, _, N_FIXED>::new(fixed_source, fixed_cache);
 
-        let v1_source = SliceCredentialSource::new(v1_creds);
-        let v1_cache = init_cache_from_source::<V1, _, N1, P>(&v1_source);
-        let v1_source = CachedCredentialSource::<_, _, N1>::new(v1_source, v1_cache);
+        let standard_source = SliceCredentialSource::new(standard_creds);
+        let standard_cache = init_cache_from_source::<Standard, _, N_STANDARD, P>(&standard_source);
+        let standard_source =
+            CachedCredentialSource::<_, _, N_STANDARD>::new(standard_source, standard_cache);
 
-        CredentialBookFromSources::new(v0_source, v1_source)
+        CredentialBookFromSources::new(fixed_source, standard_source)
     }
 
     #[cfg(feature = "alloc")]
@@ -127,12 +134,13 @@ impl<M: MatchedCredential> CredentialBookBuilder<M> {
     /// and maintains pre-calculated cryptographic information about them
     /// for speedy advertisement deserialization.
     pub fn build_precalculated_owned_book<P: CryptoProvider>(
-        v0_iter: impl IntoIterator<Item = MatchableCredential<V0, M>>,
-        v1_iter: impl IntoIterator<Item = MatchableCredential<V1, M>>,
+        fixed_iter: impl IntoIterator<Item = MatchableCredential<Fixed, M>>,
+        standard_iter: impl IntoIterator<Item = MatchableCredential<Standard, M>>,
     ) -> PrecalculatedOwnedCredentialBook<M> {
-        let v0_source = PrecalculatedOwnedCredentialSource::<V0, M>::new::<P>(v0_iter);
-        let v1_source = PrecalculatedOwnedCredentialSource::<V1, M>::new::<P>(v1_iter);
-        CredentialBookFromSources::new(v0_source, v1_source)
+        let fixed_source = PrecalculatedOwnedCredentialSource::<Fixed, M>::new::<P>(fixed_iter);
+        let standard_source =
+            PrecalculatedOwnedCredentialSource::<Standard, M>::new::<P>(standard_iter);
+        CredentialBookFromSources::new(fixed_source, standard_source)
     }
 
     #[cfg(feature = "alloc")]
@@ -140,15 +148,16 @@ impl<M: MatchedCredential> CredentialBookBuilder<M> {
     /// and maintains pre-calculated cryptographic information about them
     /// for speedy advertisement deserialization.
     pub fn build_precalculated_owned_book_with_id<P: CryptoProvider>(
-        v0_iter: impl IntoIterator<Item = MatchableCredential<V0, M>>,
-        v1_iter: impl IntoIterator<Item = MatchableCredential<V1, M>>,
+        fixed_iter: impl IntoIterator<Item = MatchableCredential<Fixed, M>>,
+        standard_iter: impl IntoIterator<Item = MatchableCredential<Standard, M>>,
     ) -> PrecalculatedOwnedCredentialBookWithId<M>
     where
         M: MatchedCredential + Clone,
     {
-        let v0_source = PrecalculatedOwnedV0CredentialSourceWithId::<M>::new::<P>(v0_iter);
-        let v1_source = PrecalculatedOwnedV1CredentialSourceWithId::<M>::new::<P>(v1_iter);
-        CredentialBookFromSources::new(v0_source, v1_source)
+        let fixed_source = PrecalculatedOwnedFixedCredentialSourceWithId::<M>::new::<P>(fixed_iter);
+        let standard_source =
+            PrecalculatedOwnedStandardCredentialSourceWithId::<M>::new::<P>(standard_iter);
+        CredentialBookFromSources::new(fixed_source, standard_source)
     }
 }
 
@@ -158,50 +167,50 @@ impl<M: MatchedCredential> CredentialBookBuilder<M> {
 // and if they want, they can use them as building-blocks to construct
 // their own [`CredentialBook`]s, but they're largely just scaffolding.
 
-/// A structure bundling both V0 and V1 credential-sources to define
+/// A structure bundling both Fixed and Standard credential-sources to define
 /// a credential-book which owns both of these independent sources.
 pub struct CredentialBookFromSources<S0, S1> {
-    /// The source for V0 credentials.
-    v0_source: S0,
-    /// The source for V1 credentials.
-    v1_source: S1,
+    /// The source for Fixed credentials.
+    fixed_source: S0,
+    /// The source for Standard credentials.
+    standard_source: S1,
 }
 
 impl<'a, S0, S1> CredentialBookFromSources<S0, S1>
 where
     Self: 'a,
-    S0: CredentialSource<'a, V0>,
-    S1: CredentialSource<'a, V1, Matched = <S0 as CredentialSource<'a, V0>>::Matched>,
-    <S0 as CredentialSource<'a, V0>>::Crypto: V0DiscoveryCryptoMaterial,
-    <S1 as CredentialSource<'a, V1>>::Crypto: V1DiscoveryCryptoMaterial,
+    S0: CredentialSource<'a, Fixed>,
+    S1: CredentialSource<'a, Standard, Matched = <S0 as CredentialSource<'a, Fixed>>::Matched>,
+    <S0 as CredentialSource<'a, Fixed>>::Crypto: FixedDiscoveryCryptoMaterial,
+    <S1 as CredentialSource<'a, Standard>>::Crypto: DiscoveryCryptoMaterial,
 {
     /// Constructs a new [`CredentialBook`] out of the two given
     /// credential-sources, one for v0 and one for v1. The match-data
     /// of both credential sources must be the same.
-    pub fn new(v0_source: S0, v1_source: S1) -> Self {
-        Self { v0_source, v1_source }
+    pub fn new(fixed_source: S0, standard_source: S1) -> Self {
+        Self { fixed_source, standard_source }
     }
 }
 
 impl<'a, S0, S1> CredentialBook<'a> for CredentialBookFromSources<S0, S1>
 where
     Self: 'a,
-    S0: CredentialSource<'a, V0>,
-    S1: CredentialSource<'a, V1, Matched = <S0 as CredentialSource<'a, V0>>::Matched>,
-    <S0 as CredentialSource<'a, V0>>::Crypto: V0DiscoveryCryptoMaterial,
-    <S1 as CredentialSource<'a, V1>>::Crypto: V1DiscoveryCryptoMaterial,
+    S0: CredentialSource<'a, Fixed>,
+    S1: CredentialSource<'a, Standard, Matched = <S0 as CredentialSource<'a, Fixed>>::Matched>,
+    <S0 as CredentialSource<'a, Fixed>>::Crypto: FixedDiscoveryCryptoMaterial,
+    <S1 as CredentialSource<'a, Standard>>::Crypto: DiscoveryCryptoMaterial,
 {
-    type Matched = <S0 as CredentialSource<'a, V0>>::Matched;
-    type V0Crypto = <S0 as CredentialSource<'a, V0>>::Crypto;
-    type V1Crypto = <S1 as CredentialSource<'a, V1>>::Crypto;
-    type V0Iterator = <S0 as CredentialSource<'a, V0>>::Iterator;
-    type V1Iterator = <S1 as CredentialSource<'a, V1>>::Iterator;
+    type Matched = <S0 as CredentialSource<'a, Fixed>>::Matched;
+    type FixedCrypto = <S0 as CredentialSource<'a, Fixed>>::Crypto;
+    type StandardCrypto = <S1 as CredentialSource<'a, Standard>>::Crypto;
+    type FixedIterator = <S0 as CredentialSource<'a, Fixed>>::Iterator;
+    type StandardIterator = <S1 as CredentialSource<'a, Standard>>::Iterator;
 
-    fn v0_iter(&'a self) -> Self::V0Iterator {
-        self.v0_source.iter()
+    fn fixed_iter(&'a self) -> Self::FixedIterator {
+        self.fixed_source.iter()
     }
-    fn v1_iter(&'a self) -> Self::V1Iterator {
-        self.v1_source.iter()
+    fn standard_iter(&'a self) -> Self::StandardIterator {
+        self.standard_source.iter()
     }
 }
 
@@ -211,8 +220,8 @@ where
 /// for each protocol version.
 pub(crate) mod precalculated_for_version {
     use crate::credential::{
-        v0::{PrecalculatedV0DiscoveryCryptoMaterial, V0DiscoveryCredential, V0},
-        v1::{PrecalculatedV1DiscoveryCryptoMaterial, V1DiscoveryCredential, V1},
+        fixed::{Fixed, FixedDiscoveryCredential, PrecalculatedFixedDiscoveryCryptoMaterial},
+        standard::{DiscoveryCredential, PrecalculatedDiscoveryCryptoMaterial, Standard},
         DiscoveryMetadataCryptoMaterial, ProtocolVersion,
     };
     use crypto_provider::CryptoProvider;
@@ -228,20 +237,20 @@ pub(crate) mod precalculated_for_version {
 
     pub enum Marker {}
 
-    impl MappingTrait<V0> for Marker {
-        type Output = PrecalculatedV0DiscoveryCryptoMaterial;
+    impl MappingTrait<Fixed> for Marker {
+        type Output = PrecalculatedFixedDiscoveryCryptoMaterial;
         fn precalculate<C: CryptoProvider>(
-            discovery_credential: &V0DiscoveryCredential,
-        ) -> PrecalculatedV0DiscoveryCryptoMaterial {
-            PrecalculatedV0DiscoveryCryptoMaterial::new::<C>(discovery_credential)
+            discovery_credential: &FixedDiscoveryCredential,
+        ) -> PrecalculatedFixedDiscoveryCryptoMaterial {
+            PrecalculatedFixedDiscoveryCryptoMaterial::new::<C>(discovery_credential)
         }
     }
 
-    impl MappingTrait<V1> for Marker {
-        type Output = PrecalculatedV1DiscoveryCryptoMaterial;
+    impl MappingTrait<Standard> for Marker {
+        type Output = PrecalculatedDiscoveryCryptoMaterial;
         fn precalculate<C: CryptoProvider>(
-            discovery_credential: &V1DiscoveryCredential,
-        ) -> PrecalculatedV1DiscoveryCryptoMaterial {
+            discovery_credential: &DiscoveryCredential,
+        ) -> PrecalculatedDiscoveryCryptoMaterial {
             discovery_credential.to_precalculated::<C>()
         }
     }
@@ -409,7 +418,7 @@ where
     }
 }
 
-impl V0DiscoveryCryptoMaterial for PossiblyCachedDiscoveryCryptoMaterial<'_, V0> {
+impl FixedDiscoveryCryptoMaterial for PossiblyCachedDiscoveryCryptoMaterial<'_, Fixed> {
     fn ldt_adv_cipher<C: CryptoProvider>(&self) -> ldt_np_adv::AuthenticatedNpLdtDecryptCipher<C> {
         match &self.wrapped {
             PossiblyCachedDiscoveryCryptoMaterialKind::Discovery(x) => x.ldt_adv_cipher::<C>(),
@@ -418,7 +427,7 @@ impl V0DiscoveryCryptoMaterial for PossiblyCachedDiscoveryCryptoMaterial<'_, V0>
     }
 }
 
-impl V1DiscoveryCryptoMaterial for PossiblyCachedDiscoveryCryptoMaterial<'_, V1> {
+impl DiscoveryCryptoMaterial for PossiblyCachedDiscoveryCryptoMaterial<'_, Standard> {
     fn mic_short_salt_identity_resolution_material<C: CryptoProvider>(
         &self,
     ) -> MicShortSaltSectionIdentityResolutionMaterial {
@@ -573,13 +582,13 @@ where
 pub type CachedSliceCredentialSource<'a, V, M, const N: usize> =
     CachedCredentialSource<V, SliceCredentialSource<'a, V, M>, N>;
 
-/// A [`CredentialBook`] whose sources for V0 and V1 credentials come from the given slices
+/// A [`CredentialBook`] whose sources for Fixed and Standard credentials come from the given slices
 /// of discovery credentials, with crypto-materials for up to the given number of credentials
 /// from the beginning of each slice kept in an in-memory cache.
-pub type CachedSliceCredentialBook<'a, M, const N0: usize, const N1: usize> =
+pub type CachedSliceCredentialBook<'a, M, const N_FIXED: usize, const N_STANDARD: usize> =
     CredentialBookFromSources<
-        CachedSliceCredentialSource<'a, V0, M, N0>,
-        CachedSliceCredentialSource<'a, V1, M, N1>,
+        CachedSliceCredentialSource<'a, Fixed, M, N_FIXED>,
+        CachedSliceCredentialSource<'a, Standard, M, N_STANDARD>,
     >;
 
 #[cfg(any(feature = "alloc", test))]
@@ -590,8 +599,8 @@ pub type CachedSliceCredentialBook<'a, M, const N0: usize, const N1: usize> =
 /// Use this credential book if memory usage is not terribly tight,
 /// and you're operating in an environment with an allocator.
 pub type PrecalculatedOwnedCredentialBook<M> = CredentialBookFromSources<
-    PrecalculatedOwnedCredentialSource<V0, M>,
-    PrecalculatedOwnedCredentialSource<V1, M>,
+    PrecalculatedOwnedCredentialSource<Fixed, M>,
+    PrecalculatedOwnedCredentialSource<Standard, M>,
 >;
 
 #[cfg(any(feature = "alloc", test))]
@@ -599,18 +608,18 @@ pub type PrecalculatedOwnedCredentialBook<M> = CredentialBookFromSources<
 /// and maintains pre-calculated cryptographic information about all
 /// stored credentials for speedy advertisement deserialization.
 pub type PrecalculatedOwnedCredentialBookWithId<M> = CredentialBookFromSources<
-    PrecalculatedOwnedV0CredentialSourceWithId<M>,
-    PrecalculatedOwnedV1CredentialSourceWithId<M>,
+    PrecalculatedOwnedFixedCredentialSourceWithId<M>,
+    PrecalculatedOwnedStandardCredentialSourceWithId<M>,
 >;
 
 #[cfg(any(feature = "alloc", test))]
-/// A simple credentials source that holds owned, pre-calculated V0 crypto-materials.
-pub struct PrecalculatedOwnedV0CredentialSourceWithId<M: MatchedCredential> {
+/// A simple credentials source that holds owned, pre-calculated Fixed crypto-materials.
+pub struct PrecalculatedOwnedFixedCredentialSourceWithId<M: MatchedCredential> {
     credentials:
         Vec<
             (
                 <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-                    V0,
+                    Fixed,
                 >>::Output,
                 M,
             ),
@@ -618,18 +627,18 @@ pub struct PrecalculatedOwnedV0CredentialSourceWithId<M: MatchedCredential> {
 }
 
 #[cfg(any(feature = "alloc", test))]
-impl<M: MatchedCredential + Clone> PrecalculatedOwnedV0CredentialSourceWithId<M> {
+impl<M: MatchedCredential + Clone> PrecalculatedOwnedFixedCredentialSourceWithId<M> {
     /// Pre-calculates crypto material for the given credentials and constructs a
     /// new source which owns this crypto-material.
     pub fn new<P: CryptoProvider>(
-        credential_iter: impl IntoIterator<Item = MatchableCredential<V0, M>>,
+        credential_iter: impl IntoIterator<Item = MatchableCredential<Fixed, M>>,
     ) -> Self {
         let credentials = credential_iter
             .into_iter()
             .map(|credential| {
                 (
                     <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-                        V0,
+                        Fixed,
                     >>::precalculate::<P>(&credential.discovery_credential),
                     credential.match_data,
                 )
@@ -640,32 +649,30 @@ impl<M: MatchedCredential + Clone> PrecalculatedOwnedV0CredentialSourceWithId<M>
 }
 
 #[cfg(any(feature = "alloc", test))]
-/// A simple credentials source that holds owned, pre-calculated V1 crypto-materials.
-pub struct PrecalculatedOwnedV1CredentialSourceWithId<M: MatchedCredential> {
+/// A simple credentials source that holds owned, pre-calculated Standard crypto-materials.
+pub struct PrecalculatedOwnedStandardCredentialSourceWithId<M: MatchedCredential> {
     credentials:
-        Vec<
-            (
-                <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-                    V1,
-                >>::Output,
-                M,
-            ),
-        >,
+        Vec<(
+            <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
+                Standard,
+            >>::Output,
+            M,
+        )>,
 }
 
 #[cfg(any(feature = "alloc", test))]
-impl<M: MatchedCredential + Clone> PrecalculatedOwnedV1CredentialSourceWithId<M> {
+impl<M: MatchedCredential + Clone> PrecalculatedOwnedStandardCredentialSourceWithId<M> {
     /// Pre-calculates crypto material for the given credentials and constructs a
     /// new source which owns this crypto-material.
     pub fn new<P: CryptoProvider>(
-        credential_iter: impl IntoIterator<Item = MatchableCredential<V1, M>>,
+        credential_iter: impl IntoIterator<Item = MatchableCredential<Standard, M>>,
     ) -> Self {
         let credentials = credential_iter
             .into_iter()
             .map(|credential| {
                 (
                     <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-                        V1,
+                        Standard,
                     >>::precalculate::<P>(&credential.discovery_credential),
                     credential.match_data,
                 )
@@ -684,21 +691,21 @@ fn crypto_and_cloned_match_data<C, M: MatchedCredential + Clone>(pair_ref: &(C, 
 }
 
 #[cfg(any(feature = "alloc", test))]
-impl<'a, M: MatchedCredential + Clone> CredentialSource<'a, V0>
-    for PrecalculatedOwnedV0CredentialSourceWithId<M>
+impl<'a, M: MatchedCredential + Clone> CredentialSource<'a, Fixed>
+    for PrecalculatedOwnedFixedCredentialSourceWithId<M>
 where
     Self: 'a,
 {
     type Matched = M;
     type Crypto = &'a <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-        V0,
+        Fixed,
     >>::Output;
     type Iterator = core::iter::Map<
         core::slice::Iter<
             'a,
             (
                 <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-                    V0,
+                    Fixed,
                 >>::Output,
                 M,
             ),
@@ -706,13 +713,13 @@ where
         fn(
             &'a (
                 <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-                    V0,
+                    Fixed,
                 >>::Output,
                 M,
             ),
         ) -> (
             &'a <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-                V0,
+                Fixed,
             >>::Output,
             M,
         ),
@@ -724,21 +731,22 @@ where
 }
 
 #[cfg(any(feature = "alloc", test))]
-impl<'a, M: MatchedCredential + Clone> CredentialSource<'a, V1>
-    for PrecalculatedOwnedV1CredentialSourceWithId<M>
+impl<'a, M: MatchedCredential + Clone> CredentialSource<'a, Standard>
+    for PrecalculatedOwnedStandardCredentialSourceWithId<M>
 where
     Self: 'a,
 {
     type Matched = M;
-    type Crypto = &'a <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-        V1,
-    >>::Output;
+    type Crypto =
+        &'a <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
+            Standard,
+        >>::Output;
     type Iterator = core::iter::Map<
         core::slice::Iter<
             'a,
             (
                 <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-                    V1,
+                    Standard,
                 >>::Output,
                 M,
             ),
@@ -746,13 +754,13 @@ where
         fn(
             &'a (
                 <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-                    V1,
+                    Standard,
                 >>::Output,
                 M,
             ),
         ) -> (
             &'a <precalculated_for_version::Marker as precalculated_for_version::MappingTrait<
-                V1,
+                Standard,
             >>::Output,
             M,
         ),
@@ -791,11 +799,11 @@ where
     }
 }
 
-impl<A, B, C> V0DiscoveryCryptoMaterial for ChainedCrypto<A, B, C>
+impl<A, B, C> FixedDiscoveryCryptoMaterial for ChainedCrypto<A, B, C>
 where
-    A: V0DiscoveryCryptoMaterial,
-    B: V0DiscoveryCryptoMaterial,
-    C: V0DiscoveryCryptoMaterial,
+    A: FixedDiscoveryCryptoMaterial,
+    B: FixedDiscoveryCryptoMaterial,
+    C: FixedDiscoveryCryptoMaterial,
 {
     fn ldt_adv_cipher<Cr: CryptoProvider>(
         &self,
@@ -808,15 +816,15 @@ where
     }
 }
 
-impl<A, B, C> V1DiscoveryCryptoMaterial for ChainedCrypto<A, B, C>
+impl<A, B, C> DiscoveryCryptoMaterial for ChainedCrypto<A, B, C>
 where
-    A: V1DiscoveryCryptoMaterial,
-    B: V1DiscoveryCryptoMaterial,
-    C: V1DiscoveryCryptoMaterial,
+    A: DiscoveryCryptoMaterial,
+    B: DiscoveryCryptoMaterial,
+    C: DiscoveryCryptoMaterial,
 {
     fn mic_short_salt_identity_resolution_material<Cr: CryptoProvider>(
         &self,
-    ) -> crate::credential::v1::MicShortSaltSectionIdentityResolutionMaterial {
+    ) -> crate::credential::standard::MicShortSaltSectionIdentityResolutionMaterial {
         match self {
             ChainedCrypto::HighPriority(a) => a.mic_short_salt_identity_resolution_material::<Cr>(),
             ChainedCrypto::MediumPriority(b) => {
@@ -828,7 +836,7 @@ where
 
     fn mic_extended_salt_identity_resolution_material<Cr: CryptoProvider>(
         &self,
-    ) -> crate::credential::v1::MicExtendedSaltSectionIdentityResolutionMaterial {
+    ) -> crate::credential::standard::MicExtendedSaltSectionIdentityResolutionMaterial {
         match self {
             ChainedCrypto::HighPriority(a) => {
                 a.mic_extended_salt_identity_resolution_material::<Cr>()
@@ -844,7 +852,7 @@ where
 
     fn mic_short_salt_verification_material<Cr: CryptoProvider>(
         &self,
-    ) -> crate::credential::v1::MicShortSaltSectionVerificationMaterial {
+    ) -> crate::credential::standard::MicShortSaltSectionVerificationMaterial {
         match self {
             ChainedCrypto::HighPriority(a) => a.mic_short_salt_verification_material::<Cr>(),
             ChainedCrypto::MediumPriority(b) => b.mic_short_salt_verification_material::<Cr>(),
@@ -854,7 +862,7 @@ where
 
     fn mic_extended_salt_verification_material<Cr: CryptoProvider>(
         &self,
-    ) -> crate::credential::v1::MicExtendedSaltSectionVerificationMaterial {
+    ) -> crate::credential::standard::MicExtendedSaltSectionVerificationMaterial {
         match self {
             ChainedCrypto::HighPriority(a) => a.mic_extended_salt_verification_material::<Cr>(),
             ChainedCrypto::MediumPriority(b) => b.mic_extended_salt_verification_material::<Cr>(),
@@ -917,45 +925,45 @@ where
     C: CredentialBook<'a, Matched = A::Matched>,
 {
     type Matched = A::Matched;
-    type V0Crypto = ChainedCrypto<A::V0Crypto, B::V0Crypto, C::V0Crypto>;
-    type V1Crypto = ChainedCrypto<A::V1Crypto, B::V1Crypto, C::V1Crypto>;
+    type FixedCrypto = ChainedCrypto<A::FixedCrypto, B::FixedCrypto, C::FixedCrypto>;
+    type StandardCrypto = ChainedCrypto<A::StandardCrypto, B::StandardCrypto, C::StandardCrypto>;
 
-    type V0Iterator = ChainedIter<
-        MappedIter<A::V0Iterator, A::V0Crypto, Self::Matched, Self::V0Crypto>,
-        MappedIter<B::V0Iterator, B::V0Crypto, Self::Matched, Self::V0Crypto>,
-        MappedIter<C::V0Iterator, C::V0Crypto, Self::Matched, Self::V0Crypto>,
+    type FixedIterator = ChainedIter<
+        MappedIter<A::FixedIterator, A::FixedCrypto, Self::Matched, Self::FixedCrypto>,
+        MappedIter<B::FixedIterator, B::FixedCrypto, Self::Matched, Self::FixedCrypto>,
+        MappedIter<C::FixedIterator, C::FixedCrypto, Self::Matched, Self::FixedCrypto>,
     >;
 
-    type V1Iterator = ChainedIter<
-        MappedIter<A::V1Iterator, A::V1Crypto, Self::Matched, Self::V1Crypto>,
-        MappedIter<B::V1Iterator, B::V1Crypto, Self::Matched, Self::V1Crypto>,
-        MappedIter<C::V1Iterator, C::V1Crypto, Self::Matched, Self::V1Crypto>,
+    type StandardIterator = ChainedIter<
+        MappedIter<A::StandardIterator, A::StandardCrypto, Self::Matched, Self::StandardCrypto>,
+        MappedIter<B::StandardIterator, B::StandardCrypto, Self::Matched, Self::StandardCrypto>,
+        MappedIter<C::StandardIterator, C::StandardCrypto, Self::Matched, Self::StandardCrypto>,
     >;
 
-    fn v0_iter(&'a self) -> Self::V0Iterator {
+    fn fixed_iter(&'a self) -> Self::FixedIterator {
         chain!(
             self.high_priority
-                .v0_iter()
+                .fixed_iter()
                 .map((|(c, m)| (ChainedCrypto::HighPriority(c), m)) as fn(_) -> _),
             self.medium_priority
-                .v0_iter()
+                .fixed_iter()
                 .map((|(c, m)| (ChainedCrypto::MediumPriority(c), m)) as fn(_) -> _),
             self.lazy_loaded
-                .v0_iter()
+                .fixed_iter()
                 .map((|(c, m)| (ChainedCrypto::LazyLoaded(c), m)) as fn(_) -> _)
         )
     }
 
-    fn v1_iter(&'a self) -> Self::V1Iterator {
+    fn standard_iter(&'a self) -> Self::StandardIterator {
         chain!(
             self.high_priority
-                .v1_iter()
+                .standard_iter()
                 .map((|(c, m)| (ChainedCrypto::HighPriority(c), m)) as fn(_) -> _),
             self.medium_priority
-                .v1_iter()
+                .standard_iter()
                 .map((|(c, m)| (ChainedCrypto::MediumPriority(c), m)) as fn(_) -> _),
             self.lazy_loaded
-                .v1_iter()
+                .standard_iter()
                 .map((|(c, m)| (ChainedCrypto::LazyLoaded(c), m)) as fn(_) -> _)
         )
     }

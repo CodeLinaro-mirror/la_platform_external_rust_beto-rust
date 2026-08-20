@@ -1,0 +1,6 @@
+LIBTRUST_TOKEN_JNI {
+  global:
+    JNI_OnLoad;
+  local:
+    *;
+};

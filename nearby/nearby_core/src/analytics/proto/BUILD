@@ -26,8 +26,8 @@ package(
 proto_library(
     name = "core_analytics_proto_lib",
     srcs = [
-        "presence_client_log.proto",
-        "presence_enums.proto",
+        "beto_core_log.proto",
+        "unified_protocol_atoms.proto",
     ],
     strip_import_prefix = "/third_party/beto_core/nearby/nearby_core/src/analytics/proto",
 )

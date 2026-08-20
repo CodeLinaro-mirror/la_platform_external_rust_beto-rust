@@ -20,9 +20,12 @@ log.workspace = true
 tokio = { workspace = true, features = ["full"] }
 boring.workspace = true
 unified_protocol_common.workspace = true
+octets.workspace = true
+
 
 [dev-dependencies]
 tempfile.workspace = true
+env_logger.workspace = true
 
 [lints]
 workspace = true

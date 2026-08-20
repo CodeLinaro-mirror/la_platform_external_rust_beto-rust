@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use up_adv::extended::data_elements::service_info::{ServiceId as UpServiceId, ServiceIdError};
+use up_adv::v0::data_elements::service_info::{ServiceId as UpServiceId, ServiceIdError};
 
 /// Core Nearby data elements for broadcasting.
 #[derive(Clone, Debug, PartialEq, Eq)]

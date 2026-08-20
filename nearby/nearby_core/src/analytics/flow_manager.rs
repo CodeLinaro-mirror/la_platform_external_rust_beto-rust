@@ -14,10 +14,7 @@
 
 //! This module defines the analytics flow manager.
 
-use crate::analytics::{
-    phase_builder::{PhaseId, ProtocolKey},
-    ConnectionDirection,
-};
+use crate::analytics::{phase_builder::PhaseId, ConnectionDirection, ServiceId};
 use log::{error, info};
 use rand::Rng;
 use std::collections::hash_map::Entry;
@@ -26,8 +23,8 @@ use std::hash::Hash;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum FlowKey {
-    BroadcastRole { key: ProtocolKey },
-    DiscoveryRole { key: ProtocolKey },
+    BroadcastRole { service_id: ServiceId },
+    DiscoveryRole { service_id: ServiceId },
 }
 
 /// The manager store the flow ids for the flows.
@@ -70,13 +67,13 @@ impl AnalyticsFlowManager {
 impl From<PhaseId> for FlowKey {
     fn from(phase_id: PhaseId) -> Self {
         match phase_id {
-            PhaseId::Broadcast { key } => FlowKey::BroadcastRole { key },
-            PhaseId::Discovery { key } => FlowKey::DiscoveryRole { key },
-            PhaseId::Connection { key, direction, .. } => {
+            PhaseId::Broadcast { service_id } => FlowKey::BroadcastRole { service_id },
+            PhaseId::Discovery { service_id } => FlowKey::DiscoveryRole { service_id },
+            PhaseId::Connection { service_id, direction, .. } => {
                 if direction == ConnectionDirection::Outgoing {
-                    FlowKey::DiscoveryRole { key }
+                    FlowKey::DiscoveryRole { service_id }
                 } else {
-                    FlowKey::BroadcastRole { key }
+                    FlowKey::BroadcastRole { service_id }
                 }
             }
             PhaseId::Transfer { .. } => {

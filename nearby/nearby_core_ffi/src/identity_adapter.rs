@@ -19,7 +19,7 @@
 // limitations under the License.
 
 #[cfg(target_os = "android")]
-use crate::android::RawFdProviderFfiV2;
+use crate::android::RawFdProviderFfi;
 use crate::identity_types::{
     DatabaseStorageFfi, DiscoveryCredentialFfi, IdentityProviderEventSenderFfi,
     IdentityProviderFfi, IdentityUpdateHandleFfi,
@@ -64,7 +64,7 @@ impl IdentityProvider for RustIdentityProviderAdapter {
             VisibilityScope,
             Vec<credential_proto::proto::DiscoveryCredential>,
         >,
-    ) -> Result<(), IdentityProviderError> {
+    ) -> Result<Vec<credential_proto::proto::DiscoveryCredential>, IdentityProviderError> {
         let mut list_ffi = Vec::new();
         for (scope, creds) in local_discovery_credentials {
             let scope_ffi: VisibilityScopeFfi = scope.into();
@@ -97,13 +97,13 @@ impl IdentityProvider for RustIdentityProviderAdapter {
 #[cfg(target_os = "android")]
 #[allow(dead_code)]
 pub(crate) struct RustRawFdProviderAdapter {
-    ffi_utils: Box<dyn RawFdProviderFfiV2>,
+    ffi_utils: Box<dyn RawFdProviderFfi>,
 }
 
 #[cfg(target_os = "android")]
 #[allow(dead_code)]
 impl RustRawFdProviderAdapter {
-    pub(crate) fn new(ffi_utils: Box<dyn RawFdProviderFfiV2>) -> Self {
+    pub(crate) fn new(ffi_utils: Box<dyn RawFdProviderFfi>) -> Self {
         Self { ffi_utils }
     }
 }

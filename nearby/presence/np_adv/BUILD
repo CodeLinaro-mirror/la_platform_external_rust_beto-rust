@@ -51,7 +51,7 @@ rust_library(
         "//third_party/beto_core/nearby/presence/np_hkdf",
         "//third_party/beto_core/nearby/presence/sink",
         "//third_party/beto_core/nearby/presence/xts_aes",
-        "//third_party/rust/itertools/v0_12:itertools",
+        "//third_party/rust/itertools/v0_14:itertools",
         "//third_party/rust/lazy_static/v1:lazy_static",
         "//third_party/rust/nom/v7:nom",
         "//third_party/rust/rand/v0_8:rand",

@@ -9,7 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 crossbeam.workspace = true
 tokio-stream.workspace = true
 uuid.workspace = true
@@ -21,7 +21,6 @@ base64.workspace = true
 hex.workspace = true
 mockall = { workspace = true, optional = true }
 cfg-if.workspace = true
-ip_network.workspace = true
 bitflags.workspace = true
 jni.workspace = true
 protobuf.workspace = true
@@ -39,6 +38,7 @@ protobuf-codegen.workspace = true
 "jni" = []
 "fake_ble" = []
 "cargo_build" = []
+"test-utils" = []
 default = ["fake_ble", "cargo_build"]
 
 [target.'cfg(target_os = "android")'.dependencies]

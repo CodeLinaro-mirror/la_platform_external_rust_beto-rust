@@ -25,7 +25,7 @@
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use wifi_utilities::{WifiMediumUtilities, WifiOperationMode, WifiUtilityError};
+use wifi_utilities::{WifiInfraInfo, WifiMediumUtilities, WifiOperationMode, WifiUtilityError};
 
 #[derive(Clone, Debug)]
 struct FakeWifiMediumUtilitiesState {
@@ -34,6 +34,7 @@ struct FakeWifiMediumUtilitiesState {
     aware_supported: bool,
     available_frequencies: HashMap<WifiOperationMode, Result<Vec<u32>, WifiUtilityError>>,
     connected_ap_frequency: Result<Option<u32>, WifiUtilityError>,
+    connected_ap_ssid: Result<Option<String>, WifiUtilityError>,
     scan_frequencies: Result<HashMap<u32, u32>, WifiUtilityError>,
 }
 
@@ -55,6 +56,7 @@ impl Default for FakeWifiMediumUtilitiesState {
             aware_supported: true,
             available_frequencies,
             connected_ap_frequency: Ok(Some(5240)),
+            connected_ap_ssid: Ok(None),
             scan_frequencies: Ok(scan_frequencies),
         }
     }
@@ -139,6 +141,15 @@ impl WifiMediumUtilities for FakeWifiMediumUtilities {
 
     fn get_connected_ap_frequency(&self) -> Result<Option<u32>, WifiUtilityError> {
         self.state.lock().unwrap().connected_ap_frequency.clone()
+    }
+
+    fn get_connected_ap_ssid(&self) -> Result<Option<String>, WifiUtilityError> {
+        self.state.lock().unwrap().connected_ap_ssid.clone()
+    }
+
+    fn get_wifi_infra_info_receiver(&self) -> tokio::sync::watch::Receiver<Option<WifiInfraInfo>> {
+        let (_, rx) = tokio::sync::watch::channel(None);
+        rx
     }
 
     fn get_scan_frequencies(&self) -> Result<HashMap<u32, u32>, WifiUtilityError> {

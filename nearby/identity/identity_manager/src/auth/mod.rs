@@ -16,4 +16,4 @@
 
 pub(crate) mod auth_impl;
 
-const PUBLIC_KEY_HASH_INFO: &[u8] = b"D2DP_CertificateAuthoritiesHash";
+const PUBLIC_KEY_HASH_INFO: &[u8] = b"UP_CertificateAuthoritiesHash";

@@ -36,7 +36,7 @@ rust_library(
     deps = [
         "//third_party/bazel_rules/rules_rust/tools/runfiles",
         "//third_party/rust/hex/v0_4:hex",
-        "//third_party/rust/itertools/v0_12:itertools",
+        "//third_party/rust/itertools/v0_14:itertools",
         "//third_party/rust/serde_json/v1:serde_json",
     ],
 )

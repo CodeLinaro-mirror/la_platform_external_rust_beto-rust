@@ -22,7 +22,8 @@
 //
 
 use crate::identity_storage::{
-    DeviceManufacturer, DeviceModelName, DeviceType, IdentityManagerPreferences, InstanceType,
+    DeviceManufacturer, DeviceModelName, DeviceProfileUri, DeviceType, IdentityManagerPreferences,
+    InstanceType, IsBackgroundVisibilityEnabled, IsSavedDevicesEnabled, MaxBackgroundVisibility,
     PreferencesManager, DEVICE_ID_LENGTH,
 };
 use std::collections::HashMap;
@@ -102,6 +103,46 @@ impl PreferencesManager for FakePreferencesManager {
     ) -> Result<(), StorageError> {
         let mut prefs = self.watcher.borrow().clone();
         prefs.provider_visibilities = value;
+        let _ = self.watcher.send(prefs);
+        Ok(())
+    }
+
+    fn set_device_profile_uri(
+        &mut self,
+        value: <DeviceProfileUri as Key>::Value,
+    ) -> Result<(), StorageError> {
+        let mut prefs = self.watcher.borrow().clone();
+        prefs.device_profile_uri = value;
+        let _ = self.watcher.send(prefs);
+        Ok(())
+    }
+
+    fn set_max_background_visibility(
+        &mut self,
+        value: <MaxBackgroundVisibility as Key>::Value,
+    ) -> Result<(), StorageError> {
+        let mut prefs = self.watcher.borrow().clone();
+        prefs.max_background_visibility = value;
+        let _ = self.watcher.send(prefs);
+        Ok(())
+    }
+
+    fn set_is_saved_devices_enabled(
+        &mut self,
+        value: <IsSavedDevicesEnabled as Key>::Value,
+    ) -> Result<(), StorageError> {
+        let mut prefs = self.watcher.borrow().clone();
+        prefs.is_saved_devices_enabled = value;
+        let _ = self.watcher.send(prefs);
+        Ok(())
+    }
+
+    fn set_is_background_visibility_enabled(
+        &mut self,
+        value: <IsBackgroundVisibilityEnabled as Key>::Value,
+    ) -> Result<(), StorageError> {
+        let mut prefs = self.watcher.borrow().clone();
+        prefs.is_background_visibility_enabled = value;
         let _ = self.watcher.send(prefs);
         Ok(())
     }

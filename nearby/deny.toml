@@ -29,6 +29,14 @@ ignore = [
     "RUSTSEC-2024-0436",
     # rustls-pemfile is a dependency of reqwest, which is used in the clearcut client. At this time, we are waiting for a reqwest upgrade.
     "RUSTSEC-2025-0134",
+    # Rust cryptos depend on old rand implementation. No easy to migrate the newest versions.
+    "RUSTSEC-2026-0097",
+    # anyhow 1.0.102 has unsoundness in Error::downcast_mut()
+    "RUSTSEC-2026-0190",
+    # crossbeam-epoch < 0.9.20 invalid pointer dereference in fmt::Pointer
+    "RUSTSEC-2026-0204",
+    # smartstring is unmaintained, used by rhai in np_cli
+    "RUSTSEC-2026-0249",
 ]
 # Threshold for security vulnerabilities, any vulnerability with a CVSS score
 # lower than the range specified will be ignored. Note that ignored advisories
@@ -65,8 +73,8 @@ allow = [
     "ISC",
     "MPL-2.0",
     "Zlib",
-    "OpenSSL",
     "NCSA",
+    "BSL-1.0",
 ]
 # The confidence threshold for detecting a license from license text.
 # The higher the value, the more closely the license text must be to the
@@ -79,6 +87,12 @@ exceptions = [
     # Each entry is the crate and version constraint, and its specific allow
     # list
 
+    # BEGIN-INTERNAL
+    # Googlers: To update the third-party-mirror repository, you'll need the
+    # following git config:
+    #   [url "sso://third-party-mirror.googlesource.com/"]
+    #     insteadOf = https://third-party-mirror.googlesource.com/
+    # END-INTERNAL
 
     # "Reciprocal" licensed crate pulled directly from crates.io without modifications
     # Important: Update https://third-party-mirror.googlesource.com/option-ext/ if you update this version

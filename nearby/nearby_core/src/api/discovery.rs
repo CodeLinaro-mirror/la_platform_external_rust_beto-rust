@@ -21,13 +21,13 @@
 //
 
 use crate::api::{
-    AuthenticationPolicy, AuthenticationResult, DeviceInfo, DeviceToDeviceError,
-    HighBandwidthClientSession, OptimizationProfile, ServiceId, SmallMessageClientSession,
-    VisibilityScope,
+    AuthenticationPolicy, AuthenticationResult, ClientSession, DeviceInfo, DeviceToDeviceError,
+    OptimizationProfile, OutOfBandDiscoveryPayload, ServiceId, VisibilityScope,
 };
 use async_trait::async_trait;
 use std::sync::Arc;
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 /// Configuration for the discovery of a specific service.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -88,7 +88,7 @@ impl SessionConfig {
 
     /// Returns the authentication policy, if any.
     pub fn authentication_policy(&self) -> Option<AuthenticationPolicy> {
-        self.authentication_policy
+        self.authentication_policy.clone()
     }
 }
 
@@ -97,6 +97,17 @@ impl SessionConfig {
 pub trait DiscoveredDeviceHandler: Send + Sync {
     /// Returns a receiver of a list of `DiscoveredDevice`.
     fn discovered_devices(&self) -> watch::Receiver<Vec<Arc<dyn DiscoveredDevice>>>;
+
+    /// Returns an out-of-band discovery payload for this discovery session.
+    async fn get_out_of_band_discovery_payload(
+        &self,
+    ) -> Result<OutOfBandDiscoveryPayload, DeviceToDeviceError>;
+
+    /// Notifies the discovery session that an out-of-band discovery payload from a target has been scanned/received.
+    async fn on_out_of_band_discovery_payload(
+        &self,
+        data: OutOfBandDiscoveryPayload,
+    ) -> Result<(), DeviceToDeviceError>;
 
     /// Stops the discovery operation.
     ///
@@ -117,28 +128,21 @@ pub trait DiscoveredDevice: Send + Sync {
     ///
     /// This method initiates a connection to the associated device and returns an authentication
     /// result. The authentication process may require user interaction (e.g., PIN comparison).
-    async fn create_small_message_session(
-        &self,
-        session_config: SessionConfig,
-    ) -> Result<AuthenticationResult<Box<dyn SmallMessageClientSession>>, DeviceToDeviceError>;
-
-    /// Creates a session with the discovered device for high bandwidth communication (HTTP/3).
-    /// Discovery must be active/running when this method is called to successfully establish the
-    /// connection.
     ///
-    /// Negotiating a high-bandwidth medium is a heavyweight operation and may trigger radio medium
-    /// and bandwidth upgrades. This can add setup time if a high-bandwidth medium is not already
-    /// available.
+    /// Negotiating the medium is a heavyweight operation and may trigger radio medium
+    /// and bandwidth upgrades or downgrades based on the optimization profile.
     ///
+    /// # Arguments
+    /// * `optimization_profile` - The optimization profile for the session.
+    /// * `session_config` - The session configuration.
+    /// * `cancellation_token` - A token to cancel the request.
     ///
-    /// High-bandwidth sessions can be expensive in terms of power and should only be held when high
-    /// throughput is needed.
-    /// If the app sets {expectConcurrentSessions} to true the system will also handle negotiating
-    /// the highest possible bandwidth between multiple other devices and may migrate the session
-    /// between mediums to support as many devices as possible.
-    async fn create_high_bandwidth_session(
+    /// # Returns
+    /// A [Result] containing the [AuthenticationResult] on success.
+    async fn create_session(
         &self,
         optimization_profile: OptimizationProfile,
         session_config: SessionConfig,
-    ) -> Result<AuthenticationResult<Box<dyn HighBandwidthClientSession>>, DeviceToDeviceError>;
+        cancellation_token: CancellationToken,
+    ) -> Result<AuthenticationResult<Box<dyn ClientSession>>, DeviceToDeviceError>;
 }

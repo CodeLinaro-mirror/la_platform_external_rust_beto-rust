@@ -29,7 +29,9 @@
 use crate::medium::manager::sockets::gatt_socket::GattClientSocket;
 use crate::medium::manager::sockets::l2cap_socket::L2capSocket;
 use crate::medium::utils::run_blocking_cancelable;
-use crate::medium::{MediumConnectionRequest, MediumError, PhysicalSocket};
+use crate::medium::{
+    nfc::NfcProvider, ConnectionMedium, MediumConnectionRequest, MediumError, PhysicalSocket,
+};
 use ble::api::identifier::Identifier;
 use ble::api::{BleApi, GattClient, L2capConnection};
 use std::io::ErrorKind;
@@ -43,12 +45,19 @@ use tokio_util::sync::CancellationToken;
 /// connection requests to the appropriate medium-specific connection manager.
 pub(super) struct ConnectionState {
     ble_connection: AsyncMutex<BleConnection>,
+    nfc_connection: AsyncMutex<NfcConnection>,
 }
 
 impl ConnectionState {
     /// Creates a new `ConnectionState`.
-    pub(super) fn new(ble_api: Arc<dyn BleApi>) -> Self {
-        Self { ble_connection: AsyncMutex::new(BleConnection::new(ble_api)) }
+    pub(super) fn new(
+        ble_api: Arc<dyn BleApi>,
+        nfc_provider: Option<Arc<dyn NfcProvider>>,
+    ) -> Self {
+        Self {
+            ble_connection: AsyncMutex::new(BleConnection::new(ble_api)),
+            nfc_connection: AsyncMutex::new(NfcConnection::new(nfc_provider)),
+        }
     }
 
     pub(super) async fn connect(
@@ -66,6 +75,12 @@ impl ConnectionState {
             }
             MediumConnectionRequest::BleGatt { identifier } => {
                 self.ble_connection.lock().await.gatt_connect(identifier, cancellation_token).await
+            }
+            MediumConnectionRequest::Nfc => {
+                self.nfc_connection.lock().await.nfc_connect(cancellation_token).await
+            }
+            MediumConnectionRequest::WifiAware { .. } => {
+                Err(MediumError::UnsupportedMedium(ConnectionMedium::WifiAware))
             }
         }
     }
@@ -158,5 +173,35 @@ impl BleConnection {
         socket.set_event_task(event_handle);
 
         Ok(Box::new(socket))
+    }
+}
+
+/// Manages NFC connections.
+pub(super) struct NfcConnection {
+    nfc_provider: Option<Arc<dyn NfcProvider>>,
+}
+
+impl NfcConnection {
+    pub(super) fn new(nfc_provider: Option<Arc<dyn NfcProvider>>) -> Self {
+        Self { nfc_provider }
+    }
+
+    pub(super) async fn nfc_connect(
+        &self,
+        _cancellation_token: CancellationToken,
+    ) -> Result<Box<dyn PhysicalSocket>, MediumError> {
+        let provider = self
+            .nfc_provider
+            .as_ref()
+            .ok_or(MediumError::UnsupportedMedium(crate::medium::ConnectionMedium::Nfc))?;
+
+        // TODO: Pass actual AID if needed.
+        let session = provider
+            .start_initiator(&[])
+            .await
+            .map_err(|e| MediumError::ConnectionFailed(format!("NFC connect failed: {e:?}")))?;
+
+        // Note: NfcSession needs to be adapted to PhysicalSocket. We will implement this adapter next.
+        Ok(Box::new(crate::medium::manager::sockets::nfc_socket::NfcSocketAdapter::new(session)))
     }
 }

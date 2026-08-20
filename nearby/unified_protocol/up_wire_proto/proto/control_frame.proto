@@ -34,8 +34,14 @@ message ControlFrame {
     AuthenticationResponse authentication_response = 10;
     SaveDeviceRequest save_device_request = 11;
     SaveDeviceResponse save_device_response = 12;
+    MediumMigrationAbort medium_migration_abort = 13;
+    ClientSessionRequest client_session_request = 14;
+    ClientSessionResponse client_session_response = 15;
+    AdhocServerInfoRequest adhoc_server_info_request = 16;
   }
 }
+
+message AdhocServerInfoRequest {}
 
 enum ErrorCode {
   // An unspecified, unactionable error occurred.
@@ -60,16 +66,16 @@ enum Platform {
   PLATFORM_WINDOWS = 3;
 }
 
-enum FormFactor {
-  FORM_FACTOR_UNKNOWN = 0;
-  FORM_FACTOR_PHONE = 1;
-  FORM_FACTOR_TABLET = 2;
-  FORM_FACTOR_LAPTOP = 3;
-  FORM_FACTOR_DESKTOP = 4;
-  FORM_FACTOR_TV = 5;
-  FORM_FACTOR_WATCH = 6;
-  FORM_FACTOR_AUTOMOBILE = 7;
-  FORM_FACTOR_XR = 8;
+enum DeviceType {
+  DEVICE_TYPE_UNKNOWN = 0;
+  DEVICE_TYPE_PHONE = 1;
+  DEVICE_TYPE_TABLET = 2;
+  DEVICE_TYPE_LAPTOP = 3;
+  DEVICE_TYPE_DESKTOP = 4;
+  DEVICE_TYPE_TV = 5;
+  DEVICE_TYPE_WATCH = 6;
+  DEVICE_TYPE_AUTOMOBILE = 7;
+  DEVICE_TYPE_XR = 8;
 }
 
 message DeviceInfo {
@@ -86,7 +92,7 @@ message DeviceInfo {
   // The device name to show to the user (human readable).
   string device_name = 5;
   // The device form factor category.
-  FormFactor device_form_factor = 6;
+  DeviceType device_form_factor = 6;
   // Service information in the same format as the Service Information DE in a
   // broadcast.
   bytes service_information = 7;
@@ -145,10 +151,18 @@ message MediumMigrationRequest {
   }
 
   message WiFiDirect {
-    // A 3-byte bitmask of supported frequencies.
-    bytes supported_frequencies = 1;
-    // If present, the device prefers to take the Group Owner (GO) role.
-    WiFiDirectGroupOwnerInfo offered_group_owner_info = 2;
+    // List of supported frequencies.
+    repeated int32 supported_frequencies = 1;
+    oneof role_info {
+      // If true, the device prefers to take the Group Owner (GO) role (Scenario
+      // B - negotiation)
+      bool prefers_group_owner = 2;
+
+      // If present, the device already has an established, active GO network
+      // (Scenario A - join)
+      WiFiDirectGroupOwnerInfo existing_group_owner_info = 3;
+    }
+    int32 connected_ap_frequency = 4;
   }
 
   message BluetoothLowEnergy {
@@ -192,13 +206,19 @@ message MediumMigrationResponse {
   }
 
   message WiFiDirect {
-    // If not present, the GO role is delegated as offered in the request.
+    // SSID, password, and frequency credentials of the group.
     WiFiDirectGroupOwnerInfo group_owner_info = 1;
+
+    // Explicitly indicates if the responder is the GO.
+    // If true, the responder hosts it; if false, the initiator must host using
+    // group_owner_info.
+    bool is_responder_group_owner = 2;
   }
 
   message BluetoothLowEnergy {
     // If not present, the host role is delegated as offered in the request.
     int32 psm = 1;
+    bytes temp_session_id = 2;
   }
 
   message LocalAreaNetwork {
@@ -212,6 +232,11 @@ message MediumMigrationResponse {
 
   message NoneAvailable {}
 
+  message AdhocServerInfo {
+    string ip_address = 1;
+    int32 port = 2;
+  }
+
   oneof chosen_medium {
     WiFiAware wifi_aware = 1;
     WiFiDirect wifi_direct = 2;
@@ -219,6 +244,7 @@ message MediumMigrationResponse {
     LocalAreaNetwork lan = 4;
     CloudMedium cloud = 5;
     NoneAvailable none_available = 6;
+    AdhocServerInfo adhoc_server_info = 7;
   }
 }
 
@@ -278,6 +304,7 @@ message AuthenticationRequest {
   ContinuePinCompareRequest continue_pin_compare = 2;
   AuthenticatePublicKeyRequest authenticate_public_key = 3;
   AttestationRequest attestation = 4;
+  FinishPinCompareRequest finish_pin_compare = 5;
 }
 
 message AuthenticationResponse {
@@ -285,6 +312,7 @@ message AuthenticationResponse {
   ContinuePinCompareResponse continue_pin_compare = 2;
   AuthenticatePublicKeyResponse authenticate_public_key = 3;
   AttestationResponse attestation = 4;
+  FinishPinCompareResponse finish_pin_compare = 5;
 }
 
 message SaveDeviceRequest {
@@ -295,4 +323,65 @@ message SaveDeviceRequest {
 message SaveDeviceResponse {
   // A public key encoded as a COSE_Key.
   bytes public_key = 1;
+}
+
+// A message payload to gracefully abort/cancel an ongoing medium migration
+message MediumMigrationAbort {
+  // The sequence_id of the migration request that is being aborted
+  int64 sequence_id = 1;
+}
+
+enum SessionType {
+  SESSION_TYPE_UNSPECIFIED = 0;
+  SESSION_TYPE_SMALL_MESSAGES = 1;
+  SESSION_TYPE_HIGH_BANDWIDTH = 2;
+}
+
+enum OptimizationProfile {
+  OPTIMIZATION_PROFILE_UNSPECIFIED = 0;
+  OPTIMIZATION_PROFILE_BULK_TRANSFER = 1;
+  OPTIMIZATION_PROFILE_STREAMING = 2;
+}
+
+message OpenSessionRequest {
+  // The profile ID on the receiving device to be associated with the new
+  // session.
+  uint64 profile_id = 1;
+  // The service ID associated with the new session.
+  bytes service_id = 2;
+  // A ID assigned to new client session.
+  uint64 client_session_id = 3;
+  // Session configuration.
+  SessionType session_type = 4;
+  OptimizationProfile optimization_profile = 5;
+  // Session metadata, if any. This is the same metadata that appears in
+  // `InitiatePinCompareRequest` when using manual PIN comparison.
+  string session_metadata = 6;
+}
+
+message OpenSessionResponse {
+  // Session metadata, if any. This is the same metadata that appears in
+  // `InitiatePinCompareResponse` when using manual PIN comparison.
+  string session_metadata = 1;
+}
+
+message CloseSessionRequest {
+  // The session to close.
+  uint64 client_session_id = 1;
+}
+
+message CloseSessionResponse {}
+
+message ClientSessionRequest {
+  oneof request {
+    OpenSessionRequest open_session = 1;
+    CloseSessionRequest close_session = 2;
+  }
+}
+
+message ClientSessionResponse {
+  oneof response {
+    OpenSessionResponse open_session = 1;
+    CloseSessionResponse close_session = 2;
+  }
 }

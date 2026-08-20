@@ -27,20 +27,40 @@ use up_coap::*;
 const SEND_BYTE_PATTERN: u8 = 0xee;
 const SEND_BYTE_LENGTH: usize = 1024 * 1024;
 
-async fn new_udp_transport(ip_port: &str) -> Box<dyn Transport> {
-    let socket_addr = ip_port.parse::<SocketAddr>().unwrap();
+async fn new_udp_transport(local_ip_port: &str) -> Box<dyn Transport> {
+    let socket_addr = local_ip_port.parse::<SocketAddr>().unwrap();
     let socket = UdpSocket::bind(socket_addr).await.unwrap();
     let peer_addr = Some("127.0.0.1:8888".parse::<SocketAddr>().unwrap());
-    let udp_transport = UdpClientTransport { socket, peer_addr };
+    let udp_transport = UdpTransport::new(socket, peer_addr);
     Box::new(udp_transport)
 }
 
 #[tokio::main]
 async fn main() {
-    let local_addr = "0.0.0.0:5683".parse::<SocketAddr>().unwrap();
+    let _ = env_logger::try_init();
+
     let (tx, rx) = channel::<Box<dyn Transport>>(10);
+
     let udp_transport = new_udp_transport("127.0.0.1:9999").await;
-    let server = new_server(local_addr, Some(rx), AuthMode::Unauthenticated).await.unwrap();
+    let server = new_server(rx, AuthMode::Unauthenticated).await.unwrap();
+
+    // Start a TCP listener for reliable transports
+    let tcp_listener = tokio::net::TcpListener::bind("0.0.0.0:5684").await.unwrap();
+    println!("TCP server listening on 0.0.0.0:5684");
+    let tx_clone = tx.clone();
+    let _tcp_handle = tokio::spawn(async move {
+        while let Ok((stream, _)) = tcp_listener.accept().await {
+            let peer_addr = stream.peer_addr().ok();
+            let (reader, writer) = stream.into_split();
+            let reader: Box<dyn tokio::io::AsyncRead + Unpin + Send> = Box::new(reader);
+            let reader = std::sync::Arc::new(tokio::sync::Mutex::new(reader));
+            let writer: Box<dyn tokio::io::AsyncWrite + Unpin + Send> = Box::new(writer);
+            let writer = std::sync::Arc::new(tokio::sync::Mutex::new(writer));
+            let transport = Box::new(StreamTransport::new(reader, writer, peer_addr));
+            let _ = tx_clone.send(transport).await;
+        }
+    });
+
     let _ = tx.send(udp_transport).await;
     while let Some(CoapServerEvent::OnPeerConnected { peer_connection }) = server.next_event().await
     {
@@ -54,14 +74,14 @@ async fn main() {
                         let v = vec![SEND_BYTE_PATTERN; SEND_BYTE_LENGTH];
                         assert_eq!(payload, Some(v));
                         println!("CoAP request received successfully.");
-                        //Now we send back the same data
+                        // Now we send back the same data
                         let resp = CoapResponse::new(CoapResponseCode::Success, payload);
                         let _ = handler.respond(resp).await;
                     }
                     PeerConnectionEvent::OnControlMessage(message) => {
                         let msg = String::from_utf8(message).unwrap();
                         println!("PeerConnectionEvent::OnControlMessage - {msg:?}");
-                        //Echos the control message via the control channel
+                        // Echos the control message via the control channel
                         match peer_connection.send_control_message(msg.as_bytes()).await {
                             Ok(()) => {}
                             Err(e) => {

@@ -112,7 +112,7 @@ pub trait IdentityProviderFfi: Send + Sync {
     fn on_provider_registered(&self, event_sender: std::sync::Arc<IdentityProviderEventSenderFfi>);
 
     /// Signs the given data using the broadcast credential with the given id.
-    fn sign(&self, credential_id: i64, data: Vec<u8>) -> Result<Vec<u8>, BetoCoreErrorFfi>;
+    fn sign(&self, credential_id: i64, data: Vec<u8>) -> Result<Vec<u8>, DeviceToDeviceErrorFfi>;
 
     /// Request the identity provider update its local discovery credentials.
     /// The handle must be used to signal completion back to Rust.
@@ -123,8 +123,12 @@ pub trait IdentityProviderFfi: Send + Sync {
     );
 }
 
-type IdentityUpdateSender =
-    tokio::sync::oneshot::Sender<Result<(), identity_provider::api::IdentityProviderError>>;
+type IdentityUpdateSender = tokio::sync::oneshot::Sender<
+    Result<
+        Vec<credential_proto::proto::DiscoveryCredential>,
+        identity_provider::api::IdentityProviderError,
+    >,
+>;
 
 /// Handle for signaling completion of a credential update.
 #[derive(uniffi::Object)]
@@ -135,16 +139,28 @@ pub struct IdentityUpdateHandleFfi {
 #[uniffi::export]
 impl IdentityUpdateHandleFfi {
     /// Signal that the update is complete.
-    pub fn on_complete(&self) {
+    pub fn on_complete(&self, primed_credentials: Vec<DiscoveryCredentialFfi>) {
         if let Ok(mut guard) = self.tx.lock() {
             if let Some(tx) = guard.take() {
-                let _ = tx.send(Ok(()));
+                let converted_credentials: Result<Vec<_>, _> =
+                    primed_credentials.into_iter().map(|c| c.try_into()).collect();
+                match converted_credentials {
+                    Ok(creds) => {
+                        let _ = tx.send(Ok(creds));
+                    }
+                    Err(err) => {
+                        log::error!("Failed to convert primed credentials: {err:?}");
+                        let _ = tx.send(Err(
+                            identity_provider::api::IdentityProviderError::UpdateFailure,
+                        ));
+                    }
+                }
             }
         }
     }
 
     /// Signal that the update failed.
-    pub fn on_error(&self, _error: BetoCoreErrorFfi) {
+    pub fn on_error(&self, _error: DeviceToDeviceErrorFfi) {
         if let Ok(mut guard) = self.tx.lock() {
             if let Some(tx) = guard.take() {
                 let _ = tx.send(Err(identity_provider::api::IdentityProviderError::UpdateFailure));
@@ -166,16 +182,19 @@ pub struct DatabaseEntryFfi {
 #[uniffi::export(callback_interface)]
 pub trait DatabaseStorageFfi: Send + Sync {
     /// Retrieves the value associated with key, if present and accessible.
-    fn get(&self, key: String) -> Result<Option<Vec<u8>>, BetoCoreErrorFfi>;
+    fn get(&self, key: String) -> Result<Option<Vec<u8>>, DeviceToDeviceErrorFfi>;
 
     /// Retrieves all key-value pairs where the key starts with the given prefix.
-    fn get_by_prefix(&self, key_prefix: String) -> Result<Vec<DatabaseEntryFfi>, BetoCoreErrorFfi>;
+    fn get_by_prefix(
+        &self,
+        key_prefix: String,
+    ) -> Result<Vec<DatabaseEntryFfi>, DeviceToDeviceErrorFfi>;
 
     /// Sets `key` to `value`.
-    fn insert(&self, key: String, value: Vec<u8>) -> Result<(), BetoCoreErrorFfi>;
+    fn insert(&self, key: String, value: Vec<u8>) -> Result<(), DeviceToDeviceErrorFfi>;
 
     /// Removes the value associated with the key and returns it.
-    fn remove(&self, key: String) -> Result<Option<Vec<u8>>, BetoCoreErrorFfi>;
+    fn remove(&self, key: String) -> Result<Option<Vec<u8>>, DeviceToDeviceErrorFfi>;
 }
 
 /// Sender for identity provider events.
@@ -187,21 +206,23 @@ pub struct IdentityProviderEventSenderFfi {
 #[uniffi::export]
 impl IdentityProviderEventSenderFfi {
     /// Sends an event to the identity manager.
-    pub async fn send(&self, event: IdentityProviderEventFfi) -> Result<(), BetoCoreErrorFfi> {
+    pub async fn send(
+        &self,
+        event: IdentityProviderEventFfi,
+    ) -> Result<(), DeviceToDeviceErrorFfi> {
         let core_event = event.try_into()?;
-        self.sender
-            .send(core_event)
-            .await
-            .map_err(|_| BetoCoreErrorFfi::IdentityFailure("Event receiver dropped".to_string()))
+        self.sender.send(core_event).await.map_err(|_| {
+            DeviceToDeviceErrorFfi::IdentityFailure("Event receiver dropped".to_string())
+        })
     }
 }
 
-use crate::types::BetoCoreErrorFfi;
+use crate::types::DeviceToDeviceErrorFfi;
 
 // Conversions
 
 impl TryFrom<IdentityProviderEventFfi> for identity_provider::api::IdentityProviderEvent {
-    type Error = BetoCoreErrorFfi;
+    type Error = DeviceToDeviceErrorFfi;
 
     fn try_from(value: IdentityProviderEventFfi) -> Result<Self, Self::Error> {
         match value {
@@ -223,7 +244,7 @@ impl TryFrom<IdentityProviderEventFfi> for identity_provider::api::IdentityProvi
 }
 
 impl TryFrom<DiscoveryCredentialFfi> for DiscoveryCredential {
-    type Error = BetoCoreErrorFfi;
+    type Error = DeviceToDeviceErrorFfi;
 
     fn try_from(value: DiscoveryCredentialFfi) -> Result<Self, Self::Error> {
         let mut cred = DiscoveryCredential::new();
@@ -253,12 +274,14 @@ impl TryFrom<DiscoveryCredentialFfi> for DiscoveryCredential {
 }
 
 impl TryFrom<DiscoveryCredential> for DiscoveryCredentialFfi {
-    type Error = BetoCoreErrorFfi;
+    type Error = DeviceToDeviceErrorFfi;
 
     fn try_from(value: DiscoveryCredential) -> Result<Self, Self::Error> {
         let scope = credential_proto::proto_to_visibility_scope(value.visibility_scope()).map_err(
             |_| {
-                BetoCoreErrorFfi::IdentityFailure("Missing or invalid visibility scope".to_string())
+                DeviceToDeviceErrorFfi::IdentityFailure(
+                    "Missing or invalid visibility scope".to_string(),
+                )
             },
         )?;
 

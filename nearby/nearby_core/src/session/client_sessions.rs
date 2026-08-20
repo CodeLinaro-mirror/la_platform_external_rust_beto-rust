@@ -21,99 +21,184 @@
 #![allow(dead_code)]
 #![allow(unused_variables)]
 
-#[cfg(not(any(feature = "blaze", feature = "soong")))]
-use crate::api::{CoapRequest, CoapResponse};
 use crate::api::{
-    DeviceToDeviceError, HighBandwidthClientSession, HttpRequest, HttpResponse,
-    OptimizationProfile, Session, SmallMessageClientSession, WebTransportSession,
+    AuthenticationResult, ClientSession, ClientSessionId, DeviceToDeviceError, HttpRequest,
+    HttpResponse, OptimizationProfile, ServiceId as ServiceIdV2, Session, SessionConfig,
+    WebTransportSession,
 };
-use crate::session::transport::client_transport::PeerTransportClientImpl as PeerTransportClient;
+
+use crate::discovery::{DeviceUniqueId, IdentityHandle};
+use crate::session::session_manager::{SessionManagerImpl, SessionManagerInner};
+use crate::session::transport::ClientPeerTransport;
+use crate::session::SessionError;
+use crate::session::SessionManager;
 use async_trait::async_trait;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 
-pub(crate) struct SmallMessageClientSessionImpl {
-    pub(crate) peer_transport_client: Arc<Mutex<PeerTransportClient>>,
+pub(super) struct ClientSessionImplInner {
+    session_manager: Arc<SessionManagerInner>,
+
+    service_id: ServiceIdV2,
+    device_unique_id: DeviceUniqueId,
+    identity_handle: Option<IdentityHandle>,
+    session_config: SessionConfig,
+    client_peer_transport: Arc<dyn ClientPeerTransport>,
+
+    session_id: ClientSessionId,
+    cleaned_up: AtomicBool,
+    pub(super) close_tx: Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>,
 }
 
-impl Session for SmallMessageClientSessionImpl {}
+impl ClientSessionImplInner {
+    pub(super) fn new(
+        session_manager: Arc<SessionManagerInner>,
+        service_id: ServiceIdV2,
+        device_unique_id: DeviceUniqueId,
+        identity_handle: Option<IdentityHandle>,
+        session_config: SessionConfig,
+        client_peer_transport: Arc<dyn ClientPeerTransport>,
+        session_id: ClientSessionId,
+    ) -> Self {
+        Self {
+            session_manager,
+            service_id,
+            device_unique_id,
+            identity_handle,
+            session_config,
+            client_peer_transport,
+            session_id,
+            cleaned_up: AtomicBool::new(false),
+            close_tx: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    pub(super) fn generate_session_id() -> ClientSessionId {
+        let random_id = rand::random::<u64>();
+        ClientSessionId(hex::encode(random_id.to_le_bytes()))
+    }
+
+    pub(super) async fn close(&self) {
+        if !self.cleaned_up.swap(true, Ordering::SeqCst) {
+            self.session_manager
+                .remove_client_session_and_update(&self.device_unique_id, &self.session_id)
+                .await;
+            if let Some(tx) = self.close_tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+}
+
+impl Drop for ClientSessionImplInner {
+    fn drop(&mut self) {
+        if !self.cleaned_up.swap(true, Ordering::SeqCst) {
+            let session_manager = self.session_manager.clone();
+            let device_unique_id = self.device_unique_id.clone();
+            let session_id = self.session_id.clone();
+            if let Some(tx) = self.close_tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = tx.send(());
+            }
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                std::mem::drop(handle.spawn(async move {
+                    session_manager
+                        .remove_client_session_and_update(&device_unique_id, &session_id)
+                        .await;
+                }));
+            } else {
+                log::warn!(
+                    "ClientSessionImplInner dropped outside of a tokio runtime context for session {session_id:?}",
+                );
+            }
+        }
+    }
+}
+
+pub(super) struct ClientSessionImpl {
+    pub(super) inner: ClientSessionImplInner,
+}
 
 #[async_trait]
-impl SmallMessageClientSession for SmallMessageClientSessionImpl {
-    #[cfg(not(any(feature = "blaze", feature = "soong")))]
-    async fn send_request(
-        &self,
-        _request: CoapRequest,
-    ) -> Result<CoapResponse, DeviceToDeviceError> {
-        todo!()
+impl Session for ClientSessionImpl {
+    fn client_session_id(&self) -> &crate::api::ClientSessionId {
+        &self.inner.session_id
     }
 
-    async fn split_high_bandwidth_session(
-        &self,
-        _optimization_profile: OptimizationProfile,
-    ) -> Result<Box<dyn HighBandwidthClientSession>, DeviceToDeviceError> {
-        todo!()
+    /// Explicitly closes the session and awaits the physical/logical cleanup.
+    async fn close(&self) {
+        self.inner.close().await;
     }
 
-    async fn close(self: Box<Self>) {
-        let _client = self.peer_transport_client.lock().await;
-        // Depending on whether close consumes `self`, we might need to handle this differently.
-        // Assuming close is `&mut self` or we extract it.
-        // Actually `PeerTransportClient::close` takes `self` in our previous signature:
-        // `pub(crate) async fn close(self) { todo!() }`
-        // We can't call a method that takes `self` on a value behind a Mutex without taking it out.
-        // For now, let's just leave it as todo!().
-        todo!()
-    }
-}
-
-pub(crate) struct HighBandwidthClientSessionImpl {
-    pub(crate) peer_transport_client: Arc<Mutex<PeerTransportClient>>,
-}
-
-impl Session for HighBandwidthClientSessionImpl {}
-
-#[async_trait]
-impl SmallMessageClientSession for HighBandwidthClientSessionImpl {
-    #[cfg(not(any(feature = "blaze", feature = "soong")))]
-    async fn send_request(
-        &self,
-        _request: CoapRequest,
-    ) -> Result<CoapResponse, DeviceToDeviceError> {
-        todo!()
-    }
-
-    async fn split_high_bandwidth_session(
-        &self,
-        _optimization_profile: OptimizationProfile,
-    ) -> Result<Box<dyn HighBandwidthClientSession>, DeviceToDeviceError> {
-        todo!()
-    }
-
-    async fn close(self: Box<Self>) {
-        todo!()
+    fn on_closed(&self) -> Option<tokio::sync::oneshot::Receiver<()>> {
+        let mut guard = self.inner.close_tx.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() && !self.inner.cleaned_up.load(Ordering::SeqCst) {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            *guard = Some(tx);
+            Some(rx)
+        } else {
+            None
+        }
     }
 }
 
 #[async_trait]
-impl HighBandwidthClientSession for HighBandwidthClientSessionImpl {
+impl ClientSession for ClientSessionImpl {
     async fn send_request(
         &self,
-        _request: HttpRequest,
+        request: HttpRequest,
     ) -> Result<HttpResponse, DeviceToDeviceError> {
-        todo!()
+        if self.inner.cleaned_up.load(Ordering::SeqCst) {
+            return Err(DeviceToDeviceError::ConnectionFailure(
+                "Session is already closed".to_string(),
+            ));
+        }
+
+        self.inner
+            .client_peer_transport
+            .send_http_request(self.inner.session_id.clone(), request)
+            .await
+            .map_err(|e| SessionError::from(e).into())
     }
 
     async fn create_web_transport_session(
         &self,
     ) -> Result<Box<dyn WebTransportSession>, DeviceToDeviceError> {
+        if self.inner.cleaned_up.load(Ordering::SeqCst) {
+            return Err(DeviceToDeviceError::ConnectionFailure(
+                "Session is already closed".to_string(),
+            ));
+        }
         todo!()
     }
 
-    #[cfg(not(any(feature = "blaze", feature = "soong")))]
-    async fn split_small_message_session(
+    async fn split_session(
         &self,
-    ) -> Result<Box<dyn SmallMessageClientSession>, DeviceToDeviceError> {
-        todo!()
+        optimization_profile: OptimizationProfile,
+        cancellation_token: CancellationToken,
+    ) -> Result<Box<dyn ClientSession>, DeviceToDeviceError> {
+        if self.inner.cleaned_up.load(Ordering::SeqCst) {
+            return Err(DeviceToDeviceError::ConnectionFailure(
+                "Session is already closed".to_string(),
+            ));
+        }
+        let sm = SessionManagerImpl { inner: self.inner.session_manager.clone() };
+        let res = sm
+            .create_session(
+                self.inner.service_id,
+                self.inner.device_unique_id.clone(),
+                self.inner.identity_handle.clone(),
+                optimization_profile,
+                self.inner.session_config.clone(),
+                cancellation_token,
+            )
+            .await
+            .map_err(DeviceToDeviceError::from)?;
+        match res {
+            AuthenticationResult::Authenticated { session, .. } => Ok(session),
+            AuthenticationResult::PinCodeCompareRequired { .. } => {
+                unreachable!("Split session should not require pin code comparison")
+            }
+        }
     }
 }

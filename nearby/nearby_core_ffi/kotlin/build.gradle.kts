@@ -24,7 +24,6 @@
 
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
-import org.gradle.api.GradleException
 import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
@@ -89,12 +88,31 @@ constructor(
           .ndkDirectory
           .absolutePath
 
-    val libClangPath = "$ndkPath/toolchains/llvm/prebuilt/linux-x86_64/lib"
+    val osName = System.getProperty("os.name").lowercase()
+    val hostPlatform =
+      when {
+        osName.contains("mac") || osName.contains("darwin") -> "darwin-x86_64"
+        osName.contains("linux") -> "linux-x86_64"
+        osName.contains("win") -> "windows-x86_64"
+        else -> "linux-x86_64"
+      }
+    val libClangPath = "$ndkPath/toolchains/llvm/prebuilt/$hostPlatform/lib"
 
     execOperations.exec {
       workingDir = project.file("..")
       commandLine =
-        listOf("cargo", "ndk", "-t", "arm64-v8a", "-t", "armeabi-v7a", "-t", "x86_64", "build")
+        listOf(
+          "cargo",
+          "ndk",
+          "-t",
+          "arm64-v8a",
+          "-t",
+          "armeabi-v7a",
+          "-t",
+          "x86_64",
+          "build",
+          "--no-default-features",
+        )
       environment("PATH", System.getenv("PATH"))
       environment("ANDROID_NDK_HOME", ndkPath)
       environment("LIBCLANG_PATH", libClangPath)
@@ -129,7 +147,15 @@ constructor(
           .getByType(com.android.build.gradle.LibraryExtension::class.java)
           .ndkDirectory
           .absolutePath
-    val libClangPath = "$ndkPath/toolchains/llvm/prebuilt/linux-x86_64/lib"
+    val osName = System.getProperty("os.name").lowercase()
+    val hostPlatform =
+      when {
+        osName.contains("mac") || osName.contains("darwin") -> "darwin-x86_64"
+        osName.contains("linux") -> "linux-x86_64"
+        osName.contains("win") -> "windows-x86_64"
+        else -> "linux-x86_64"
+      }
+    val libClangPath = "$ndkPath/toolchains/llvm/prebuilt/$hostPlatform/lib"
     execOperations.exec {
       workingDir = project.file("../..")
       commandLine =

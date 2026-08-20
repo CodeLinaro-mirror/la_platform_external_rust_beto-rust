@@ -19,6 +19,10 @@
 /// Platform-specific implementations.
 pub mod platform;
 
+/// Virtual Wi-Fi Aware utilities module for simulation.
+#[cfg(feature = "test-utils")]
+pub mod virtual_aware;
+
 use async_trait::async_trait;
 use std::fmt::Debug;
 use std::net::IpAddr;
@@ -28,30 +32,61 @@ use tokio::sync::mpsc;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
-#[cfg(all(target_os = "android", not(feature = "jni")))]
+#[cfg(not(feature = "jni"))]
 uniffi::setup_scaffolding!();
 
-/// Configuration for a Wi-Fi Aware session.
+/// Configuration for Wi-Fi Aware R4 pairing features.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WifiAwareConfig {
-    /// Identifies the application (e.g., "NearbySharing").
-    pub service_id: String,
+pub struct WifiAwarePairingConfig {
+    /// Whether pairing is enabled for this session.
+    pub is_pairing_enabled: bool,
+    /// Whether pairing match filters are supported.
+    pub is_pairing_match_filter_supported: bool,
+    /// Optional alias for the peer device.
+    pub peer_device_alias: Option<String>,
+}
+
+/// Configuration for Wi-Fi Aware publishing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WifiAwarePublishConfig {
     /// The unique SSID-like name for this connection instance.
     pub service_name: String,
-    /// Additional metadata shared during discovery (SSI).
+    /// Additional metadata shared during publishing (SSI).
     pub service_info: Vec<u8>,
+    /// Optional port number for the service, advertised in the match filter during publish.
+    // TODO: Discuss with Darren whether to replace `port` with a generic `match_filter: Option<Vec<u8>>`
+    // to keep this crate pure as a generic medium abstraction decoupled from GMS Core wire protocols.
+    pub port: Option<u16>,
+    /// Optional password for pairing.
+    pub password: Option<String>,
+    /// Optional pairing configuration.
+    pub pairing_config: Option<WifiAwarePairingConfig>,
+}
+
+/// Configuration for Wi-Fi Aware subscribing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WifiAwareSubscribeConfig {
+    /// The unique SSID-like name for this connection instance.
+    pub service_name: String,
+    /// Optional additional metadata shared during discovery (SSI).
+    pub service_info: Option<Vec<u8>>,
+}
+
+/// Configuration for establishing a NAN Data Path (NDP) connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WifiAwareConnectionConfig {
     /// Optional password for NDP encryption.
     pub password: Option<String>,
     /// The port number for the high-layer service.
     pub port: u16,
+    /// Optional R4 pairing and security configuration.
+    pub pairing_config: Option<WifiAwarePairingConfig>,
 }
 
 /// Represents a discovered Wi-Fi Aware peer.
 /// Mirrors GMS Core's WifiAwarePeer object.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct WifiAwarePeer {
-    /// The application service ID.
-    pub service_id: String,
     /// The metadata received from the peer (SSI).
     pub service_info: Vec<u8>,
     /// The port number provided by the peer.
@@ -75,6 +110,47 @@ pub struct WifiAwareNetworkInfo {
     pub interface_name: String,
     /// The index of the network interface (scope ID).
     pub interface_index: u32,
+    /// The port number of the connection.
+    pub port: u16,
+}
+
+/// Handle representing an active, individual NAN Data Path (NDP) connection.
+#[async_trait]
+pub trait WifiAwareConnection: Send + Sync + Debug {
+    /// Returns the connection configuration used to establish this link.
+    fn connection_config(&self) -> &WifiAwareConnectionConfig;
+
+    /// Returns the network metadata (IP addresses and interface ports) for this link.
+    fn network_info(&self) -> &WifiAwareNetworkInfo;
+
+    /// Disconnects this specific peer, consuming the handle to release resources.
+    async fn disconnect(self: Box<Self>) -> Result<(), WifiAwareError>;
+}
+
+/// Handle for an active Wi-Fi Aware publish session.
+/// This trait is returned by `start_publishing` and represents the lifecycle of
+/// a publish session. It provides access to incoming connection requests.
+#[async_trait]
+pub trait WifiAwarePublishHandle: Send + Sync {
+    /// Acquires the receiver for incoming Data Path (NDP) connection requests.
+    fn incoming_connections(
+        &mut self,
+    ) -> Result<mpsc::Receiver<Box<dyn WifiAwareConnection>>, WifiAwareError>;
+
+    /// Stops the publish session, consuming the handle to release resources.
+    async fn stop_publishing(self: Box<Self>) -> Result<(), WifiAwareError>;
+}
+
+/// Handle for an active Wi-Fi Aware subscribe session.
+/// This trait is returned by `start_subscribing` and represents the lifecycle of
+/// a subscribe session. It provides access to discovered peers.
+#[async_trait]
+pub trait WifiAwareSubscribeHandle: Send + Sync {
+    /// Acquires the receiver that yields continuously discovered peers.
+    fn discovered_peers(&mut self) -> Result<mpsc::Receiver<WifiAwarePeer>, WifiAwareError>;
+
+    /// Stops the subscribe session, consuming the handle to release resources.
+    async fn stop_subscribing(self: Box<Self>) -> Result<(), WifiAwareError>;
 }
 
 /// The public interface for Wi-Fi Aware operations.
@@ -85,53 +161,26 @@ pub trait WifiAwareMedium: Send + Sync + Debug {
     /// Starts making the device discoverable (NAN Publish).
     async fn start_publishing(
         &mut self,
-        config: WifiAwareConfig,
+        config: WifiAwarePublishConfig,
         cancellation_token: CancellationToken,
-    ) -> Result<(), WifiAwareError>;
-
-    /// Stops the current publish session.
-    async fn stop_publishing(&mut self) -> Result<(), WifiAwareError>;
-
-    /// Starts waiting for an incoming Data Path (NDP) request.
-    /// May return a predicted address immediately to break signaling deadlocks.
-    async fn start_accepting_connections(
-        &mut self,
-        config: WifiAwareConfig,
-        cancellation_token: CancellationToken,
-    ) -> Result<mpsc::Receiver<WifiAwareNetworkInfo>, WifiAwareError>;
-
-    /// Completes the NDP establishment if start_accepting_connections returned early.
-    async fn establish_nan_data_path(
-        &mut self,
-        config: WifiAwareConfig,
-        cancellation_token: CancellationToken,
-    ) -> Result<WifiAwareNetworkInfo, WifiAwareError>;
-
-    /// Stops accepting new NDP connections.
-    async fn stop_accepting_connections(&mut self) -> Result<(), WifiAwareError>;
+    ) -> Result<Box<dyn WifiAwarePublishHandle>, WifiAwareError>;
 
     // --- Initiator (Subscriber) side ---
 
-    /// Starts discovery. Returns a WifiAwarePeer once the target instance is found.
+    /// Starts discovery, returning a handle to receive discovered peers over time.
     async fn start_subscribing(
         &mut self,
-        config: WifiAwareConfig,
+        config: WifiAwareSubscribeConfig,
         cancellation_token: CancellationToken,
-    ) -> Result<WifiAwarePeer, WifiAwareError>;
+    ) -> Result<Box<dyn WifiAwareSubscribeHandle>, WifiAwareError>;
 
-    /// Stops the current subscription session.
-    async fn stop_subscribing(&mut self) -> Result<(), WifiAwareError>;
-
-    /// Initiates a Data Path (NDP) to the specific discovered peer.
-    async fn initiate_connection(
+    /// Initiates a Data Path (NDP) to a specific discovered publisher peer.
+    async fn connect_to_publisher(
         &mut self,
-        peer: WifiAwarePeer,
-        config: WifiAwareConfig,
+        peer: &WifiAwarePeer,
+        config: WifiAwareConnectionConfig,
         cancellation_token: CancellationToken,
-    ) -> Result<WifiAwareNetworkInfo, WifiAwareError>;
-
-    /// Stops the active NDP connection.
-    async fn stop_connection(&mut self) -> Result<(), WifiAwareError>;
+    ) -> Result<Box<dyn WifiAwareConnection>, WifiAwareError>;
 
     // --- Lifecycle ---
 

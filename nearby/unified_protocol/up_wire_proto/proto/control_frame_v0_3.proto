@@ -1,0 +1,423 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package nearby.connection.up.v0_3;
+
+option java_multiple_files = true;
+option java_outer_classname = "ControlFrameV03Proto";
+
+message ControlFrame {
+  int64 sequence_id = 1;
+
+  oneof frame {
+    ErrorResponse error_response = 2;
+    BroadcastRequest broadcast_request = 3;
+    BroadcastResponse broadcast_response = 4;
+    MediumMigrationRequest medium_migration_request = 5;
+    MediumMigrationResponse medium_migration_response = 6;
+    CloseRequest close_request = 7;
+    CloseResponse close_response = 8;
+    AuthenticationRequest authentication_request = 9;
+    AuthenticationResponse authentication_response = 10;
+    SaveDeviceRequest save_device_request = 11;
+    SaveDeviceResponse save_device_response = 12;
+    ClientSessionRequest client_session_request = 13;
+    ClientSessionResponse client_session_response = 14;
+    VersionRequest version_request = 15;
+    VersionResponse version_response = 16;
+    PathRequest path_request = 17;
+    PathResponse path_response = 18;
+  }
+}
+
+enum ErrorCode {
+  // An unspecified, unactionable error occurred.
+  ERROR_CODE_UNSPECIFIED = 0;
+  // A request was invalid and should not be retried.
+  ERROR_CODE_INVALID_REQUEST = 1;
+  // A request was not allowed and can be retried after authentication.
+  ERROR_CODE_NOT_ALLOWED = 2;
+  // A request was too large or resources to process the request are not
+  // available. This error might be transient.
+  ERROR_CODE_OUT_OF_MEMORY = 3;
+  // A request contained an ID or other value that is already in use.
+  ERROR_CODE_ID_IN_USE = 4;
+}
+
+message ErrorResponse {
+  ErrorCode error_code = 1;
+}
+
+message VersionInfo {
+  int32 version = 1;
+  int32 flags = 2;
+}
+
+message VersionRequest {
+  repeated VersionInfo offered_versions = 1;
+}
+
+message VersionResponse {
+  VersionInfo selected_version = 1;
+}
+
+message BroadcastInfo {
+  // The profile this broadcast is associated with.
+  int64 profile_id = 1;
+  // Encoded broadcast data, as it would appear on a discovery medium.
+  bytes broadcast_payload = 2;
+}
+
+message BroadcastRequest {
+  repeated BroadcastInfo broadcast_info = 1;
+}
+
+message BroadcastResponse {
+  repeated BroadcastInfo broadcast_info = 1;
+}
+
+message PathInfo {
+  int64 profile_id = 1;
+  fixed64 connection_id = 2;
+  string ip_address = 3;
+  int32 quic_client_port_number = 4;
+  int32 quic_server_port_number = 5;
+}
+
+message PathRequest {
+  repeated PathInfo path_info = 1;
+}
+
+message PathResponse {
+  repeated PathInfo path_info = 1;
+}
+
+message WiFiDirectGroupOwnerInfo {
+  bytes ssid = 1;
+  string password = 2;
+  int32 frequency = 3;
+}
+
+message WiFiDirectCapabilities {
+  // A 16-byte bitmask of supported frequencies.
+  bytes supported_frequencies = 1;
+  // Whether the initiator prefers to be Group Owner.
+  bool prefer_group_owner = 2;
+  // The Primary 20 channel frequency of the AP in MHz, if applicable.
+  int32 ap_frequency = 3;
+}
+
+message ExternalMedium {
+  // All fields are optional but at least one field must be present.
+  string provider_name = 1;
+  string provider_specific_id = 2;
+  // This can be used by a medium provider to negotiate parameters. For
+  // example, if a medium provider uses ICE for path finding it might put an
+  // SDP offer/answer here.
+  bytes provider_specific_payload = 3;
+}
+
+message MediumMigrationRequest {
+  message WiFiInfraSta {
+    // The Primary 20 channel frequency of the AP in MHz
+    int32 ap_frequency = 1;
+    // BSSID of the AP (6 bytes)
+    bytes bssid = 2;
+    // Whether TDLS is supported
+    bool is_tdls_supported = 3;
+  }
+
+  message WiFiAware {
+    // A 16-byte bitmask of supported frequencies.
+    bytes supported_frequencies = 1;
+  }
+
+  message WiFiDirect {
+    oneof capabilities_or_existing {
+      // Option 1: The initiator delegates to the responder and provides
+      // supported frequencies and Group Owner preference.
+      WiFiDirectCapabilities capabilities = 1;
+      // Option 2: The initiator is already a Group Owner and the
+      // responder can either connect to it or fail to connect. There is
+      // no opportunity for the responder to be GO.
+      WiFiDirectGroupOwnerInfo existing_group_owner_info = 2;
+    }
+  }
+
+  message BluetoothLowEnergy {
+    // L2CAP CoC protocol/service multiplexer. Omit or set to zero to
+    // indicate L2CAP CoC is not available.
+    int32 offered_psm = 1;
+  }
+
+  message LocalAreaNetwork {
+    // If present, the device is connected to an infrastructure AP at the
+    // channel defined. If a device (STA) is connected to an AP on multiple
+    // channels, the STA selects the best channel for device-to-device
+    // communications. In general, 5GHz or 6GHz channels are preferred over
+    // 2.4GHz channels.
+    WiFiInfraSta wifi_infra_sta = 1;
+    // A list of URIs, typically an IP address and port, where the device is
+    // accepting connections on a local network, if any. The format is URI
+    // general syntax (RFC 3986). This field is repeated to accommodate
+    // devices that are connected to multiple networks.
+    repeated string offered_local_uris = 2;
+  }
+
+  // If present, Wi-Fi Aware is available.
+  WiFiAware wifi_aware = 1;
+  // If present, Wi-Fi Direct is available.
+  WiFiDirect wifi_direct = 2;
+  // If present, BLE is available.
+  BluetoothLowEnergy ble = 3;
+  // If present, LAN is available.
+  LocalAreaNetwork lan = 4;
+  // Available external mediums, if any.
+  repeated ExternalMedium external_mediums = 5;
+  // Whether a secondary medium is requested. A secondary medium is connected
+  // and available alongside the current medium.
+  bool is_secondary = 6;
+}
+
+message MediumMigrationResponse {
+  message WiFiAware {}
+
+  message WiFiDirect {
+    // If not present, the responder will connect to the initiator using the
+    // info from the request and initiator_as_group_owner is ignored. If
+    // present, this info is used as indicated by initiator_as_group_owner.
+    WiFiDirectGroupOwnerInfo group_owner_info = 1;
+    // If true, the initiator should set up as Group Owner using the info in
+    // group_owner_info or the info already provided in the request and the
+    // responder will connect. If false, the initiator should connect to the
+    // responder using the group_owner_info.
+    bool initiator_as_group_owner = 2;
+  }
+
+  message BluetoothLowEnergy {
+    // If not present, the host role is delegated as offered in the request.
+    int32 psm = 1;
+  }
+
+  message LocalAreaNetwork {
+    // A list of URIs, typically an IP address and port, where the device is
+    // accepting connections on a local network, if any. The format is URI
+    // general syntax (RFC 3986). This field is repeated to accommodate
+    // devices that are connected to multiple networks. If empty, the host
+    // role is delegated as offered in the request.
+    repeated string local_uris = 1;
+  }
+
+  message NoneAvailable {}
+
+  oneof chosen_medium {
+    WiFiAware wifi_aware = 1;
+    WiFiDirect wifi_direct = 2;
+    BluetoothLowEnergy ble = 3;
+    LocalAreaNetwork lan = 4;
+    ExternalMedium external = 5;
+    NoneAvailable none_available = 6;
+  }
+}
+
+message CloseRequest {
+  fixed64 connection_id = 1;
+  // If true, closure is inevitable and `CloseResponse.accept` will be
+  // ignored.
+  bool force = 2;
+}
+
+message CloseResponse {
+  // If true, the responder agrees to close the indicated connection. If
+  // false, the responder is still using the connection and takes the
+  // responsibility to initiate closure later.
+  bool accept = 1;
+}
+
+message InitiatePinCompareRequest {
+  // Information to be displayed to a user. This allows a user to verify a PIN
+  // and approve an action together.
+  bytes initiator_unsecured_metadata = 1;
+  // The target service ID, encoded as LEB128.
+  bytes service_id = 2;
+}
+
+message InitiatePinCompareResponse {
+  // Information to be displayed to a user. This allows a user to verify a PIN
+  // and approve an action together.
+  bytes responder_unsecured_metadata = 1;
+  bytes responder_nonce_commitment = 2;
+}
+
+message ContinuePinCompareRequest {
+  bytes initiator_nonce = 1;
+}
+
+message ContinuePinCompareResponse {
+  bytes responder_nonce = 1;
+}
+
+message ConfirmPinCompareRequest {}
+
+message ConfirmPinCompareResponse {}
+
+message AuthenticatePublicKeyRequest {
+  bytes chosen_public_key_hash = 1;
+  bytes challenge = 2;
+}
+
+message AuthenticatePublicKeyResponse {
+  bytes challenge_signature = 1;
+}
+
+enum AttestationProfile {
+  ATTESTATION_PROFILE_UNKNOWN = 0;
+  ATTESTATION_PROFILE_BASIC = 1;
+  ATTESTATION_PROFILE_STRONG = 2;
+}
+
+message AttestationRequest {
+  AttestationProfile profile = 1;
+  bytes challenge = 2;
+}
+
+message AttestationResponse {
+  bytes certified_claims = 1;
+  repeated string local_app_ids = 2;
+  bytes challenge_signature = 3;
+}
+
+message SetupProtocolIntegrityRequest {
+  bytes initiator_mac = 1;
+}
+
+message SetupProtocolIntegrityResponse {
+  bytes responder_mac = 1;
+}
+
+message AuthenticationRequest {
+  InitiatePinCompareRequest initiate_pin_compare = 1;
+  ContinuePinCompareRequest continue_pin_compare = 2;
+  ConfirmPinCompareRequest confirm_pin_compare = 3;
+  AuthenticatePublicKeyRequest authenticate_public_key = 4;
+  AttestationRequest attestation = 5;
+  // The target profile on the receiving device.
+  int64 profile_id = 6;
+  // The target client session, if applicable. For a PIN compare operation,
+  // this is the forthcoming target client session ID. If a client session is
+  // subsequently initiated with this ID and matching metadata, it can be
+  // associated with this PIN compare operation. This might be useful in cases
+  // where a user authenticates and authorizes an action in a single step.
+  fixed64 client_session_id = 7;
+  SetupProtocolIntegrityRequest setup_integrity = 8;
+}
+
+message AuthenticationResponse {
+  InitiatePinCompareResponse initiate_pin_compare = 1;
+  ContinuePinCompareResponse continue_pin_compare = 2;
+  ConfirmPinCompareResponse confirm_pin_compare = 3;
+  AuthenticatePublicKeyResponse authenticate_public_key = 4;
+  AttestationResponse attestation = 5;
+  SetupProtocolIntegrityResponse setup_integrity = 6;
+}
+
+enum DeviceType {
+  DEVICE_TYPE_UNKNOWN = 0;
+  DEVICE_TYPE_PHONE = 1;
+  DEVICE_TYPE_TABLET = 2;
+  DEVICE_TYPE_LAPTOP = 3;
+  DEVICE_TYPE_DESKTOP = 4;
+  DEVICE_TYPE_TV = 5;
+  DEVICE_TYPE_WATCH = 6;
+  DEVICE_TYPE_AUTOMOBILE = 7;
+  DEVICE_TYPE_XR = 8;
+}
+
+message IdentityMetadata {
+  string display_name = 1;
+  bytes device_id = 2;
+  bytes next_device_id = 3;
+  bytes stable_device_id = 4;
+  DeviceType device_type = 5;
+  string device_image_uri = 6;
+  bytes additional_metadata = 7;
+}
+
+message SavedDeviceRecordInfo {
+  // A public key encoded as a SubjectPublicKeyInfo.
+  bytes public_key = 1;
+  // The target profile on the receiving device.
+  int64 profile_id = 2;
+  // Identity metadata the receiving device can display to its user.
+  IdentityMetadata metadata = 3;
+}
+
+message SaveDeviceRequest {
+  SavedDeviceRecordInfo sdr_info = 1;
+}
+
+message SaveDeviceResponse {
+  SavedDeviceRecordInfo sdr_info = 1;
+}
+
+enum OptimizationProfile {
+  OPTIMIZATION_PROFILE_UNSPECIFIED = 0;
+  OPTIMIZATION_PROFILE_BULK_TRANSFER = 1;
+  OPTIMIZATION_PROFILE_STREAMING = 2;
+  OPTIMIZATION_PROFILE_SMALL_MESSAGES = 3;
+}
+
+message OpenSessionRequest {
+  // The profile ID on the receiving device to be associated with the new
+  // session.
+  int64 profile_id = 1;
+  // The service ID associated with the new session, encoded as LEB128.
+  bytes service_id = 2;
+  // A ID assigned to new client session.
+  fixed64 client_session_id = 3;
+  // Session configuration.
+  OptimizationProfile optimization_profile = 5;
+  // Session metadata, if any. This is the same metadata that appears in
+  // `InitiatePinCompareRequest` when using manual PIN comparison.
+  bytes session_metadata = 6;
+}
+
+message OpenSessionResponse {
+  // Session metadata, if any. This is the same metadata that appears in
+  // `InitiatePinCompareResponse` when using manual PIN comparison.
+  bytes session_metadata = 1;
+}
+
+message CloseSessionRequest {
+  // The session to close.
+  fixed64 client_session_id = 1;
+}
+
+message CloseSessionResponse {}
+
+message ClientSessionRequest {
+  oneof request {
+    OpenSessionRequest open_session = 1;
+    CloseSessionRequest close_session = 2;
+  }
+}
+
+message ClientSessionResponse {
+  oneof response {
+    OpenSessionResponse open_session = 1;
+    CloseSessionResponse close_session = 2;
+  }
+}

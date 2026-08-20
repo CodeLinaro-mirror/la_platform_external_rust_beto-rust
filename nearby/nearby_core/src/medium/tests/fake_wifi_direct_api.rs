@@ -41,6 +41,9 @@ struct FakeWifiDirectMediumState {
     remove_group_result: Result<(), WifiDirectError>,
     last_create_group_config: Option<WifiDirectGroupConfig>,
     last_connect_group: Option<WifiDirectGroupJoinRequest>,
+    wait_for_cancellation: bool,
+    last_cancellation_token: Option<CancellationToken>,
+    remove_group_called: bool,
 }
 
 impl Default for FakeWifiDirectMediumState {
@@ -51,6 +54,9 @@ impl Default for FakeWifiDirectMediumState {
             remove_group_result: Ok(()),
             last_create_group_config: None,
             last_connect_group: None,
+            wait_for_cancellation: false,
+            last_cancellation_token: None,
+            remove_group_called: false,
         }
     }
 }
@@ -96,6 +102,21 @@ impl FakeWifiDirectMedium {
     pub fn get_last_connect_group(&self) -> Option<WifiDirectGroupJoinRequest> {
         self.state.lock().unwrap().last_connect_group.take()
     }
+
+    /// Sets whether create_group and connect_to_group should wait for cancellation.
+    pub fn set_wait_for_cancellation(&self, wait: bool) {
+        self.state.lock().unwrap().wait_for_cancellation = wait;
+    }
+
+    /// Gets the last cancellation token passed.
+    pub fn get_last_cancellation_token(&self) -> Option<CancellationToken> {
+        self.state.lock().unwrap().last_cancellation_token.clone()
+    }
+
+    /// Returns whether remove_group was called.
+    pub fn is_remove_group_called(&self) -> bool {
+        self.state.lock().unwrap().remove_group_called
+    }
 }
 
 #[async_trait]
@@ -103,28 +124,43 @@ impl WifiDirectMedium for FakeWifiDirectMedium {
     async fn create_group(
         &mut self,
         config: WifiDirectGroupConfig,
-        _cancellation_token: CancellationToken,
+        cancellation_token: CancellationToken,
     ) -> Result<WifiDirectGroupCreateResult, WifiDirectError> {
-        let mut state = self.state.lock().unwrap();
-        state.last_create_group_config = Some(config);
-        state.create_group_result.clone()
+        let (wait, res) = {
+            let mut state = self.state.lock().unwrap();
+            state.last_create_group_config = Some(config);
+            state.last_cancellation_token = Some(cancellation_token.clone());
+            (state.wait_for_cancellation, state.create_group_result.clone())
+        };
+        if wait {
+            cancellation_token.cancelled().await;
+        }
+        res
     }
 
     async fn connect_to_group(
         &mut self,
         group: WifiDirectGroupJoinRequest,
-        _cancellation_token: CancellationToken,
+        cancellation_token: CancellationToken,
     ) -> Result<WifiDirectClientNetworkInfo, WifiDirectError> {
-        let mut state = self.state.lock().unwrap();
-        state.last_connect_group = Some(group);
-        state.connect_to_group_result.clone()
+        let (wait, res) = {
+            let mut state = self.state.lock().unwrap();
+            state.last_connect_group = Some(group);
+            state.last_cancellation_token = Some(cancellation_token.clone());
+            (state.wait_for_cancellation, state.connect_to_group_result.clone())
+        };
+        if wait {
+            cancellation_token.cancelled().await;
+        }
+        res
     }
 
     async fn remove_group(
         &mut self,
-        group_token: WifiDirectGroupToken,
+        _group_token: WifiDirectGroupToken,
     ) -> Result<(), WifiDirectError> {
         let mut state = self.state.lock().unwrap();
+        state.remove_group_called = true;
         state.remove_group_result.clone()
     }
 }
@@ -146,6 +182,8 @@ pub fn dummy_group() -> WifiDirectGroupCreateResult {
         frequency_mhz: 2412,
         owner_ip_addr: IpAddr::V4(Ipv4Addr::new(192, 168, 49, 1)),
         group_token: WifiDirectGroupToken(12345),
+        scope_id: 0,
+        local_device_name: None,
     }
 }
 
@@ -155,5 +193,6 @@ pub fn dummy_client_network_info() -> WifiDirectClientNetworkInfo {
         interface_name: "p2p-wlan0-0".to_string(),
         interface_ip_addr: IpAddr::V4(Ipv4Addr::new(192, 168, 49, 2)),
         group_token: WifiDirectGroupToken(12345),
+        scope_id: 0,
     }
 }

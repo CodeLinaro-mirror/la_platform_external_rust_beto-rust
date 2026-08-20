@@ -19,18 +19,18 @@
 // limitations under the License.
 //
 //
-#[cfg(target_vendor = "apple")]
+#[cfg(all(target_vendor = "apple", not(feature = "jni")))]
 pub(crate) mod macos;
 
 #[cfg(target_os = "windows")]
 pub(crate) mod windows;
 
+/// Android JNI implementations for BetterTogether and related testing targets.
 #[cfg(feature = "jni")]
-/// JNI BLE used by Mainline.
 pub mod android_jni;
 
+/// Standard native Android implementation interface bindings.
 #[cfg(all(target_os = "android", not(feature = "jni")))]
-/// Android BLE used by GmsCore.
 pub mod android;
 
 /// Faked BLE implementation.

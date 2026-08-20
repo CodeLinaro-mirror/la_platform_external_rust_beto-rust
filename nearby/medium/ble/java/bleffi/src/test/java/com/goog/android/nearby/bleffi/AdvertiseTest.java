@@ -33,8 +33,9 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
-import android.bluetooth.le.AdvertiseCallback;
 import android.bluetooth.le.AdvertiseData;
+import android.bluetooth.le.AdvertisingSet;
+import android.bluetooth.le.AdvertisingSetCallback;
 import android.bluetooth.le.BluetoothLeAdvertiser;
 import android.content.Context;
 import android.os.ParcelUuid;
@@ -59,8 +60,7 @@ public class AdvertiseTest {
     BluetoothLeAdvertiser advertiser = adapter.getBluetoothLeAdvertiser();
     ShadowBluetoothLeAdvertiser shadow = Shadow.extract(advertiser);
 
-    assertTrue(BleTest.initOnce(context));
-    BleTest bleTest = BleTest.create();
+    BleTest bleTest = BleTest.create(context);
     assertNotNull(bleTest);
 
     byte[] expectedData = new byte[] {0x01, 0x02};
@@ -84,8 +84,9 @@ public class AdvertiseTest {
     byte[] actualData = capturedData.getServiceData().get(parcelUuid);
     assertArrayEquals(expectedData, actualData);
 
-    AdvertiseCallback callback = shadow.getCallbacks().iterator().next();
-    callback.onStartSuccess(null);
+    AdvertisingSetCallback callback = shadow.getCallbacks().iterator().next();
+    callback.onAdvertisingSetStarted(
+        Shadow.newInstanceOf(AdvertisingSet.class), 0, AdvertisingSetCallback.ADVERTISE_SUCCESS);
 
     shadowOf(getMainLooper()).idle();
     assertTrue(bleTest.isAdvertiseSucceeded());

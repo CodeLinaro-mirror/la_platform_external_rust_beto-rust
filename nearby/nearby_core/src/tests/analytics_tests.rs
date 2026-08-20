@@ -16,7 +16,7 @@ use crate::analytics::logger::AnalyticsLogger;
 use crate::analytics::service::AnalyticsService;
 use crate::analytics::tests::mock_telemetry_client::MockTelemetryClient;
 use crate::analytics::AnalyticsEvent;
-use crate::{DiscoveryProtocol, ServiceId};
+use crate::analytics::ServiceId;
 use serial_test::serial;
 use std::time::Duration;
 use unified_protocol_common::VisibilityScope;
@@ -38,20 +38,18 @@ async fn test_analytics_logging() {
 
     // 3. Test that we can log an event asynchronously.
     let event1 = AnalyticsEvent::DiscoveryStarted {
-        protocol: DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
+        service_id: ServiceId::from(1),
         visibility_scope: VisibilityScope::Everyone,
     };
     logger.log(event1.clone());
 
     // 4. Test that getting more than one loggers won't cause touble.
-    let event2 = AnalyticsEvent::DiscoveryStopped {
-        protocol: DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
-    };
+    let event2 = AnalyticsEvent::DiscoveryStopped { service_id: ServiceId::from(1), error: None };
     logger.log(event2.clone());
 
     // 5. Sleep for a periodic flush to be triggered.
     tokio::time::sleep(Duration::from_millis(600)).await;
 
-    // 6. The mock server should receive events in one request.
-    assert_eq!(*call_count.lock().unwrap(), 1);
+    // 6. The mock server should receive events in 2 requests (DiscoveryStarted + DiscoveryStopped).
+    assert_eq!(*call_count.lock().unwrap(), 2);
 }

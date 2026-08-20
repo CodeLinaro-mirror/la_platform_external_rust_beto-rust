@@ -20,27 +20,89 @@
 //
 //
 
+use super::auth;
 use super::{STREAM_CHUNK_SIZE, UDP_RECV_BUFFER_SIZE};
 use crate::{
-    BodyReader, ConnectionID, Headers, Http3ConnectionEvent, Http3Error, HttpRequest, Method,
+    AuthMode, AuthStatus, BodyReader, ConnectionID, Headers, Http3Error, HttpRequest, Method,
+    PeerInfo, PskIdentity,
 };
-use log::{debug, error, trace, warn};
+use log::{debug, error, info, trace, warn};
 use quiche::h3::NameValue;
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+#[cfg(feature = "blaze")]
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, watch};
 
-pub(crate) struct QuicheConnection(pub(crate) quiche::Connection);
+/// Events reported from HTTP/3 server and client connection loop.
+#[allow(clippy::enum_variant_names)]
+#[derive(Debug)]
+pub(crate) enum Http3ConnectionEvent {
+    /// The QUIC connection is established.
+    OnConnected {
+        /// Information about the peer.
+        peer_info: PeerInfo,
+        /// The authentication status of the connection.
+        auth_status: AuthStatus,
+    },
+    /// An HTTP3 request is received.
+    OnRequestReceived {
+        /// Information about the peer.
+        peer_info: PeerInfo,
+        /// The QUIC stream of the HTTP request sent from.
+        stream_id: u64,
+        /// The HTTP method.
+        method: Method,
+        /// The request URI.
+        uri: String,
+        /// The request headers.
+        headers: Headers,
+        /// The request body reader.
+        body_reader: Option<BodyReader>,
+    },
+    /// An HTTP3 response is received.
+    OnResponseReceived {
+        /// Information about the peer.
+        #[allow(dead_code)]
+        peer_info: PeerInfo,
+        /// The QUIC stream of the HTTP response sent from.
+        stream_id: u64,
+        /// The HTTP status code.
+        status: u16,
+        /// The response headers.
+        headers: Headers,
+        /// The response body reader.
+        body_reader: Option<BodyReader>,
+    },
+    /// A control message is received.
+    OnControlMessageReceived {
+        /// Information about the peer.
+        peer_info: PeerInfo,
+        /// The message received.
+        message: Vec<u8>,
+    },
+    /// The QUIC connection is closed.
+    OnDisconnected {
+        /// Information about the peer.
+        peer_info: PeerInfo,
+        /// The reason for the disconnection, if available.
+        reason: Option<Vec<u8>>,
+    },
+}
 
-// SAFETY: QuicheConnection wraps quiche::Connection which contains raw pointers to
-// BoringSSL structs on internal system. These are !Send and !Sync. However, we ensure that
-// QuicheConnection is never accessed from other threads in current codebase.
-#[cfg(any(feature = "blaze", feature = "soong"))]
-unsafe impl Send for QuicheConnection {}
-#[cfg(any(feature = "blaze", feature = "soong"))]
-unsafe impl Sync for QuicheConnection {}
+impl From<tokio::sync::mpsc::error::SendError<Http3ConnectionEvent>> for Http3Error {
+    fn from(e: tokio::sync::mpsc::error::SendError<Http3ConnectionEvent>) -> Self {
+        Http3Error::InternalError(format!("HTTP/3 event send error: {e}"))
+    }
+}
+
+// Note: QuicheConnection is intentionally !Send and !Sync. It wraps quiche::Connection which
+// contains raw pointers to BoringSSL structs (error queues and PRNG state). Accessing or dropping
+// these across different OS threads without proper thread affinity can lead to memory corruption
+// and hardware MTE crashes.
+pub(crate) struct QuicheConnection(pub(crate) quiche::Connection);
 
 impl std::ops::Deref for QuicheConnection {
     type Target = quiche::Connection;
@@ -132,6 +194,10 @@ impl StreamManager {
     fn get_outgoing_mut(&mut self, stream_id: u64) -> Option<&mut OutgoingStreamState> {
         self.outgoing.get_mut(&stream_id)
     }
+
+    fn outgoing_stream_ids(&self) -> Vec<u64> {
+        self.outgoing.keys().copied().collect()
+    }
 }
 
 struct ConnectionInner {
@@ -142,6 +208,7 @@ struct ConnectionInner {
     stream_manager: StreamManager,
     is_server: bool,
     control_stream_id: Option<u64>,
+    recv_buffer: Vec<u8>,
 }
 
 impl ConnectionInner {
@@ -160,6 +227,15 @@ impl ConnectionInner {
             stream_manager: StreamManager::default(),
             is_server,
             control_stream_id: None,
+            recv_buffer: vec![0; UDP_RECV_BUFFER_SIZE],
+        }
+    }
+
+    fn role(&self) -> &'static str {
+        if self.is_server {
+            "server"
+        } else {
+            "client"
         }
     }
 
@@ -286,86 +362,85 @@ impl ConnectionInner {
         h3_conn: &mut quiche::h3::Connection,
         quiche_conn: &mut QuicheConnection,
     ) -> Result<(), Http3Error> {
+        let role = self.role();
         if self.control_stream_id == Some(stream_id) {
             let state = self.stream_manager.get_ctrl_incoming_mut(stream_id);
             match state {
-                Some(ControlIncomingStreamState::ReceivingBody { buffer }) => {
-                    let mut buf = [0; UDP_RECV_BUFFER_SIZE];
-                    loop {
-                        match h3_conn.recv_body(quiche_conn, stream_id, &mut buf) {
-                            Ok(read) => {
-                                trace!("[{stream_id}] Received DATA {read} bytes");
-                                if read == 0 {
+                Some(ControlIncomingStreamState::ReceivingBody { buffer }) => loop {
+                    match h3_conn.recv_body(quiche_conn, stream_id, &mut self.recv_buffer) {
+                        Ok(read) => {
+                            trace!("[{role}] [{stream_id}] Received DATA {read} bytes");
+                            if read == 0 {
+                                break;
+                            }
+                            if let Some(data) = self.recv_buffer.get(..read) {
+                                buffer.extend_from_slice(data);
+                            }
+
+                            loop {
+                                if buffer.len() < 4 {
                                     break;
                                 }
-                                if let Some(data) = buf.get(..read) {
-                                    buffer.extend_from_slice(data);
-                                }
 
-                                loop {
-                                    if buffer.len() < 4 {
-                                        break;
-                                    }
-
-                                    let len_bytes: [u8; 4] =
-                                        match buffer.get(0..4).and_then(|s| s.try_into().ok()) {
-                                            Some(b) => b,
-                                            None => break,
-                                        };
-                                    let len = u32::from_be_bytes(len_bytes) as usize;
-
-                                    if buffer.len() < 4 + len {
-                                        break;
-                                    }
-
-                                    let message = match buffer.get(4..4 + len) {
-                                        Some(m) => m.to_vec(),
+                                let len_bytes: [u8; 4] =
+                                    match buffer.get(0..4).and_then(|s| s.try_into().ok()) {
+                                        Some(b) => b,
                                         None => break,
                                     };
-                                    drop(buffer.drain(0..4 + len));
+                                let len = u32::from_be_bytes(len_bytes) as usize;
 
-                                    let peer_info = crate::PeerInfo {
-                                        connection_id: self.id.clone(),
-                                        addr: self.remote_addr,
-                                    };
-                                    self.h3_event_sender
-                                        .send(Http3ConnectionEvent::OnControlMessageReceived {
-                                            peer_info,
-                                            message,
-                                        })
-                                        .await?;
+                                if buffer.len() < 4 + len {
+                                    break;
                                 }
+
+                                let message = match buffer.get(4..4 + len) {
+                                    Some(m) => m.to_vec(),
+                                    None => break,
+                                };
+                                drop(buffer.drain(0..4 + len));
+
+                                let peer_info = crate::PeerInfo {
+                                    connection_id: self.id.clone(),
+                                    addr: self.remote_addr,
+                                };
+                                self.h3_event_sender
+                                    .send(Http3ConnectionEvent::OnControlMessageReceived {
+                                        peer_info,
+                                        message,
+                                    })
+                                    .await?;
                             }
-                            Err(quiche::h3::Error::Done) => break,
-                            Err(e) => return Err(e.into()),
                         }
+                        Err(quiche::h3::Error::Done) => break,
+                        Err(e) => return Err(e.into()),
                     }
-                }
+                },
                 Some(ControlIncomingStreamState::Connecting) => {
-                    warn!("[{stream_id}] Received data in ControlStreamConnecting state");
+                    warn!("[{role}] [{stream_id}] Received data in ControlStreamConnecting state");
                 }
                 None => {
-                    debug!("[{stream_id}] Received data for unknown control stream");
+                    debug!("[{role}] [{stream_id}] Received data for unknown control stream");
                 }
             }
         } else {
             let state = self.stream_manager.get_data_incoming_mut(stream_id);
             match state {
                 Some(IncomingStreamState::ReceivingBody { writer }) => {
-                    let mut buf = [0; UDP_RECV_BUFFER_SIZE];
                     loop {
-                        match h3_conn.recv_body(quiche_conn, stream_id, &mut buf) {
+                        match h3_conn.recv_body(quiche_conn, stream_id, &mut self.recv_buffer) {
                             Ok(read) => {
-                                trace!("[{stream_id}] Received DATA {read} bytes");
+                                trace!("[{role}] [{stream_id}] Received DATA {read} bytes");
                                 if read == 0 {
                                     break;
                                 }
-                                if let Some(data) = buf.get(..read) {
+                                if let Some(data) = self.recv_buffer.get(..read) {
                                     // TODO: This blocks the event loop if the consumer is
                                     // slow. Consider stopping reading from quiche for this stream until
                                     // the writer is ready.
                                     if let Err(e) = writer.write_all(data).await {
-                                        warn!("[{stream_id}] Failed to write to stream body pipe: {e}");
+                                        warn!(
+                                            "[{role}] [{stream_id}] Failed to write to stream body pipe: {e}"
+                                        );
                                         // Continue consuming data to drain quiche buffer
                                     }
                                 }
@@ -376,10 +451,12 @@ impl ConnectionInner {
                     }
                 }
                 Some(IncomingStreamState::HeaderReceived { headers }) => {
-                    error!("[{stream_id}] Received data in HeaderReceived state: {headers:?}");
+                    error!(
+                        "[{role}] [{stream_id}] Received data in HeaderReceived state: {headers:?}"
+                    );
                 }
                 None => {
-                    debug!("[{stream_id}] Received data for unknown stream");
+                    debug!("[{role}] [{stream_id}] Received data for unknown stream");
                 }
             }
         }
@@ -387,7 +464,6 @@ impl ConnectionInner {
     }
 
     fn handle_finished(&mut self, stream_id: u64) {
-        debug!("[{stream_id}] STREAM FINISHED");
         if self.control_stream_id == Some(stream_id) {
             let _ = self.stream_manager.remove_ctrl_incoming(stream_id);
         } else {
@@ -450,6 +526,10 @@ pub(crate) struct QuicheHttp3Connection {
     h3_conn: Option<quiche::h3::Connection>,
     inner: ConnectionInner,
     state_notifier: watch::Sender<ConnectionState>,
+    auth_mode: AuthMode,
+    /// Used in the handshake complete callback to determine the selected PSK.
+    #[cfg(feature = "blaze")]
+    auth_status_for_psk: Arc<Mutex<Option<AuthStatus>>>,
 }
 
 impl QuicheHttp3Connection {
@@ -462,13 +542,54 @@ impl QuicheHttp3Connection {
         h3_event_sender: mpsc::Sender<Http3ConnectionEvent>,
         is_server: bool,
         state_notifier: watch::Sender<ConnectionState>,
+        auth_mode: AuthMode,
     ) -> QuicheHttp3Connection {
-        QuicheHttp3Connection {
+        #[cfg(feature = "blaze")]
+        let auth_status_for_psk = Arc::new(Mutex::new(None));
+
+        #[allow(unused_mut)]
+        let mut conn = QuicheHttp3Connection {
             quiche_conn: QuicheConnection(quiche_conn),
             h3_conn: None,
             inner: ConnectionInner::new(local_addr, remote_addr, id, h3_event_sender, is_server),
             state_notifier,
+            auth_mode,
+            #[cfg(feature = "blaze")]
+            auth_status_for_psk,
+        };
+
+        #[cfg(feature = "blaze")]
+        conn.configure_handshake_complete_callback();
+
+        conn
+    }
+
+    #[cfg(feature = "blaze")]
+    fn configure_handshake_complete_callback(&mut self) {
+        let status_share = self.auth_status_for_psk.clone();
+        if !self.quiche_conn.is_server() {
+            let conn_ref = self
+                .quiche_conn
+                .bssl_tls_conn_ref::<bssl_tls::connection::Client, bssl_tls::context::TlsMode>();
+            if let Some(mut handshake_conn) = conn_ref.in_handshake() {
+                handshake_conn.set_handshake_complete_callback(auth::ClientHandshakeComplete {
+                    status_share,
+                });
+            }
+        } else {
+            let conn_ref = self
+                .quiche_conn
+                .bssl_tls_conn_ref::<bssl_tls::connection::Server, bssl_tls::context::TlsMode>();
+            if let Some(mut handshake_conn) = conn_ref.in_handshake() {
+                handshake_conn.set_handshake_complete_callback(auth::ServerHandshakeComplete {
+                    status_share,
+                });
+            }
         }
+    }
+
+    fn role(&self) -> &'static str {
+        self.inner.role()
     }
 
     fn create_http3_connection(&mut self) -> Result<(), Http3Error> {
@@ -485,7 +606,7 @@ impl QuicheHttp3Connection {
         let h3_conn = match self.h3_conn.as_mut() {
             Some(conn) => conn,
             None => {
-                warn!("HTTP/3 connection not created");
+                warn!("[{}] HTTP/3 connection not created", self.role());
                 return Err(Http3Error::InvalidConnectionID);
             }
         };
@@ -507,6 +628,16 @@ impl QuicheHttp3Connection {
         let stream_id = h3_conn.send_request(&mut self.quiche_conn, &headers, fin)?;
 
         Ok(stream_id)
+    }
+
+    pub(crate) fn send_ping(&mut self) -> Result<(), Http3Error> {
+        self.quiche_conn
+            .send_ack_eliciting()
+            .map_err(|e| Http3Error::InternalError(format!("Failed to send ping: {e:?}")))
+    }
+
+    pub(crate) fn retired_scid_next(&mut self) -> Option<Vec<u8>> {
+        self.quiche_conn.retired_scid_next().map(|id| id.to_vec())
     }
 
     pub(crate) fn send_body(
@@ -544,7 +675,7 @@ impl QuicheHttp3Connection {
         // If the entire body wasn't sent (partial write or blocked), queue the remaining data.
         // The sending operation will be resumed when the stream becomes writable.
         if sent < body.len() || blocked {
-            debug!("[{}] Partial write: {}/{}", stream_id, sent, body.len());
+            trace!("[{}] [{}] Partial write: {}/{}", self.role(), stream_id, sent, body.len());
             let mut chunks = VecDeque::new();
             chunks.push_back(OutgoingDataChunk { data: body, offset: sent, fin, ack });
             self.inner
@@ -558,6 +689,7 @@ impl QuicheHttp3Connection {
     }
 
     async fn poll_h3_connection(&mut self) -> Result<(), Http3Error> {
+        let role = self.role();
         let h3_conn = match self.h3_conn.as_mut() {
             Some(conn) => conn,
             None => {
@@ -573,6 +705,7 @@ impl QuicheHttp3Connection {
             match h3_conn.poll(quiche_conn) {
                 Ok((stream_id, event)) => match event {
                     quiche::h3::Event::Headers { list, more_frames } => {
+                        info!("[{role}] [{stream_id}] Processing h3::Event::Headers: more_frames: {more_frames}");
                         if inner.is_server {
                             inner
                                 .handle_request_headers(
@@ -588,21 +721,23 @@ impl QuicheHttp3Connection {
                         }
                     }
                     quiche::h3::Event::Data => {
+                        trace!("[{role}] [{stream_id}] Processing h3::Event::Data");
                         inner.handle_body(stream_id, h3_conn, quiche_conn).await?;
                     }
                     quiche::h3::Event::Finished => {
+                        info!("[{role}] [{stream_id}] Processing h3::Event::Finished");
                         inner.handle_finished(stream_id);
                     }
                     quiche::h3::Event::GoAway => {
-                        debug!("[{stream_id}] Received GOAWAY");
+                        info!("[{role}] [{stream_id}] Processing h3::Event::GoAway");
                     }
                     _ => {
-                        trace!("Got event {event:?}");
+                        trace!("[{role}] Got event {event:?}");
                     }
                 },
                 Err(quiche::h3::Error::Done) => break,
                 Err(e) => {
-                    debug!("HTTP/3 processing failed: {e:?}");
+                    warn!("[{role}] HTTP/3 processing failed: {e:?}");
                     return Err(e.into());
                 }
             }
@@ -610,33 +745,45 @@ impl QuicheHttp3Connection {
         Ok(())
     }
 
-    pub(crate) fn flush_egress(&mut self) -> Result<Vec<u8>, Http3Error> {
-        let mut buf = [0; UDP_RECV_BUFFER_SIZE];
-
-        let (write, _) = match self.quiche_conn.send(&mut buf) {
+    pub(crate) fn flush_egress<'a>(
+        &mut self,
+        buf: &'a mut [u8],
+    ) -> Result<(&'a [u8], quiche::SendInfo), Http3Error> {
+        let (write, send_info) = match self.quiche_conn.send(buf) {
             Ok(v) => v,
             Err(quiche::Error::Done) => return Err(quiche::Error::Done.into()),
             Err(e) => return Err(e.into()),
         };
 
         if let Some(data) = buf.get(..write) {
-            Ok(data.to_vec())
+            Ok((data, send_info))
         } else {
-            error!("Buffer size less than data size {write}");
+            error!("[{}] Buffer size less than data size {write}", self.role());
             Err(Http3Error::InternalError(format!("Buffer size less than data size {write}")))
         }
     }
 
-    pub(crate) async fn process_packet(&mut self, data: &mut [u8]) -> Result<(), Http3Error> {
-        let recv_info =
-            quiche::RecvInfo { from: self.inner.remote_addr, to: self.inner.local_addr };
-        let _ = self.quiche_conn.recv(data, recv_info)?;
+    pub(crate) fn is_established(&self) -> bool {
+        self.quiche_conn.is_established()
+    }
+
+    pub(crate) async fn process_packet_with_info(
+        &mut self,
+        data: &mut [u8],
+        recv_info: quiche::RecvInfo,
+    ) -> Result<(), Http3Error> {
+        match self.quiche_conn.recv(data, recv_info) {
+            Ok(_) | Err(quiche::Error::Done) => {}
+            Err(e) => return Err(e.into()),
+        }
 
         if (self.quiche_conn.is_in_early_data() || self.quiche_conn.is_established())
             && self.h3_conn.is_none()
         {
             self.create_http3_connection()?;
-            debug!("HTTP/3 connection created");
+            info!("[{}] HTTP/3 connection created", self.role());
+
+            let auth_status = self.auth_status()?;
 
             self.inner
                 .h3_event_sender
@@ -645,6 +792,7 @@ impl QuicheHttp3Connection {
                         connection_id: self.inner.id.clone(),
                         addr: self.inner.remote_addr,
                     },
+                    auth_status,
                 })
                 .await?;
             let _ = self.state_notifier.send(ConnectionState::Connected);
@@ -665,6 +813,47 @@ impl QuicheHttp3Connection {
         self.inner.remote_addr
     }
 
+    pub(crate) fn set_local_addr(&mut self, addr: SocketAddr) {
+        self.inner.local_addr = addr;
+    }
+
+    pub(crate) fn set_remote_addr(&mut self, addr: SocketAddr) {
+        self.inner.remote_addr = addr;
+    }
+
+    pub(crate) fn probe_path(
+        &mut self,
+        local: SocketAddr,
+        peer: SocketAddr,
+    ) -> Result<u64, Http3Error> {
+        self.quiche_conn.probe_path(local, peer).map_err(Http3Error::from)
+    }
+
+    pub(crate) fn migrate(
+        &mut self,
+        local: SocketAddr,
+        peer: SocketAddr,
+    ) -> Result<u64, Http3Error> {
+        self.quiche_conn.migrate(local, peer).map_err(Http3Error::from)
+    }
+
+    pub(crate) fn pop_path_event(&mut self) -> Option<quiche::PathEvent> {
+        self.quiche_conn.path_event_next()
+    }
+
+    pub(crate) fn scids_left(&self) -> usize {
+        self.quiche_conn.scids_left()
+    }
+
+    pub(crate) fn new_scid(
+        &mut self,
+        scid: &quiche::ConnectionId,
+        reset_token: u128,
+        retire_if_needed: bool,
+    ) -> Result<u64, Http3Error> {
+        self.quiche_conn.new_scid(scid, reset_token, retire_if_needed).map_err(Http3Error::from)
+    }
+
     pub(crate) fn connection_id(&self) -> &ConnectionID {
         self.inner.id.as_ref()
     }
@@ -677,13 +866,17 @@ impl QuicheHttp3Connection {
         self.quiche_conn.on_timeout();
         if self.quiche_conn.is_closed() {
             let is_timed_out = self.quiche_conn.is_timed_out();
-            log::info!(
+            info!(
                 "[{}] Sending OnDisconnected to {:?}. is_timed_out: {}",
-                if self.inner.is_server { "server" } else { "client" },
+                self.role(),
                 self.inner.remote_addr,
                 is_timed_out
             );
-            let reason = self.quiche_conn.peer_error().map(|e| e.reason.to_vec());
+            let reason = if is_timed_out {
+                Some(b"timeout".to_vec())
+            } else {
+                self.quiche_conn.peer_error().map(|e| e.reason.to_vec())
+            };
             let _ = self
                 .inner
                 .h3_event_sender
@@ -702,7 +895,7 @@ impl QuicheHttp3Connection {
     fn dump_connection_state(&self) {
         trace!(
             "[{}] is_closed {}, is_draining {}, is_established {}",
-            if self.inner.is_server { "server" } else { "client" },
+            self.role(),
             self.quiche_conn.is_closed(),
             self.quiche_conn.is_draining(),
             self.quiche_conn.is_established()
@@ -740,6 +933,8 @@ impl QuicheHttp3Connection {
     }
 
     pub(crate) fn send_control_message(&mut self, message: &[u8]) -> Result<(), Http3Error> {
+        // TODO: Consider implementing a control message queue to buffer messages when the
+        // stream is unready or flow-controlled.
         let stream_id = self.inner.control_stream_id.ok_or_else(|| {
             Http3Error::InternalError("Control stream not established".to_string())
         })?;
@@ -758,7 +953,7 @@ impl QuicheHttp3Connection {
         err: u64,
         reason: &[u8],
     ) -> Result<(), quiche::Error> {
-        debug!("[{}] close", if self.inner.is_server { "server" } else { "client" });
+        info!("[{}] close", self.role());
         self.quiche_conn.close(app, err, reason)
     }
 
@@ -766,25 +961,21 @@ impl QuicheHttp3Connection {
         self.quiche_conn.is_closed()
     }
 
+    pub(crate) fn peer_error(&self) -> Option<&quiche::ConnectionError> {
+        self.quiche_conn.peer_error()
+    }
+
     pub(crate) fn export_tls_keying_material(
         &mut self,
-        _out_len: usize,
-        _label: &str,
+        out_len: usize,
+        label: &str,
     ) -> Result<Vec<u8>, Http3Error> {
-        #[cfg(not(any(feature = "blaze", feature = "soong")))]
-        {
-            let ssl: &mut boring::ssl::SslRef = self.quiche_conn.0.as_mut();
-            crate::implementation::auth::export_tls_keying_material(ssl, _out_len, _label)
-        }
-        #[cfg(feature = "blaze")]
-        {
-            let ssl_ptr = self.quiche_conn.0.as_mut() as *mut bssl_sys::SSL;
-            crate::implementation::auth::export_tls_keying_material(ssl_ptr, _out_len, _label)
-        }
-        #[cfg(feature = "soong")]
-        {
-            unimplemented!()
-        }
+        auth::export_tls_keying_material(
+            &mut self.quiche_conn.0,
+            self.inner.is_server,
+            out_len,
+            label,
+        )
     }
 
     pub(crate) fn cancel_stream(&mut self, stream_id: u64) {
@@ -794,14 +985,16 @@ impl QuicheHttp3Connection {
     }
 
     pub(crate) fn process_pending_writes(&mut self) -> Result<(), Http3Error> {
-        let writable: Vec<u64> = self.quiche_conn.writable().collect();
-        for stream_id in writable {
+        let role = self.role();
+        let outgoing_ids = self.inner.stream_manager.outgoing_stream_ids();
+        for stream_id in outgoing_ids {
             if let Some(state) = self.inner.stream_manager.get_outgoing_mut(stream_id) {
                 let h3_conn = self.h3_conn.as_mut().ok_or(Http3Error::InvalidConnectionID)?;
                 let chunks = match state {
                     OutgoingStreamState::SendingBody { chunks } => chunks,
                 };
 
+                let mut remove_stream = false;
                 while let Some(chunk) = chunks.front_mut() {
                     let body_chunk = chunk.data.get(chunk.offset..).ok_or_else(|| {
                         Http3Error::InternalError("Offset out of bounds".to_string())
@@ -820,15 +1013,19 @@ impl QuicheHttp3Connection {
                             0
                         }
                         Err(e) => {
-                            error!("Failed to resume write for stream {stream_id}: {e:?}");
-                            let _ = self.inner.stream_manager.remove_outgoing(stream_id);
-                            return Err(e.into());
+                            error!("[{role}] Failed to resume write for stream {stream_id}: {e:?}");
+                            remove_stream = true;
+                            break;
                         }
                     };
 
                     chunk.offset += sent;
                     if sent > 0 {
-                        debug!("[{}] Resumed write: +{}/{}", stream_id, sent, chunk.data.len());
+                        trace!(
+                            "[{role}] [{stream_id}] Resumed write: +{}/{}",
+                            sent,
+                            chunk.data.len()
+                        );
                     }
 
                     if chunk.offset >= chunk.data.len() && !blocked {
@@ -843,12 +1040,67 @@ impl QuicheHttp3Connection {
                     }
                 }
 
-                if chunks.is_empty() {
+                if remove_stream || chunks.is_empty() {
                     let _ = self.inner.stream_manager.remove_outgoing(stream_id);
                 }
             }
         }
         Ok(())
+    }
+
+    #[cfg(not(feature = "blaze"))]
+    pub(crate) fn auth_status(&mut self) -> Result<AuthStatus, Http3Error> {
+        match &self.auth_mode {
+            AuthMode::Unauthenticated => {
+                Ok(AuthStatus::PskAuthenticated { selected_identity: PskIdentity([0u8; 8]) })
+            }
+            AuthMode::PreSharedKey { .. } => {
+                Ok(AuthStatus::PskAuthenticated { selected_identity: PskIdentity([0u8; 8]) })
+            }
+            AuthMode::Client(_) | AuthMode::Server(_) => Err(Http3Error::InternalError(
+                "Client/Server auth modes are not supported in stub".to_string(),
+            )),
+        }
+    }
+
+    #[cfg(feature = "blaze")]
+    pub(crate) fn auth_status(&mut self) -> Result<AuthStatus, Http3Error> {
+        let auth_mode = self.auth_mode.clone();
+        match &auth_mode {
+            AuthMode::PreSharedKey { key_seed } => {
+                let label = auth::DerivedPsk::derive(key_seed)?.identity;
+                Ok(AuthStatus::PskAuthenticated { selected_identity: PskIdentity(label) })
+            }
+            AuthMode::Unauthenticated => {
+                let label = auth::DerivedPsk::derive(unified_protocol_common::WELL_KNOWN_PSK_SEED)?
+                    .identity;
+                Ok(AuthStatus::PskAuthenticated { selected_identity: PskIdentity(label) })
+            }
+            AuthMode::Server(_) | AuthMode::Client(_) => {
+                if self.is_rpk_connection() {
+                    return Ok(AuthStatus::MutualRpkAuthenticated);
+                }
+                let status = self.auth_status_for_psk.lock().unwrap().clone().ok_or_else(|| {
+                    Http3Error::InternalError("Authentication status not established".to_string())
+                })?;
+                Ok(status)
+            }
+        }
+    }
+
+    #[cfg(feature = "blaze")]
+    fn is_rpk_connection(&mut self) -> bool {
+        if self.quiche_conn.is_server() {
+            self.quiche_conn
+                .bssl_tls_conn_ref::<bssl_tls::connection::Server, bssl_tls::context::TlsMode>()
+                .get_peer_raw_public_key()
+                .is_some()
+        } else {
+            self.quiche_conn
+                .bssl_tls_conn_ref::<bssl_tls::connection::Client, bssl_tls::context::TlsMode>()
+                .get_peer_raw_public_key()
+                .is_some()
+        }
     }
 }
 

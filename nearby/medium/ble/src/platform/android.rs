@@ -38,6 +38,8 @@ use crate::platform::android::ffi::{
     ScanDataType, ScanEventFfi, ScanEventReceiver, ScanResultFfi,
 };
 use async_trait::async_trait;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use log::{info, warn};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -97,8 +99,10 @@ impl BleApi for AndroidBle {
         #[allow(clippy::expect_used)]
         let ble = BLE.get().expect("Android BLE not initialized");
         let uuid = request.scan_filter.uuid.uuid;
+        info!("AndroidBle starting scan for BLE UUID: {:?}", uuid);
         let event_receiver =
             ble.start_scan(request.into()).map_err(|_| ScanError::FailedToStart)?;
+        info!("AndroidBle successfully started scan for BLE UUID: {:?}", uuid);
         Ok(Box::new(ScanHandleImpl::new(uuid, event_receiver)))
     }
 
@@ -110,12 +114,15 @@ impl BleApi for AndroidBle {
         let ble = BLE.get().expect("Android BLE not initialized");
         let request_ffi: AdvertisingRequestFfi =
             request.try_into().map_err(|_| AdvertiseError::FailedToStart)?;
+        info!("AndroidBle starting advertise for service UUID: {:?}", request_ffi.service_uuid);
         let handle =
             ble.start_advertising(request_ffi).map_err(|_| AdvertiseError::FailedToStart)?;
         let Some(event) = handle.event().await else { return Err(AdvertiseError::FailedToStart) };
         if event == AdvertisingEventFfi::StartFailure {
+            warn!("AndroidBle advertise failed to start");
             return Err(AdvertiseError::FailedToStart);
         }
+        info!("AndroidBle successfully started advertise");
         Ok(Box::new(AdvertiseHandleImpl { handle }))
     }
 
@@ -367,9 +374,14 @@ impl ScanHandleImpl {
         scan_result_sender: UnboundedSender<BleResult>,
     ) -> JoinHandle<()> {
         tokio::spawn(async move {
+            info!("ScanHandleImpl: starting listening to scan events for BLE UUID {:?}", ble_uuid);
             while let Some(event) = event_receiver.event().await {
                 match event {
                     ScanEventFfi::Result(result) => {
+                        info!(
+                            "ScanHandleImpl: received scan event result from address: {}",
+                            result.ble_address
+                        );
                         let Some(ble_result) = Self::convert_result(ble_uuid, result) else {
                             continue;
                         };
@@ -379,6 +391,7 @@ impl ScanHandleImpl {
                         }
                     }
                     ScanEventFfi::StartFailure => {
+                        warn!("ScanHandleImpl received ScanEventFfi::StartFailure");
                         break;
                     }
                 }
@@ -396,7 +409,9 @@ impl ScanHandleImpl {
             ScanDataType::ServiceData => result.data,
             ScanDataType::DeviceName => {
                 let device_name = String::from_utf8(result.data).ok()?;
-                ascii85::decode(&device_name).ok()?
+                // Align with Unified Protocol spec: decode the fallback device name from standard
+                // Base64 (reconciling with the broadcaster's encoding).
+                STANDARD.decode(&device_name).ok()?
             }
         };
 

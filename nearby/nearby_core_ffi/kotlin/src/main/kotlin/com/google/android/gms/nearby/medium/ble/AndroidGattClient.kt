@@ -55,7 +55,7 @@ class AndroidGattClient(private val bluetoothGatt: BluetoothGatt) : PlatformGatt
     value: ByteArray,
     writeType: Int,
   ): Boolean {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       return bluetoothGatt.writeCharacteristic(characteristic, value, writeType) ==
         BluetoothStatusCodes.SUCCESS
     } else {

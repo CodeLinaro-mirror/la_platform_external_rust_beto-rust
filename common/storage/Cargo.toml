@@ -17,12 +17,12 @@ futures = "0.3.31"
 [target.'cfg(not(any(target_os = "ios", target_os = "macos")))'.dependencies]
 rusqlite = { version = "0.31.0", features = [
     "bundled",
-] } # Using bundled for easier deployment
+], optional = true } # Using bundled for easier deployment
 # If you need async SQLite operations, consider sqlx instead or in addition
 # sqlx = { version = "0.7", features = ["runtime-tokio", "sqlite"] }
 
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
-rusqlite = { version = "0.31.0" } # Don't use bundled as it interfere's with ios's sqlite
+rusqlite = { version = "0.31.0", optional = true } # Don't use bundled as it interfere's with ios's sqlite
 
 [dev-dependencies]
 env_logger = "0.11.7"
@@ -40,3 +40,4 @@ workspace = true
 
 [features]
 test-fake = []
+sqlite = ["rusqlite"]

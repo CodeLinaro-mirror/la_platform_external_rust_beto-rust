@@ -22,8 +22,6 @@
 
 /// BLE APIs.
 use crate::api::identifier::Identifier;
-#[cfg(not(target_vendor = "apple"))]
-use crate::api::identifier::{BleAddress, BleAddressType};
 use crate::api::uuids::{BleUuid, TypedBleUuid};
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -224,6 +222,10 @@ pub struct ScanFilter {
     pub uuid: TypedBleUuid,
     /// Whether to allow extended advertising in scan results.
     pub allow_extended_adv: bool,
+    /// Optional service data to filter for.
+    pub service_data: Option<Vec<Vec<u8>>>,
+    /// Optional service data mask.
+    pub service_data_mask: Option<Vec<u8>>,
 }
 
 /// This struct encapsulates the parameters for BLE advertising.
@@ -282,10 +284,12 @@ impl BleResult {
     /// an empty data map, and all other fields set to `None`.
     pub fn get_default() -> Self {
         BleResult {
-            #[cfg(not(target_vendor = "apple"))]
+            #[cfg(any(not(target_vendor = "apple"), feature = "jni"))]
             // On non-Apple platforms, initializes the identifier with a default public address.
-            identifier: Identifier::new(BleAddress::new([0,0,0,0,0,0], BleAddressType::Public)),
-            #[cfg(target_vendor = "apple")]
+            identifier: Identifier::new(
+                crate::api::identifier::BleAddress::new([0,0,0,0,0,0],
+                                                        crate::api::identifier::BleAddressType::Public)),
+            #[cfg(all(target_vendor = "apple", not(feature = "jni")))]
             // On Apple platforms, initializes the identifier with a default UUID. Public address is not available on Apple platforms.
             identifier: Identifier::new(Uuid::default()),
             data: Default::default(),
@@ -456,7 +460,7 @@ pub enum BleLibError {
 }
 
 /// Represents errors that can occur during L2CAP connection establishment.
-#[derive(Error, Debug, Eq, PartialEq)]
+#[derive(Error, Debug, Clone, Eq, PartialEq)]
 pub enum L2capConnectionError {
     /// The L2CAP server failed to start.
     #[error("L2cap Server failed to start.")]

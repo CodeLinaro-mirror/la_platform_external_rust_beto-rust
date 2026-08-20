@@ -32,7 +32,6 @@ use std::sync::Arc;
 
 /// The public API for the codec.
 pub mod api;
-pub mod api_v2;
 /// Error types used by the codec.
 pub mod errors;
 /// Core types used for encoding and decoding.
@@ -40,25 +39,13 @@ pub mod types;
 
 /// An implementation of the `Codec` trait.
 pub mod codec_impl;
-/// An implementation of the `CodecV2` trait.
-pub mod codec_v2_impl;
 /// Decoding logic.
 pub(crate) mod decode;
-pub(crate) mod decode_v2;
 /// Encoding logic.
 pub(crate) mod encode;
-pub(crate) mod encode_v2;
 
 /// Retrieves an instance of the Codec.
 pub fn get_codec<C>(identity_manager: Arc<dyn IdentityManager>) -> impl api::Codec
-where
-    C: CryptoProvider + Sync + Send + 'static,
-{
-    codec_impl::CodecImpl::<C>::new(identity_manager)
-}
-
-/// Retrieves an instance of the CodecV2.
-pub fn get_codec_v2<C>(identity_manager: Arc<dyn IdentityManager>) -> impl api_v2::CodecV2
 where
     C: CryptoProvider + Sync + Send + 'static,
 {

@@ -89,6 +89,9 @@ pub enum ScanError {
     /// The filter UUID is invalid: it needs to be 2, 4, or 16 bytes long.
     #[error("Scan Filter Uuid is invalid.")]
     InvalidScanFilterUuid,
+    /// The scan failed to start.
+    #[error("Scan failed to start.")]
+    StartFailure,
 }
 
 /// A receiver for asynchronous BLE scan results.
@@ -124,6 +127,10 @@ pub struct ScanRequestFfi {
     /// The priority of the scan, which influences how aggressively the system
     /// scans for devices.
     pub priority: ScanPriorityFfi,
+    /// Optional service data to filter for.
+    pub service_data: Option<Vec<Vec<u8>>>,
+    /// Optional service data mask.
+    pub service_data_mask: Option<Vec<u8>>,
 }
 
 /// Defines the priority for a BLE scan, affecting power consumption and
@@ -266,6 +273,8 @@ impl From<ScanRequest> for ScanRequestFfi {
         Self {
             filter_uuid: value.scan_filter.uuid.uuid.to_bytes().to_vec(),
             priority: value.scan_priority.into(),
+            service_data: value.scan_filter.service_data,
+            service_data_mask: value.scan_filter.service_data_mask,
         }
     }
 }
@@ -322,6 +331,18 @@ pub enum L2capConnectionError {
     /// The L2CAP connection was closed.
     #[error("L2CAP connection was closed.")]
     ConnectionClosed,
+    /// The L2CAP connection timed out.
+    #[error("L2CAP connection timed out.")]
+    ConnectionTimeout,
+    /// The packet size exceeds the maximum allowed size.
+    #[error("Exceed maximum packet size")]
+    ExceedMaxPacketSize,
+    /// The socket was not found.
+    #[error("Socket not found")]
+    SocketNotFound,
+    /// An I/O error occurred during the L2CAP connection.
+    #[error("L2CAP IO error")]
+    IoException,
 }
 
 /// Represents errors that can occur during GATT operations on the FFI layer.
@@ -683,6 +704,8 @@ mod tests {
             scan_filter: ScanFilter {
                 uuid: TypedBleUuid { uuid, uuid_type: BleUuidType::ServiceDataUuid },
                 allow_extended_adv: true,
+                service_data: Some(vec![1, 2]),
+                service_data_mask: Some(vec![0xFF, 0xFF]),
             },
             scan_priority: ScanPriority::Balanced,
         };
@@ -690,6 +713,8 @@ mod tests {
         let ffi_request = ScanRequestFfi::from(scan_request);
         assert_eq!(ffi_request.filter_uuid, vec![0x12, 0x34]);
         assert_eq!(ffi_request.priority, ScanPriorityFfi::Balanced);
+        assert_eq!(ffi_request.service_data, Some(vec![1, 2]));
+        assert_eq!(ffi_request.service_data_mask, Some(vec![0xFF, 0xFF]));
     }
 
     #[test]

@@ -4,7 +4,6 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  *
  * you may not use this file except in compliance with the License.
- *
  * You may obtain a copy of the License at
  *
  * http://www.apache.org/licenses/LICENSE-2.0
@@ -23,10 +22,11 @@
  */
 package com.goog.android.nearby.bleffi;
 
-import android.bluetooth.le.AdvertiseCallback;
 import android.bluetooth.le.AdvertiseData;
-import android.bluetooth.le.AdvertiseSettings;
+import android.bluetooth.le.AdvertisingSetCallback;
+import android.bluetooth.le.AdvertisingSetParameters;
 import android.bluetooth.le.BluetoothLeAdvertiser;
+import android.bluetooth.le.PeriodicAdvertisingParameters;
 import java.util.HashSet;
 import java.util.Set;
 import org.robolectric.annotation.Implementation;
@@ -34,26 +34,41 @@ import org.robolectric.annotation.Implements;
 
 @Implements(BluetoothLeAdvertiser.class)
 public class ShadowBluetoothLeAdvertiser {
-  private final Set<AdvertiseCallback> callbacks = new HashSet<>();
+  private final Set<AdvertisingSetCallback> callbacks = new HashSet<>();
   private AdvertiseData advertiseData;
 
   @Implementation
-  protected void startAdvertising(
-      AdvertiseSettings settings, AdvertiseData advertiseData, AdvertiseCallback callback) {
+  protected synchronized void startAdvertisingSet(
+      AdvertisingSetParameters parameters,
+      AdvertiseData advertiseData,
+      AdvertiseData scanResponse,
+      PeriodicAdvertisingParameters periodicParameters,
+      AdvertiseData periodicData,
+      AdvertisingSetCallback callback) {
     this.advertiseData = advertiseData;
     callbacks.add(callback);
+    notifyAll();
   }
 
   @Implementation
-  protected void stopAdvertising(AdvertiseCallback callback) {
+  protected synchronized void stopAdvertisingSet(AdvertisingSetCallback callback) {
     callbacks.remove(callback);
   }
 
-  public Set<AdvertiseCallback> getCallbacks() {
+  // Return true if startAdvertising is called within 5 seconds. Otherwise, return false.
+  public synchronized boolean waitForAdvertiseStarted() throws InterruptedException {
+    if (this.advertiseData != null) {
+      return true;
+    }
+    wait(5000);
+    return this.advertiseData != null;
+  }
+
+  public synchronized Set<AdvertisingSetCallback> getCallbacks() {
     return callbacks;
   }
 
-  public AdvertiseData getAdvertiseData() {
+  public synchronized AdvertiseData getAdvertiseData() {
     return advertiseData;
   }
 }

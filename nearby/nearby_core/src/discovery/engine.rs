@@ -1,4 +1,4 @@
-// Copyright 2025 Google LLC
+// Copyright 2026 Google LLC
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 //
@@ -18,246 +18,401 @@
 //
 // limitations under the License.
 //
-//
+
+#[cfg(test)]
+mod tests;
 
 mod device_state;
-mod fast_init_state;
-mod state_manager;
+pub(crate) mod state_manager;
+mod wakeup_state;
+pub(crate) use state_manager::DiscoveryEngineStateManagerImpl;
 
-use crate::broadcast::fast_init_scan::{FastInitScan, FastInitScanState};
-
-use crate::discovery::engine::state_manager::StateManager;
 use crate::discovery::{
     DeviceUniqueId, DiscoveredDeviceInfo, DiscoveryEngine, DiscoveryEnginePriority, DiscoveryError,
+    Result as DiscoveryResult,
 };
-use crate::medium::{MediumManager, MediumScanPriority, Rssi, ScanEvent, ScanMedium};
+use crate::medium::{MediumManager, MediumScanPriority, ScanEvent, ScanMedium};
+use crate::service_registration::cache::ServiceIdCache;
+use crate::service_registration::wakeup_scan::{WakeupScan, WakeupScanState};
 use crate::system_state::ScreenState;
 use async_trait::async_trait;
 use identity_codec::api::Codec;
+pub(crate) use identity_codec::api::{get_closest_time_slots, TIME_SLOT_DURATION_SECS};
 use log::{info, warn};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
-use tokio::sync::watch::Receiver;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use unified_protocol_common::ServiceId;
+
+pub(crate) const MAX_FIXED_IDENTITY_HASHES: usize = 64;
+
+/// Defines the internal state machine for the discovery engine V2.
+#[cfg_attr(test, mockall::automock)]
+#[allow(dead_code)]
+pub(crate) trait DiscoveryEngineStateManager: Send + Sync + 'static {
+    /// Sets or updates the overall discovery priority.
+    fn set_priority(
+        &mut self,
+        priority: DiscoveryEnginePriority,
+    ) -> DiscoveryResult<Option<ScanRequest>>;
+
+    /// Called when the screen state changes.
+    fn on_screen_state_changed(
+        &mut self,
+        state: ScreenState,
+    ) -> DiscoveryResult<Option<ScanRequest>>;
+
+    /// Called when a scan event is received.
+    fn on_scan_event(&mut self, event: ScanEvent);
+
+    /// Called when the discovery identity credentials have changed.
+    fn on_discovery_credential_changed(&mut self);
+
+    /// Returns a receiver for the current state of discovered devices.
+    fn subscribe_to_device_report(
+        &self,
+    ) -> watch::Receiver<HashMap<DeviceUniqueId, DiscoveredDeviceInfo>>;
+
+    /// Returns a receiver for the current state of detected wakeup signals.
+    fn subscribe_to_wakeup_scan_state(&self) -> watch::Receiver<WakeupScanState>;
+
+    /// Enables scanning for wakeup signals.
+    fn enable_wakeup_scan(&mut self) -> DiscoveryResult<Option<ScanRequest>>;
+
+    /// Disables scanning for wakeup signals.
+    fn disable_wakeup_scan(&mut self) -> DiscoveryResult<Option<ScanRequest>>;
+
+    /// Called when the fixed identity hashes have changed.
+    fn on_fixed_identity_hash_changed(
+        &mut self,
+        hashes: Vec<identity_codec::api::FixedIdentityHash>,
+    ) -> DiscoveryResult<Option<ScanRequest>>;
+
+    /// Returns a receiver for detected migration session IDs with connection info.
+    fn subscribe_to_migration_session_id(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<([u8; 7], Option<crate::medium::ScannedConnectionInfo>)>;
+}
 
 #[derive(Debug, Default, Clone, Eq, PartialEq)]
 pub(crate) struct ScanRequest {
     pub(crate) priority: MediumScanPriority,
     pub(crate) mediums: HashSet<ScanMedium>,
+    pub(crate) fixed_identity_hashes: Option<Vec<identity_codec::api::FixedIdentityHash>>,
 }
 
-/// The discovery engine.
-///
-/// This is the main entry point for all discovery-related operations. It manages the discovery
-/// lifecycle, including starting and stopping scans, processing scan results, and handling
-/// system events like screen state and credential changes.
-pub(crate) struct DiscoveryEngineImpl {
-    inner: EngineInner,
+/// The internal implementation of the `DiscoveryEngineV2`.
+pub(crate) struct DiscoveryEngineImpl<SM: DiscoveryEngineStateManager> {
+    inner: Arc<EngineInner<SM>>,
     screen_event_handle: JoinHandle<()>,
     scan_event_handle: JoinHandle<()>,
     discovery_credential_change_handle: JoinHandle<()>,
+    fixed_identity_hash_change_task_handle: JoinHandle<()>,
 }
 
-/// The inner state of the discovery engine, shared between the engine and its async tasks.
-#[derive(Clone)]
-struct EngineInner {
-    state_manager: Arc<Mutex<StateManager>>,
+struct EngineInner<SM: DiscoveryEngineStateManager> {
+    state_manager: Arc<Mutex<SM>>,
     medium_manager: Arc<dyn MediumManager>,
 }
 
-#[async_trait]
-impl DiscoveryEngine for DiscoveryEngineImpl {
-    async fn set_priority(&self, priority: DiscoveryEnginePriority) -> Result<(), DiscoveryError> {
-        info!("DiscoveryEngine: set_priority called with priority: {priority:?}");
-        if let Some(request) = {
-            // SAFETY: A poisoned lock is a panic condition and indicates a bug.
-            #[allow(clippy::unwrap_used)]
-            let mut state_manager = self.inner.state_manager.lock().unwrap();
-            state_manager.set_priority(priority)
-        } {
-            self.inner.update_scan(request.priority, request.mediums).await
-        } else {
-            Ok(())
-        }
-    }
-
-    fn discovered_device_info_list(
-        &self,
-    ) -> Receiver<HashMap<DeviceUniqueId, DiscoveredDeviceInfo>> {
-        // SAFETY: A poisoned lock is a panic condition and indicates a bug.
-        #[allow(clippy::unwrap_used)]
-        let state_manager = self.inner.state_manager.lock().unwrap();
-        state_manager.subscribe_to_device_report()
-    }
-
-    fn rssi_for_device(&self, device_unique_id: &DeviceUniqueId) -> Option<mpsc::Receiver<Rssi>> {
-        // SAFETY: A poisoned lock is a panic condition and indicates a bug.
-        #[allow(clippy::unwrap_used)]
-        let mut state_manager = self.inner.state_manager.lock().unwrap();
-        state_manager.subscribe_to_rssi_report(device_unique_id.clone())
-    }
-}
-
-impl Drop for DiscoveryEngineImpl {
+impl<SM: DiscoveryEngineStateManager> Drop for DiscoveryEngineImpl<SM> {
     fn drop(&mut self) {
         self.screen_event_handle.abort();
         self.scan_event_handle.abort();
         self.discovery_credential_change_handle.abort();
+        self.fixed_identity_hash_change_task_handle.abort();
     }
 }
 
-impl DiscoveryEngineImpl {
-    #[allow(unused)]
+impl<SM: DiscoveryEngineStateManager> DiscoveryEngineImpl<SM> {
     pub(crate) fn new(
+        state_manager: SM,
         identity_codec: Arc<dyn Codec>,
         medium_manager: Arc<dyn MediumManager>,
-        screen_state_watcher: Receiver<ScreenState>,
+        screen_state_watcher: watch::Receiver<ScreenState>,
+        registered_service_ids_listener: watch::Receiver<HashSet<ServiceId>>,
+        cache: Arc<dyn ServiceIdCache>,
     ) -> Self {
-        let state_manager = StateManager::new(
-            identity_codec.clone(),
-            HashSet::from_iter(medium_manager.supported_discovery_mediums().iter().copied()),
-        );
-        let inner =
-            EngineInner { state_manager: Arc::new(Mutex::new(state_manager)), medium_manager };
-        let screen_event_handle =
-            Self::subscribe_to_screen_events(inner.clone(), screen_state_watcher);
-        let scan_event_handle = Self::subscribe_to_scan_events(inner.clone());
-        let discovery_credential_change_handle =
-            Self::subscribe_to_discovery_credential_change(inner.clone(), identity_codec);
+        let inner = Arc::new(EngineInner {
+            state_manager: Arc::new(Mutex::new(state_manager)),
+            medium_manager,
+        });
 
-        Self { inner, screen_event_handle, scan_event_handle, discovery_credential_change_handle }
+        let screen_event_handle =
+            Self::spawn_screen_state_subscriber(inner.clone(), screen_state_watcher);
+        let scan_event_handle = Self::spawn_scan_event_subscriber(inner.clone());
+        let discovery_credential_change_handle =
+            Self::spawn_identity_change_subscriber(inner.clone(), identity_codec.clone());
+        let fixed_identity_hash_change_task_handle = Self::spawn_fixed_identity_hash_change_task(
+            inner.clone(),
+            identity_codec,
+            registered_service_ids_listener,
+            cache,
+        );
+
+        Self {
+            inner,
+            screen_event_handle,
+            scan_event_handle,
+            discovery_credential_change_handle,
+            fixed_identity_hash_change_task_handle,
+        }
     }
 
-    fn subscribe_to_screen_events(
-        inner: EngineInner,
-        mut screen_state_watcher: Receiver<ScreenState>,
+    fn spawn_fixed_identity_hash_change_task(
+        inner: Arc<EngineInner<SM>>,
+        identity_codec: Arc<dyn Codec>,
+        mut registered_service_ids_listener: watch::Receiver<HashSet<ServiceId>>,
+        cache: Arc<dyn ServiceIdCache>,
+    ) -> JoinHandle<()> {
+        tokio::spawn(async move {
+            let mut interval =
+                tokio::time::interval(tokio::time::Duration::from_secs(TIME_SLOT_DURATION_SECS));
+            let mut receiver = identity_codec.subscribe_to_discovery_credentials_changes();
+
+            loop {
+                tokio::select! {
+                    res = registered_service_ids_listener.changed() => {
+                        if res.is_err() {
+                            warn!("Registered service IDs listener closed.");
+                            break;
+                        }
+                        let _ = registered_service_ids_listener.borrow_and_update();
+                    }
+                    cred_res = receiver.changed() => {
+                        if cred_res.is_err() {
+                            warn!("Discovery credentials change channel closed.");
+                            break;
+                        }
+                        info!("DiscoveryEngineV2: credential change received -> recalculating fixed identity hashes");
+                    }
+                    _ = interval.tick() => {
+                        info!("Time slot interval ticked.");
+                    }
+                }
+                let service_ids = {
+                    let registered_set = registered_service_ids_listener.borrow();
+                    cache.sort_by_recency(&registered_set)
+                };
+                let now_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                let time_slots = get_closest_time_slots(now_secs);
+
+                let mut hashes = identity_codec.get_fixed_identity_hashes(service_ids, time_slots);
+
+                if hashes.len() > MAX_FIXED_IDENTITY_HASHES {
+                    warn!(
+                        "Exceeded {} Fixed Identity Hashes limit (got {}), truncating to {}",
+                        MAX_FIXED_IDENTITY_HASHES,
+                        hashes.len(),
+                        MAX_FIXED_IDENTITY_HASHES
+                    );
+                    hashes.truncate(MAX_FIXED_IDENTITY_HASHES);
+                }
+
+                let action = {
+                    #[allow(clippy::expect_used)]
+                    let mut sm =
+                        inner.state_manager.lock().expect("Discovery StateManager lock poisoned");
+                    sm.on_fixed_identity_hash_changed(hashes)
+                };
+                if let Ok(Some(request)) = action {
+                    if let Err(e) = inner.update_scan(request).await {
+                        warn!("Failed to update scan on wakeup hash changed: {e}");
+                    }
+                }
+            }
+        })
+    }
+
+    fn spawn_screen_state_subscriber(
+        inner: Arc<EngineInner<SM>>,
+        mut screen_state_watcher: watch::Receiver<ScreenState>,
     ) -> JoinHandle<()> {
         tokio::spawn(async move {
             loop {
                 let screen_state = *screen_state_watcher.borrow_and_update();
-                info!("Screen state: {screen_state:?}",);
-                if let Some(request) = {
-                    // SAFETY: A poisoned lock is a panic condition and indicates a bug.
-                    #[allow(clippy::unwrap_used)]
-                    let mut state_manager = inner.state_manager.lock().unwrap();
-                    state_manager.screen_state_changed(screen_state)
-                } {
-                    if let Err(e) = inner.update_scan(request.priority, request.mediums).await {
-                        warn!("Failed to update the screen state: {e}");
+                info!("DiscoveryEngineV2: Screen state changed to {screen_state:?}");
+
+                let action = {
+                    #[allow(clippy::expect_used)]
+                    let mut sm =
+                        inner.state_manager.lock().expect("Discovery StateManager lock poisoned");
+                    sm.on_screen_state_changed(screen_state)
+                };
+
+                match action {
+                    Ok(Some(request)) => {
+                        if let Err(e) = inner.update_scan(request).await {
+                            warn!("Failed to update scan on screen state change: {e}");
+                        }
                     }
+                    Ok(None) => {}
+                    Err(e) => warn!("Error processing screen state change: {e}"),
                 }
 
                 if screen_state_watcher.changed().await.is_err() {
-                    warn!("Failed to subscribe to screen state changes");
+                    warn!("Screen state observer channel closed.");
                     break;
-                };
+                }
             }
         })
     }
 
-    fn subscribe_to_scan_events(inner: EngineInner) -> JoinHandle<()> {
-        info!("DiscoveryEngine: subscribe_to_scan_events loop started");
+    fn spawn_scan_event_subscriber(inner: Arc<EngineInner<SM>>) -> JoinHandle<()> {
         tokio::spawn(async move {
             while let Some(event) = inner.medium_manager.scan_event().await {
-                // SAFETY: A poisoned lock is a panic condition and indicates a bug.
-                #[allow(clippy::unwrap_used)]
-                let mut state_manager = inner.state_manager.lock().unwrap();
-                match event {
-                    ScanEvent::Discovered { id, result } => {
-                        info!(
-                            "DiscoveryEngine: ScanEvent::Discovered: id={id:?}, result={result:?}"
-                        );
-                        state_manager.on_discovered(id, result)
-                    }
-                    ScanEvent::Rssi { id, rssi } => state_manager.on_rssi_update(id, rssi),
-                    ScanEvent::Lost { id } => {
-                        info!("DiscoveryEngine: ScanEvent::Lost: id={id:?}");
-                        state_manager.on_lost(id)
-                    }
-                };
+                #[allow(clippy::expect_used)]
+                let mut sm =
+                    inner.state_manager.lock().expect("Discovery StateManager lock poisoned");
+                sm.on_scan_event(event);
             }
         })
     }
 
-    /// Spawns a task to listen for discovery credential changes from the `IdentityCodec`.
-    ///
-    /// When a change is detected, it triggers a refresh in the `StateManager` to ensure all
-    /// discovered devices are still valid with the new credentials.
-    fn subscribe_to_discovery_credential_change(
-        inner: EngineInner,
+    fn spawn_identity_change_subscriber(
+        inner: Arc<EngineInner<SM>>,
         identity_codec: Arc<dyn Codec>,
     ) -> JoinHandle<()> {
         tokio::spawn(async move {
+            let mut receiver = identity_codec.subscribe_to_discovery_credentials_changes();
             loop {
-                if let Err(e) = identity_codec.discovery_credentials_changed().await {
+                if let Err(e) = receiver.changed().await {
                     warn!("Identity codec closed discovery credential change channel: {e}");
                     break;
-                };
-                // SAFETY: A poisoned lock is a panic condition and indicates a bug.
-                #[allow(clippy::unwrap_used)]
-                let mut state_manager = inner.state_manager.lock().unwrap();
-                state_manager.on_discovery_credential_refresh();
+                }
+                info!("DiscoveryEngineV2: credential change received -> calling on_discovery_credential_changed()");
+                #[allow(clippy::expect_used)]
+                let mut sm =
+                    inner.state_manager.lock().expect("Discovery StateManager lock poisoned");
+                sm.on_discovery_credential_changed();
+                info!("DiscoveryEngineV2: on_discovery_credential_changed() finished");
             }
         })
     }
 }
 
-impl EngineInner {
-    async fn update_scan(
-        &self,
-        priority: MediumScanPriority,
-        mediums: HashSet<ScanMedium>,
-    ) -> Result<(), DiscoveryError> {
+impl<SM: DiscoveryEngineStateManager> EngineInner<SM> {
+    async fn update_scan(&self, request: ScanRequest) -> DiscoveryResult<()> {
         info!(
-            "DiscoveryEngine: update_scan called with priority: {priority:?}, mediums: {mediums:?}"
+            "DiscoveryEngineV2: update_scan called with priority: {:?}, mediums: {:?}, fixed_identity_hashes: {:?}",
+            request.priority, request.mediums, request.fixed_identity_hashes
         );
         self.medium_manager
-            .update_scan(priority, mediums)
+            .update_scan(request.priority, request.mediums, request.fixed_identity_hashes)
             .await
             .map_err(DiscoveryError::MediumRequestFailure)
     }
 }
 
 #[async_trait]
-impl FastInitScan for DiscoveryEngineImpl {
-    fn fast_init_scan_state(&self) -> Receiver<FastInitScanState> {
-        // SAFETY: A poisoned lock is a panic condition and indicates a bug.
-        #[allow(clippy::unwrap_used)]
-        let state_manager = self.inner.state_manager.lock().unwrap();
-        state_manager.subscribe_to_fast_init_scan_state()
-    }
+impl<SM: DiscoveryEngineStateManager> DiscoveryEngine for DiscoveryEngineImpl<SM> {
+    async fn set_priority(&self, priority: DiscoveryEnginePriority) -> DiscoveryResult<()> {
+        info!("DiscoveryEngineV2: set_priority called with priority: {priority:?}");
+        let action = {
+            #[allow(clippy::expect_used)]
+            let mut sm =
+                self.inner.state_manager.lock().expect("Discovery StateManager lock poisoned");
+            sm.set_priority(priority)
+        }?;
 
-    async fn enable_fast_init_scan(&self) {
-        let Some(request) = ({
-            // SAFETY: A poisoned lock is a panic condition and indicates a bug.
-            #[allow(clippy::unwrap_used)]
-            let mut state_manager = self.inner.state_manager.lock().unwrap();
-            state_manager.enable_fast_init_scan()
-        }) else {
-            return;
-        };
-        if let Err(e) = self.inner.update_scan(request.priority, request.mediums).await {
-            warn!("Failed to update the state: {e}");
+        if let Some(request) = action {
+            self.inner.update_scan(request).await?;
         }
+        Ok(())
     }
 
-    async fn disable_fast_init_scan(&self) {
-        let Some(request) = ({
-            // SAFETY: A poisoned lock is a panic condition and indicates a bug.
-            #[allow(clippy::unwrap_used)]
-            let mut state_manager = self.inner.state_manager.lock().unwrap();
-            state_manager.disable_fast_init_scan()
-        }) else {
-            return;
+    fn discovered_device_info_list(
+        &self,
+    ) -> watch::Receiver<HashMap<DeviceUniqueId, DiscoveredDeviceInfo>> {
+        #[allow(clippy::expect_used)]
+        let sm = self.inner.state_manager.lock().expect("Discovery StateManager lock poisoned");
+        sm.subscribe_to_device_report()
+    }
+
+    async fn detect_session_id(
+        &self,
+        session_id: [u8; 7],
+        timeout: std::time::Duration,
+    ) -> DiscoveryResult<Option<crate::medium::BleIdentifier>> {
+        info!("DiscoveryEngineV2: detect_session_id called for session_id: {session_id:?} with timeout: {timeout:?}");
+        let mut rx = {
+            #[allow(clippy::expect_used)]
+            let sm = self.inner.state_manager.lock().expect("Discovery StateManager lock poisoned");
+            sm.subscribe_to_migration_session_id()
         };
-        if let Err(e) = self.inner.update_scan(request.priority, request.mediums).await {
-            warn!("Failed to update the state: {e}");
+
+        let detect_fut = async {
+            loop {
+                match rx.recv().await {
+                    Ok((detected_id, conn_info)) => {
+                        if detected_id == session_id {
+                            return conn_info;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break None,
+                }
+            }
+        };
+
+        match tokio::time::timeout(timeout, detect_fut).await {
+            Ok(Some(crate::medium::ScannedConnectionInfo::Ble { identifier })) => {
+                Ok(Some(identifier))
+            }
+            _ => Ok(None),
         }
     }
 }
 
-#[allow(unused_results)]
-#[allow(clippy::unwrap_used, clippy::panic)]
-#[cfg(test)]
-mod tests;
+#[async_trait]
+impl<SM: DiscoveryEngineStateManager> WakeupScan for DiscoveryEngineImpl<SM> {
+    fn wakeup_scan_state(&self) -> watch::Receiver<WakeupScanState> {
+        #[allow(clippy::expect_used)]
+        let sm = self.inner.state_manager.lock().expect("Discovery StateManager lock poisoned");
+        sm.subscribe_to_wakeup_scan_state()
+    }
+
+    async fn enable_wakeup_scan(&self) {
+        info!("DiscoveryEngineV2: enable_wakeup_scan called");
+        let action = {
+            #[allow(clippy::expect_used)]
+            let mut sm =
+                self.inner.state_manager.lock().expect("Discovery StateManager lock poisoned");
+            sm.enable_wakeup_scan()
+        };
+
+        match action {
+            Ok(Some(request)) => {
+                if let Err(e) = self.inner.update_scan(request).await {
+                    warn!("Failed to update scan on enable_wakeup_scan: {e}");
+                }
+            }
+            Ok(None) => {}
+            Err(e) => warn!("Error enabling wakeup scan: {e}"),
+        }
+    }
+
+    async fn disable_wakeup_scan(&self) {
+        info!("DiscoveryEngineV2: disable_wakeup_scan called");
+        let action = {
+            #[allow(clippy::expect_used)]
+            let mut sm =
+                self.inner.state_manager.lock().expect("Discovery StateManager lock poisoned");
+            sm.disable_wakeup_scan()
+        };
+
+        match action {
+            Ok(Some(request)) => {
+                if let Err(e) = self.inner.update_scan(request).await {
+                    warn!("Failed to update scan on disable_wakeup_scan: {e}");
+                }
+            }
+            Ok(None) => {}
+            Err(e) => warn!("Error disabling wakeup scan: {e}"),
+        }
+    }
+}

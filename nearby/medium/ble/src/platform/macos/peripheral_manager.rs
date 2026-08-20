@@ -23,11 +23,12 @@
 #![allow(unsafe_code)]
 
 use crate::api::uuids::BleUuid;
-use crate::api::{AdvertiseError, AdvertiseRequest, BleLibError, EncodingType};
+use crate::api::{AdvertiseRequest, BleLibError, EncodingType, L2capConnectionError};
 use crate::platform::macos::ascii85::encode;
+use crate::platform::macos::l2cap_channel::L2CAPChannel;
 use base64::Engine as _;
 use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
-use log::warn;
+use log::{info, warn};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, DeclaredClass};
@@ -38,14 +39,20 @@ use objc2_core_bluetooth::{
     CBPeripheralManagerDelegate, CBService, CBL2CAPPSM, CBUUID,
 };
 use objc2_foundation::{NSArray, NSError, NSMutableDictionary, NSString};
-use std::sync::RwLock;
-use tokio::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Duration;
+use tokio::sync::broadcast;
 
-pub struct RetainedCBPeripheralManager(Retained<CBPeripheralManager>);
+#[derive(Clone, Debug)]
+pub struct RetainedCBPeripheralManager(pub Retained<CBPeripheralManager>);
+unsafe impl Send for RetainedCBPeripheralManager {}
+unsafe impl Sync for RetainedCBPeripheralManager {}
 unsafe impl Send for PeripheralManager {}
 unsafe impl Sync for PeripheralManager {}
 
 const CHANNEL_SIZE: usize = 100;
+
+/// Maximum duration to wait for CoreBluetooth XPC daemon state transitions (e.g., PoweredOn or PSM publication).
+const XPC_STATE_TIMEOUT: Duration = Duration::from_millis(100);
 
 // Unused code: this powers the event stream via the use of a tokio sender.
 #[allow(dead_code)]
@@ -54,7 +61,7 @@ struct RetainedPeripheralManagerDelegate(Retained<PeripheralManagerDelegate>);
 #[allow(dead_code)]
 pub(crate) struct PeripheralManager {
     pub(crate) manager: RetainedCBPeripheralManager,
-    event_rx: RwLock<Option<Receiver<PeripheralManagerDelegateEvent>>>,
+    event_tx: broadcast::Sender<PeripheralManagerDelegateEvent>,
     delegate: RetainedPeripheralManagerDelegate,
     dispatch_queue: DispatchRetained<DispatchQueue>,
 }
@@ -64,8 +71,8 @@ unsafe impl Sync for PeripheralManagerDelegate {}
 
 impl PeripheralManager {
     pub(crate) fn new() -> Result<Self, BleLibError> {
-        let (tx, rx) = channel(CHANNEL_SIZE);
-        let delegate = PeripheralManagerDelegate::new(tx);
+        let (tx, _rx) = broadcast::channel(CHANNEL_SIZE);
+        let delegate = PeripheralManagerDelegate::new(tx.clone());
         let dyn_delegate: &ProtocolObject<dyn CBPeripheralManagerDelegate> =
             ProtocolObject::from_ref(&*delegate);
         let queue = DispatchQueue::new("peripheral_queue", DispatchQueueAttr::SERIAL);
@@ -80,12 +87,7 @@ impl PeripheralManager {
             }
         });
         let retained_delegate = RetainedPeripheralManagerDelegate(delegate);
-        Ok(Self {
-            manager,
-            event_rx: RwLock::new(Some(rx)),
-            delegate: retained_delegate,
-            dispatch_queue: queue,
-        })
+        Ok(Self { manager, event_tx: tx, delegate: retained_delegate, dispatch_queue: queue })
     }
 
     pub(crate) fn get_state(&self) -> CBManagerState {
@@ -108,7 +110,9 @@ impl PeripheralManager {
             let local_name_value = Retained::into_super(NSString::from_str(
                 match request.encoding_type {
                     EncodingType::Base64 => {
-                        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data.as_slice())
+                        // Align with Unified Protocol spec: encode using standard Base64 instead of URL-safe
+                        // unpadded Base64 to reconcile broadcaster and scanner behavior.
+                        base64::engine::general_purpose::STANDARD.encode(data.as_slice())
                     }
                     EncodingType::Base85 => encode(data.as_slice()),
                 }
@@ -160,13 +164,73 @@ impl PeripheralManager {
         unsafe { self.manager.0.isAdvertising() }
     }
 
-    pub(crate) fn subscribe_to_events(
-        &self,
-    ) -> Result<Receiver<PeripheralManagerDelegateEvent>, AdvertiseError> {
-        self.event_rx.write().map_err(|_| AdvertiseError::FailedToStart)?.take().ok_or_else(|| {
-            warn!("Subscribe should only be called once");
-            AdvertiseError::FailedToStart
-        })
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<PeripheralManagerDelegateEvent> {
+        self.event_tx.subscribe()
+    }
+
+    #[allow(clippy::expect_used)]
+    pub(crate) fn start_l2cap_server(&self) -> u16 {
+        let mut rx = self.subscribe();
+        let mut psm = 0;
+        // Reliable approach based on system state: poll the active CBManagerState directly from CoreBluetooth.
+        let mut is_powered_on = self.get_state() == CBManagerState::PoweredOn;
+        if !is_powered_on {
+            info!("start_l2cap_server: waiting for CBManagerState::PoweredOn...");
+            // 1. Wait for `bluetoothd` to initialize `CBPeripheralManager` and transition its state to `PoweredOn`.
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    let _ = tokio::time::timeout(XPC_STATE_TIMEOUT, async {
+                        while let Ok(event) = rx.recv().await {
+                            if let PeripheralManagerDelegateEvent::StateUpdated { state } = event {
+                                if state == CBManagerState::PoweredOn {
+                                    is_powered_on = true;
+                                    break;
+                                }
+                            }
+                        }
+                    })
+                    .await;
+                });
+            });
+            // Fallback check directly against the system state in case the delegate event was missed
+            if !is_powered_on && self.get_state() == CBManagerState::PoweredOn {
+                is_powered_on = true;
+            }
+        }
+
+        if is_powered_on {
+            info!("start_l2cap_server: CBManagerState::PoweredOn confirmed. Publishing L2CAP channel...");
+            unsafe {
+                self.manager.0.publishL2CAPChannelWithEncryption(false);
+            }
+            // 2. Wait for CoreBluetooth to publish the L2CAP channel and return the assigned PSM.
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    let _ = tokio::time::timeout(XPC_STATE_TIMEOUT, async {
+                        while let Ok(event) = rx.recv().await {
+                            if let PeripheralManagerDelegateEvent::DidPublishL2capChannel {
+                                psm: published_psm,
+                                error,
+                            } = event
+                            {
+                                if let Some(err) = error {
+                                    info!("didpublishl2capchannel failed with error {err}");
+                                } else {
+                                    info!("didpublishl2capchannel is called successfully");
+                                    psm = published_psm;
+                                }
+                                break;
+                            }
+                        }
+                    })
+                    .await;
+                });
+            });
+        } else {
+            warn!("start_l2cap_server: CBManagerState::PoweredOn timeout!");
+        }
+        info!("start_l2cap_server finished with PSM {psm}");
+        psm
     }
 }
 
@@ -179,7 +243,7 @@ define_class!(
      #[derive(Debug)]
      #[unsafe(super = NSObject)]
      #[name = "PeripheralManagerDelegate"]
-     #[ivars = Sender<PeripheralManagerDelegateEvent>]
+     #[ivars = broadcast::Sender<PeripheralManagerDelegateEvent>]
      pub(crate) struct PeripheralManagerDelegate;
 
     unsafe impl NSObjectProtocol for PeripheralManagerDelegate {}
@@ -188,10 +252,7 @@ define_class!(
         #[unsafe(method(peripheralManagerDidUpdateState:))]
         fn delegate_peripheralmanagerdidupdatestate(&self, peripheral: &CBPeripheralManager) {
             let state = unsafe { peripheral.state() };
-            if self.ivars()
-                    .try_send(PeripheralManagerDelegateEvent::StateUpdated {state}).is_err() {
-                        warn!("Failed to send StateUpdated event through channel");
-                    }
+            let _ = self.ivars().send(PeripheralManagerDelegateEvent::StateUpdated {state});
         }
 
         #[unsafe(method(peripheralManagerDidStartAdvertising:error:))]
@@ -203,15 +264,10 @@ define_class!(
             match error {
                 Some(error) => {
                     let error_string = error.localizedDescription().to_string();
-                    if self.ivars()
-                    .try_send(PeripheralManagerDelegateEvent::AdvertisingStartFailed(error_string)).is_err() {
-                        warn!("Failed to send AdvertisingStartFailed event through channel");
-                    }
+                    let _ = self.ivars().send(PeripheralManagerDelegateEvent::AdvertisingStartFailed(error_string));
                 }
                 None => {
-                    if self.ivars().try_send(PeripheralManagerDelegateEvent::AdvertisingStarted).is_err() {
-                        warn!("Failed to send AdvertisingStarted event through channel");
-                    }
+                    let _ = self.ivars().send(PeripheralManagerDelegateEvent::AdvertisingStarted);
                 }
             }
         }
@@ -258,9 +314,12 @@ define_class!(
         fn delegate_peripheralmanager_didpublishl2capchannel_error(
             &self,
             _peripheral: &CBPeripheralManager,
-            _psm: CBL2CAPPSM,
-            _error: Option<&NSError>,
-        ) {}
+            psm: CBL2CAPPSM,
+            error: Option<&NSError>,
+        ) {
+            let err_str = error.map(|e| e.localizedDescription().to_string());
+            let _ = self.ivars().send(PeripheralManagerDelegateEvent::DidPublishL2capChannel { psm, error: err_str });
+        }
 
         #[unsafe(method(peripheralManager:didUnpublishL2CAPChannel:error:))]
         fn delegate_peripheralmanager_didunpublishl2capchannel_error(
@@ -273,22 +332,38 @@ define_class!(
         #[unsafe(method(peripheralManager:didOpenL2CAPChannel:error:))]
         fn delegate_peripheralmanager_didopenl2capchannel_error(
             &self,
-            _peripheral: &CBPeripheralManager,
-            _channel: &CBL2CAPChannel,
-            _error: Option<&NSError>,
-        ) {}
+            peripheral: &CBPeripheralManager,
+            channel: &CBL2CAPChannel,
+            error: Option<&NSError>,
+        ) {
+            info!("l2cap channel is opened. error: {error:?}");
+            let retained_peripheral = Retained::from(peripheral);
+            let retained_channel = Retained::from(channel);
+
+            if error.is_none() {
+                info!("l2cap channel is opened OK");
+            }
+
+            let _ = self.ivars().send(
+                PeripheralManagerDelegateEvent::L2CAPChannelOpened(
+                    RetainedCBPeripheralManager(retained_peripheral),
+                    L2CAPChannel::new(retained_channel),
+                    error.map(|_| L2capConnectionError::FailedToConnect)));
+        }
     }
 );
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum PeripheralManagerDelegateEvent {
     StateUpdated { state: CBManagerState },
     AdvertisingStarted,
     AdvertisingStartFailed(String),
+    L2CAPChannelOpened(RetainedCBPeripheralManager, L2CAPChannel, Option<L2capConnectionError>),
+    DidPublishL2capChannel { psm: u16, error: Option<String> },
 }
 
 impl PeripheralManagerDelegate {
-    pub(crate) fn new(sender: Sender<PeripheralManagerDelegateEvent>) -> Retained<Self> {
+    pub(crate) fn new(sender: broadcast::Sender<PeripheralManagerDelegateEvent>) -> Retained<Self> {
         let this = PeripheralManagerDelegate::alloc().set_ivars(sender);
         // SAFETY: We are not setting any attributes that changes how `msg_send_id` handles memory management.
         unsafe { msg_send![super(this), init] }

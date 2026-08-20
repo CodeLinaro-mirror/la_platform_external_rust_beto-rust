@@ -21,6 +21,7 @@
 //
 
 /// Sqlite storage implementation.
+#[cfg(feature = "sqlite")]
 pub mod sqlite;
 
 /// Fake database storage implementation.

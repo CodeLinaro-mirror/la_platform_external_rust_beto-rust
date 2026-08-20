@@ -20,6 +20,7 @@
 //
 //
 
+use identity_provider::api::IdentityProviderError;
 use storage::StorageError;
 use thiserror::Error;
 
@@ -58,6 +59,9 @@ pub enum AuthenticationError {
     /// Authentication system internal error.
     #[error("Authentication system internal error.")]
     AuthenticationSystemInternalError,
+    /// Filter match failed.
+    #[error("Filter match failed.")]
+    FilterMatchFailed,
     /// Signature failure.
     #[error("Signature failure.")]
     SignatureFailure,
@@ -79,9 +83,15 @@ pub enum AuthenticationError {
     /// Credentials error.
     #[error("Credentials error")]
     CredentialsError(#[from] CredentialsError),
+    /// Filter error.
+    #[error("Filter error: {0:?}")]
+    FilterError(#[from] ssh_filter::SshfError),
     /// Encrypted identity feature is not enabled.
     #[error("Encrypted identity feature is not enabled.")]
     EncryptedIdentityFeatureNotEnabled,
+    /// Unsupported credential domain.
+    #[error("Unsupported credential domain.")]
+    UnsupportedCredentialDomain,
 }
 
 /// Credential management error type for identity manager.
@@ -111,4 +121,18 @@ pub enum CredentialsError {
     /// Failed to update V0 consumed salts.
     #[error("Failed to update V0 consumed salts")]
     V0ConsumedSaltsFailure,
+    /// Unsupported credential domain.
+    #[error("Unsupported credential domain")]
+    UnsupportedCredentialDomain,
+}
+
+impl From<IdentityProviderError> for AuthenticationError {
+    fn from(error: IdentityProviderError) -> Self {
+        match error {
+            IdentityProviderError::SignFailure => AuthenticationError::SignatureFailure,
+            IdentityProviderError::UpdateFailure => {
+                AuthenticationError::AuthenticationSystemInternalError
+            }
+        }
+    }
 }

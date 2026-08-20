@@ -20,10 +20,11 @@
 //
 //
 
+mod adhoc_network_tests;
+mod ble_network_tests;
 mod fake_ble_api;
-mod fake_ip_network_api;
 mod fake_mdns_api;
-mod fake_wifi_direct_api;
+pub(crate) mod fake_wifi_direct_api;
 mod fake_wifi_utilities_api;
 mod manager_tests;
-mod utils_tests;
+mod native_nfc_provider_test;

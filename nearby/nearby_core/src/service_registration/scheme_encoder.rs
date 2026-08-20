@@ -16,9 +16,11 @@
 
 use crate::api::VisibilityScope;
 use crate::service_registration::ServiceInfo;
-use identity_codec::api_v2::{SectionEncoding, SHORT_FORMAT_SERVICE_ID_LIMIT};
+use identity_codec::api::SectionEncoding;
 use std::cmp::min;
 use std::collections::HashMap;
+
+pub(super) const LEGACY_SERVICE_ID_LIMIT: u128 = 16384;
 
 /// `SchemeEncoderV2` is responsible for translating service registration requests into
 /// structured advertisement sections.
@@ -56,7 +58,9 @@ impl<'a> SchemeEncoderV2<'a> {
         let services = self.requests.get(&VisibilityScope::Everyone)?;
         let mut service_info_map = HashMap::new();
         for service in services {
-            if service.service_id.as_u128() < SHORT_FORMAT_SERVICE_ID_LIMIT {
+            // TODO: This is temporary to unblock ios, and need to migrate to v0.4 using specific format as specified in cl/947349917
+            // We trim SSI for legacy public services, limiting to 14-bit IDs (fits in 2 bytes LEB128).
+            if service.service_id.as_u128() < LEGACY_SERVICE_ID_LIMIT {
                 let _ = service_info_map.insert(service.service_id, None);
             }
         }
@@ -101,9 +105,11 @@ impl<'a> SchemeEncoderV2<'a> {
                 continue;
             }
 
+            // TODO: This is temporary to unblock ios, and need to migrate to v0.4 using specific format as specified in cl/947349917
+            // We trim SSI for legacy identity services, limiting to 14-bit IDs (fits in 2 bytes LEB128).
             let services_in_legacy: Vec<_> = services
                 .iter()
-                .filter(|s| s.service_id.as_u128() < SHORT_FORMAT_SERVICE_ID_LIMIT)
+                .filter(|s| s.service_id.as_u128() < LEGACY_SERVICE_ID_LIMIT)
                 .collect();
 
             if services_in_legacy.is_empty() {

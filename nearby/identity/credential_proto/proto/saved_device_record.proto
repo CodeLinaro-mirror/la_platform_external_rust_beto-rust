@@ -1,0 +1,52 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package nearby.internal;
+
+import "credential.proto";
+import "metadata.proto";
+
+// Represents a saved device record (SDR) on the local device.
+message SavedDeviceRecord {
+  // A unique randomly generated 64-bit ID representing this pairing record.
+  int64 id = 1;
+  // The local private signing key, encrypted by the KeyStore.
+  bytes encrypted_signing_private_key = 2;
+  // The local public signing key, shared with the peer.
+  bytes signing_public_key = 3;
+  // The remote peer's public key, received during pairing.
+  bytes peer_public_key = 4;
+  // Plaintext metadata received from the remote peer.
+  DeviceIdentityMetaData peer_metadata = 5;
+  // The visibility scope associated with this pairing record (Contacts by
+  // default).
+  VisibilityScope visibility_scope = 6;
+  // The time in millis from epoch when this record becomes effective.
+  int64 start_time_millis = 7;
+  // The time in millis from epoch when this record expires.
+  // Typically set to start_time_millis + 180 days.
+  int64 end_time_millis = 8;
+}
+
+message SavedDeviceRecords {
+  repeated SavedDeviceRecord records = 1;
+}
+
+// A collection of all saved device records.
+message SavedDeviceRecordBook {
+  // Key is the VisibilityScope enum cast to int32.
+  map<int32, SavedDeviceRecords> saved_device_records = 1;
+}

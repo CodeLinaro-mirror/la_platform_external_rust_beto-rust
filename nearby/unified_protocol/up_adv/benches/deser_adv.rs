@@ -32,12 +32,17 @@ use strum::IntoEnumIterator;
 use up_adv::buffer::{AdvBuffer, StackBuffer};
 use up_adv::credential::matched::EmptyMatchedCredential;
 use up_adv::deserialization_arena;
-use up_adv::extended::V1IdentityToken;
 use up_adv::legacy::serialize::UnencryptedEncoder;
+use up_adv::v0::IdentityToken;
 use up_adv::{
     credential::{book::*, v0::*, v1::*, *},
     deserialize_advertisement,
-    extended::{
+    legacy::{
+        data_elements::actions::{ActionBits, ActionsDataElement},
+        serialize::{AdvBuilder as LegacyAdvBuilder, LdtEncoder},
+    },
+    shared_data::TxPower,
+    v0::{
         data_elements::{GenericDataElement, TxPowerDataElement},
         deserialize::VerificationMode,
         serialize::{
@@ -45,11 +50,6 @@ use up_adv::{
             SectionEncoder, UnencryptedSectionEncoder,
         },
     },
-    legacy::{
-        data_elements::actions::{ActionBits, ActionsDataElement},
-        serialize::{AdvBuilder as LegacyAdvBuilder, LdtEncoder},
-    },
-    shared_data::TxPower,
 };
 
 const TEST_BUFFER_SIZE: usize = 250;
@@ -65,7 +65,7 @@ pub fn deser_adv_v1_encrypted(c: &mut Criterion) {
                     // num_sections of the identities to be tried
                     c.bench_function(
                         &format!(
-                            "Deser V1 encrypted: crypto={crypto_type:?}/mode={identity_type:?}/ids={num_identities}/sections={num_sections}"
+                            "Deser Standard encrypted: crypto={crypto_type:?}/mode={identity_type:?}/ids={num_identities}/sections={num_sections}"
                         ),
                         |b| {
                             let identities = (0..num_identities)
@@ -77,7 +77,7 @@ pub fn deser_adv_v1_encrypted(c: &mut Criterion) {
 
                             // take the first n identities, one section per identity
                             for identity in identities.iter().take(num_sections) {
-                                let broadcast_cm = V1BroadcastCredential::new(
+                                let broadcast_cm = BroadcastCredential::new(
                                     identity.key_seed,
                                     identity.identity_token,
                                 );
@@ -112,7 +112,7 @@ pub fn deser_adv_v1_encrypted(c: &mut Criterion) {
 }
 
 pub fn deser_adv_v1_plaintext(c: &mut Criterion) {
-    c.bench_function("Deser V1 plaintext: sections=1", |b| {
+    c.bench_function("Deser Standard plaintext: sections=1", |b| {
         let mut buffer = StackBuffer::<TEST_BUFFER_SIZE>::with_capacity(TEST_BUFFER_SIZE);
         let mut adv_builder = ExtendedAdvBuilder::new_unsalted(buffer);
 
@@ -139,7 +139,7 @@ pub fn deser_adv_v0_encrypted(c: &mut Criterion) {
             // measure worst-case performance -- the correct identities will be the last
             // num_sections of the identities to be tried
             c.bench_function(
-                &format!("Deser V0 encrypted: crypto={crypto_type:?}/ids={num_identities}"),
+                &format!("Deser Fixed encrypted: crypto={crypto_type:?}/ids={num_identities}"),
                 |b| {
                     let identities = (0..num_identities)
                         .map(|_| V0Identity::random(&mut rng))
@@ -148,7 +148,7 @@ pub fn deser_adv_v0_encrypted(c: &mut Criterion) {
                     let identity = &identities[0];
 
                     let broadcast_cm =
-                        V0BroadcastCredential::new(identity.key_seed, identity.identity_token);
+                        FixedBroadcastCredential::new(identity.key_seed, identity.identity_token);
 
                     let mut adv_builder = LegacyAdvBuilder::new_unsalted(LdtEncoder::<
                         CryptoProviderImpl,
@@ -189,7 +189,7 @@ pub fn deser_adv_v0_plaintext(c: &mut Criterion) {
 
     for &num_advs in &[1, 10, 100, 1000] {
         c.bench_function(
-            format!("Deser V0 plaintext with {num_advs} advertisements").as_str(),
+            format!("Deser Fixed plaintext with {num_advs} advertisements").as_str(),
             |b| {
                 b.iter(|| {
                     for _ in 0..num_advs {
@@ -211,7 +211,7 @@ pub fn deser_adv_v0_plaintext(c: &mut Criterion) {
     }
 }
 
-/// Benchmark decrypting a V0 advertisement with credentials built from the reversed list of
+/// Benchmark decrypting a Fixed advertisement with credentials built from the reversed list of
 /// identities
 fn run_with_v0_creds<C>(
     b: &mut Bencher,
@@ -271,7 +271,7 @@ fn run_with_v0_creds<C>(
     }
 }
 
-/// Benchmark decrypting a V1 advertisement with credentials built from the reversed list of
+/// Benchmark decrypting a Standard advertisement with credentials built from the reversed list of
 /// identities
 fn run_with_v1_creds<C>(
     b: &mut Bencher,
@@ -331,9 +331,7 @@ fn run_with_v1_creds<C>(
     }
 }
 
-fn add_des<I: SectionEncoder>(
-    sb: &mut SectionBuilder<&mut up_adv::extended::serialize::AdvBuilder, I>,
-) {
+fn add_des<I: SectionEncoder>(sb: &mut SectionBuilder<&mut up_adv::v0::serialize::AdvBuilder, I>) {
     sb.add_de(&TxPowerDataElement::from(TxPower::try_from(17).unwrap())).unwrap();
     sb.add_de(&GenericDataElement::try_from(100_u16.into(), &[0; 10]).unwrap()).unwrap();
 }
@@ -359,10 +357,10 @@ impl V0Identity {
             identity_token: V0IdentityToken::from(rng.gen::<[u8; V0_IDENTITY_TOKEN_LEN]>()),
         }
     }
-    /// Convert this `V0Identity` into a V0 discovery credential.
-    fn into_discovery_credential<C: CryptoProvider>(self) -> V0DiscoveryCredential {
+    /// Convert this `V0Identity` into a Fixed discovery credential.
+    fn into_discovery_credential<C: CryptoProvider>(self) -> FixedDiscoveryCredential {
         let hkdf = NpKeySeedHkdf::<C>::new(&self.key_seed);
-        V0DiscoveryCredential::new(
+        FixedDiscoveryCredential::new(
             self.key_seed,
             hkdf.v0_identity_token_hmac_key().calculate_hmac::<C>(self.identity_token.as_slice()),
         )
@@ -371,7 +369,7 @@ impl V0Identity {
 
 struct V1Identity {
     key_seed: [u8; 32],
-    identity_token: V1IdentityToken,
+    identity_token: IdentityToken,
 }
 
 impl V1Identity {
@@ -379,11 +377,11 @@ impl V1Identity {
     fn random<C: CryptoProvider>(rng: &mut C::CryptoRng) -> Self {
         Self { key_seed: rng.gen(), identity_token: rng.gen() }
     }
-    /// Convert this `V1Identity` into a `V1DiscoveryCredential`.
-    fn into_discovery_credential<C: CryptoProvider>(self) -> V1DiscoveryCredential {
+    /// Convert this `V1Identity` into a `DiscoveryCredential`.
+    fn into_discovery_credential<C: CryptoProvider>(self) -> DiscoveryCredential {
         let hkdf = NpKeySeedHkdf::<C>::new(&self.key_seed);
 
-        V1DiscoveryCredential::new(
+        DiscoveryCredential::new(
             self.key_seed,
             hkdf.v1_mic_short_salt_keys()
                 .identity_token_hmac_key()

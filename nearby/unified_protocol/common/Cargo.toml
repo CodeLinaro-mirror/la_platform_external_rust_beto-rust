@@ -8,8 +8,12 @@ license.workspace = true
 [dependencies]
 uuid = {workspace = true, features = ["v4"] }
 up_adv.workspace = true
+ssh_filter.workspace = true
 async-trait.workspace = true
 tokio = {workspace = true, features = ["full"]}
+log.workspace = true
+libc = { version = "0.2" }
+crossbeam-queue.workspace = true
 
 [lints]
 workspace = true

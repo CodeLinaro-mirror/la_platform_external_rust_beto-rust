@@ -48,7 +48,7 @@ rust_library(
         "//third_party/beto_core/nearby/presence/np_hkdf",
         "//third_party/beto_core/nearby/presence/xts_aes",
         "//third_party/rust/cfg_if/v1:cfg_if",
-        "//third_party/rust/jni/v0_21:jni",
+        "//third_party/rust/jni/v0_22:jni",
         "//third_party/rust/lazy_static/v1:lazy_static",
         "//third_party/rust/rand/v0_8:rand",
         "//third_party/rust/rand_chacha/v0_3:rand_chacha",

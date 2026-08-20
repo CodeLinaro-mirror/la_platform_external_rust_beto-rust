@@ -27,14 +27,14 @@ use serde::{Deserialize, Serialize};
 use up_adv::credential::{
     book::CredentialBookBuilder,
     matched::{MatchedCredential, MetadataMatchedCredential, WithMatchedCredential},
-    v1::{V1BroadcastCredential, V1DiscoveryCredential, V1},
+    standard::{BroadcastCredential, DiscoveryCredential, Standard},
     MatchableCredential,
 };
-use up_adv::extended::deserialize::{Section, V1DeserializedSection};
-use up_adv::extended::identity_hint::IdentityHint;
-use up_adv::extended::serialize::{AdvBuilder, MicEncryptedSectionEncoder};
-use up_adv::extended::{data_elements::TxPowerDataElement, V1IdentityToken};
 use up_adv::shared_data::TxPower;
+use up_adv::v0::deserialize::{DeserializedSection, Section};
+use up_adv::v0::identity_hint::IdentityHint;
+use up_adv::v0::serialize::{AdvBuilder, MicEncryptedSectionEncoder};
+use up_adv::v0::{data_elements::TxPowerDataElement, IdentityToken};
 use up_adv::{deserialization_arena, deserialize_advertisement, stack_buffer};
 
 mod fmt;
@@ -53,12 +53,12 @@ fn generate_data(_args: &Args) {
     // identity material
     let mut rng = <CryptoProviderImpl as CryptoProvider>::CryptoRng::new();
 
-    let identity_token = V1IdentityToken::from(rng.gen::<[u8; 16]>());
+    let identity_token = IdentityToken::from(rng.gen::<[u8; 16]>());
     let key_seed = rng.gen();
     let hkdf = np_hkdf::NpKeySeedHkdf::<CryptoProviderImpl>::new(&key_seed);
     let identity_hint = IdentityHint::from_byte(0x00);
 
-    let broadcast_cred = V1BroadcastCredential::new(key_seed, identity_token, identity_hint);
+    let broadcast_cred = BroadcastCredential::new(key_seed, identity_token, identity_hint);
 
     // Serialize and encrypt some identity metadata (sender-side)
     let sender_metadata = IdentityMetadata {
@@ -68,7 +68,7 @@ fn generate_data(_args: &Args) {
     };
     let sender_metadata_bytes = sender_metadata.to_bytes();
     let encrypted_sender_metadata = MetadataMatchedCredential::<Vec<u8>>::encrypt_from_plaintext::<
-        V1,
+        Standard,
         CryptoProviderImpl,
     >(&hkdf, identity_token, &sender_metadata_bytes);
 
@@ -86,7 +86,7 @@ fn generate_data(_args: &Args) {
     section_builder.add_to_advertisement::<CryptoProviderImpl>();
     let adv = adv_builder.into_advertisement();
 
-    let discovery_credential = V1DiscoveryCredential::new(
+    let discovery_credential = DiscoveryCredential::new(
         key_seed,
         identity_hint,
         hkdf.v1_mic_short_salt_keys()
@@ -97,7 +97,7 @@ fn generate_data(_args: &Args) {
             .calculate_hmac::<CryptoProviderImpl>(identity_token.bytes()),
     );
 
-    let credentials: [MatchableCredential<V1, MetadataMatchedCredential<_>>; 1] =
+    let credentials: [MatchableCredential<Standard, MetadataMatchedCredential<_>>; 1] =
         [MatchableCredential {
             discovery_credential,
             match_data: encrypted_sender_metadata.clone(),
@@ -112,12 +112,12 @@ fn generate_data(_args: &Args) {
     let contents =
         deserialize_advertisement::<_, _, CryptoProviderImpl>(arena, adv.as_slice(), &cred_book)
             .expect("Should be a valid advertisement")
-            .into_v1()
-            .expect("Should be V1");
+            .into_standard()
+            .expect("Should be Standard");
 
     let sections = contents.sections().collect::<Vec<_>>();
-    let matched: &WithMatchedCredential<_, _> = match &sections[0] {
-        V1DeserializedSection::Decrypted(d) => d,
+    let matched: &WithMatchedCredential<_, _> = match sections[0] {
+        DeserializedSection::Decrypted(d) => d,
         _ => panic!("this is a ciphertext adv"),
     };
     let section = matched.contents();

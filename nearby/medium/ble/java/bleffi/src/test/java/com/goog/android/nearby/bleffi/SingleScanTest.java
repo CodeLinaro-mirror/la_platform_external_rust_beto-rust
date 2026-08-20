@@ -62,8 +62,7 @@ public class SingleScanTest {
     Context context = ApplicationProvider.getApplicationContext();
     BluetoothAdapter adapter = context.getSystemService(BluetoothManager.class).getAdapter();
     ShadowBluetoothLeScanner shadowBluetoothLeScanner = shadowOf(adapter.getBluetoothLeScanner());
-    assertTrue(BleTest.initOnce(context));
-    BleTest bleTest = BleTest.create();
+    BleTest bleTest = BleTest.create(context);
     assertNotNull(bleTest);
 
     FfiScanRequest request =
@@ -74,11 +73,12 @@ public class SingleScanTest {
     List<ScanParams> activeScans = shadowBluetoothLeScanner.getActiveScans();
     assertFalse(activeScans.isEmpty());
     ScanParams firstScanParam = activeScans.get(0);
-    assertFalse(firstScanParam.scanFilters().isEmpty());
-    ScanFilter scanFilter = firstScanParam.scanFilters().get(0);
+    assertEquals(2, firstScanParam.scanFilters().size());
     ParcelUuid uuid = ParcelUuid.fromString(TEST_UUID);
-    assertEquals(uuid, scanFilter.getServiceUuid());
-    assertEquals(uuid, scanFilter.getServiceDataUuid());
+    ScanFilter filter0 = firstScanParam.scanFilters().get(0);
+    assertEquals(uuid, filter0.getServiceDataUuid());
+    ScanFilter filter1 = firstScanParam.scanFilters().get(1);
+    assertEquals(uuid, filter1.getServiceUuid());
     assertNotNull(firstScanParam.scanSettings());
     assertEquals(ScanSettings.SCAN_MODE_LOW_LATENCY, firstScanParam.scanSettings().getScanMode());
 

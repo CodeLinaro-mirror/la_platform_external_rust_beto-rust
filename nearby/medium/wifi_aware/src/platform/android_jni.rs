@@ -15,7 +15,9 @@
 //! Android-specific Wi-Fi Aware FFI JNI Stub implementation.
 
 use crate::{
-    WifiAwareConfig, WifiAwareError, WifiAwareMedium, WifiAwareNetworkInfo, WifiAwarePeer,
+    WifiAwareConnection, WifiAwareConnectionConfig, WifiAwareError, WifiAwareMedium, WifiAwarePeer,
+    WifiAwarePublishConfig, WifiAwarePublishHandle, WifiAwareSubscribeConfig,
+    WifiAwareSubscribeHandle,
 };
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
@@ -28,58 +30,26 @@ pub struct JniWifiAware;
 impl WifiAwareMedium for JniWifiAware {
     async fn start_publishing(
         &mut self,
-        _config: WifiAwareConfig,
+        _config: WifiAwarePublishConfig,
         _cancellation_token: CancellationToken,
-    ) -> Result<(), WifiAwareError> {
-        Err(WifiAwareError::NotAvailable)
-    }
-
-    async fn stop_publishing(&mut self) -> Result<(), WifiAwareError> {
-        Err(WifiAwareError::NotAvailable)
-    }
-
-    async fn start_accepting_connections(
-        &mut self,
-        _config: WifiAwareConfig,
-        _cancellation_token: CancellationToken,
-    ) -> Result<tokio::sync::mpsc::Receiver<WifiAwareNetworkInfo>, WifiAwareError> {
-        Err(WifiAwareError::NotAvailable)
-    }
-
-    async fn establish_nan_data_path(
-        &mut self,
-        _config: WifiAwareConfig,
-        _cancellation_token: CancellationToken,
-    ) -> Result<WifiAwareNetworkInfo, WifiAwareError> {
-        Err(WifiAwareError::NotAvailable)
-    }
-
-    async fn stop_accepting_connections(&mut self) -> Result<(), WifiAwareError> {
+    ) -> Result<Box<dyn WifiAwarePublishHandle>, WifiAwareError> {
         Err(WifiAwareError::NotAvailable)
     }
 
     async fn start_subscribing(
         &mut self,
-        _config: WifiAwareConfig,
+        _config: WifiAwareSubscribeConfig,
         _cancellation_token: CancellationToken,
-    ) -> Result<WifiAwarePeer, WifiAwareError> {
+    ) -> Result<Box<dyn WifiAwareSubscribeHandle>, WifiAwareError> {
         Err(WifiAwareError::NotAvailable)
     }
 
-    async fn stop_subscribing(&mut self) -> Result<(), WifiAwareError> {
-        Err(WifiAwareError::NotAvailable)
-    }
-
-    async fn initiate_connection(
+    async fn connect_to_publisher(
         &mut self,
-        _peer: WifiAwarePeer,
-        _config: WifiAwareConfig,
+        _peer: &WifiAwarePeer,
+        _config: WifiAwareConnectionConfig,
         _cancellation_token: CancellationToken,
-    ) -> Result<WifiAwareNetworkInfo, WifiAwareError> {
-        Err(WifiAwareError::NotAvailable)
-    }
-
-    async fn stop_connection(&mut self) -> Result<(), WifiAwareError> {
+    ) -> Result<Box<dyn WifiAwareConnection>, WifiAwareError> {
         Err(WifiAwareError::NotAvailable)
     }
 

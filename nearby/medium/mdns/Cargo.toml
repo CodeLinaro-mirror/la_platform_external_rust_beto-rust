@@ -7,8 +7,11 @@ license.workspace = true
 
 [features]
 jni = []
+"test-utils" = ["unified_protocol_common", "dep:unified_protocol_common_virtual_network"]
 
 [dependencies]
+unified_protocol_common = { workspace = true, optional = true }
+unified_protocol_common_virtual_network = { path = "../../unified_protocol/common/virtual_network", optional = true }
 async-trait.workspace = true
 cfg-if.workspace = true
 log.workspace = true
@@ -20,7 +23,7 @@ tokio-stream.workspace = true
 env_logger.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni.workspace = true
+jni = "0.22"
 uniffi = { workspace = true, features = ["tokio"] }
 
 [target.'cfg(all(not(blaze), not(target_os = "android")))'.dependencies]

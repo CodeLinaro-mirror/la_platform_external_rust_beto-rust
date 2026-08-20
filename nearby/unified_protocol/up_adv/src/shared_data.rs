@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Data types shared between V0 and V1 advertisements
+//! Data types shared between Fixed and Standard advertisements
 
 use sink::Sink;
 use strum_macros::FromRepr;
@@ -114,14 +114,14 @@ pub const MAX_DEVICE_NAME_LEN: usize = 9;
 /// Device information including a device type and a device name.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct DeviceInfo {
-    form_factor: FormFactor,
+    form_factor: DeviceType,
     name_truncated: bool,
     device_name: ArrayVec<[u8; MAX_DEVICE_NAME_LEN]>,
 }
 
 impl DeviceInfo {
     /// The device type.
-    pub fn device_type(&self) -> FormFactor {
+    pub fn device_type(&self) -> DeviceType {
         self.form_factor
     }
 
@@ -145,11 +145,11 @@ pub enum DeviceInfoMalformed {
     NameTooLong,
 }
 
-impl<'a> TryFrom<(FormFactor, bool, &'a [u8])> for DeviceInfo {
+impl<'a> TryFrom<(DeviceType, bool, &'a [u8])> for DeviceInfo {
     type Error = DeviceInfoMalformed;
 
     fn try_from(
-        (form_factor, name_truncated, device_name): (FormFactor, bool, &'a [u8]),
+        (form_factor, name_truncated, device_name): (DeviceType, bool, &'a [u8]),
     ) -> Result<Self, Self::Error> {
         if device_name.len() < MIN_DEVICE_NAME_LEN {
             Err(DeviceInfoMalformed::NameTooShort)
@@ -285,10 +285,10 @@ impl TryFrom<u8> for DiscoveryType {
     }
 }
 
-/// The form factor of a device.
+/// The type of a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, FromRepr, strum_macros::EnumIter)]
 #[repr(u8)]
-pub enum FormFactor {
+pub enum DeviceType {
     /// Unknown device type.
     #[default]
     Unknown = 0,
@@ -306,17 +306,17 @@ pub enum FormFactor {
     Watch = 6,
     /// An automotive system.
     Automotive = 7,
-    /// An extended reality (XR) device.
+    /// An v0 reality (XR) device.
     Xr = 8,
 }
 
-impl From<FormFactor> for u8 {
-    fn from(value: FormFactor) -> Self {
+impl From<DeviceType> for u8 {
+    fn from(value: DeviceType) -> Self {
         value as u8
     }
 }
 
-impl TryFrom<u8> for FormFactor {
+impl TryFrom<u8> for DeviceType {
     type Error = u8;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
@@ -370,7 +370,7 @@ mod tests {
     fn device_info_name_too_short() {
         assert_eq!(
             DeviceInfoMalformed::NameTooShort,
-            DeviceInfo::try_from((FormFactor::Phone, false, "abcd".as_bytes())).unwrap_err()
+            DeviceInfo::try_from((DeviceType::Phone, false, "abcd".as_bytes())).unwrap_err()
         );
     }
 
@@ -378,15 +378,15 @@ mod tests {
     fn device_info_name_too_long() {
         assert_eq!(
             DeviceInfoMalformed::NameTooLong,
-            DeviceInfo::try_from((FormFactor::Phone, false, "0123456789".as_bytes())).unwrap_err()
+            DeviceInfo::try_from((DeviceType::Phone, false, "0123456789".as_bytes())).unwrap_err()
         );
     }
 
     #[test]
     fn device_info_ok() {
         let device_info =
-            DeviceInfo::try_from((FormFactor::Phone, true, "abcde".as_bytes())).unwrap();
-        assert_eq!(device_info.device_type(), FormFactor::Phone);
+            DeviceInfo::try_from((DeviceType::Phone, true, "abcde".as_bytes())).unwrap();
+        assert_eq!(device_info.device_type(), DeviceType::Phone);
         assert!(device_info.name_truncated());
         assert_eq!(device_info.device_name(), "abcde".as_bytes());
     }
@@ -409,12 +409,12 @@ mod tests {
     #[test]
     fn test_form_factor_conversions() {
         for i in 0..=8 {
-            let ff = FormFactor::try_from(i);
+            let ff = DeviceType::try_from(i);
             assert!(ff.is_ok());
             if let Ok(ff) = ff {
                 assert_eq!(u8::from(ff), i);
             }
         }
-        assert!(FormFactor::try_from(9).is_err());
+        assert!(DeviceType::try_from(9).is_err());
     }
 }

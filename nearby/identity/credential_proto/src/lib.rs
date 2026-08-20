@@ -37,7 +37,7 @@ pub mod proto {
     pub use credential_rust_proto::*;
 }
 
-use unified_protocol_common::{FormFactor, VisibilityScope};
+use unified_protocol_common::{DeviceType, VisibilityScope};
 
 pub fn visibility_scope_to_proto(visibility: VisibilityScope) -> proto::VisibilityScope {
     match visibility {
@@ -75,31 +75,31 @@ pub fn proto_to_visibility_scope(
 }
 
 /// Converts a proto `DeviceType` to a local `DeviceType`.
-pub fn proto_to_device_type(value: proto::DeviceType) -> FormFactor {
+pub fn proto_to_device_type(value: proto::DeviceType) -> DeviceType {
     match value {
-        proto::DeviceType::Unknown => FormFactor::Unknown,
-        proto::DeviceType::Phone => FormFactor::Phone,
-        proto::DeviceType::Tablet => FormFactor::Tablet,
-        proto::DeviceType::Laptop => FormFactor::Laptop,
-        proto::DeviceType::Tv => FormFactor::Tv,
-        proto::DeviceType::Watch => FormFactor::Watch,
-        proto::DeviceType::Automotive => FormFactor::Automotive,
-        proto::DeviceType::Chromeos => FormFactor::Laptop,
-        _ => FormFactor::Unknown,
+        proto::DeviceType::Unknown => DeviceType::Unknown,
+        proto::DeviceType::Phone => DeviceType::Phone,
+        proto::DeviceType::Tablet => DeviceType::Tablet,
+        proto::DeviceType::Laptop => DeviceType::Laptop,
+        proto::DeviceType::Tv => DeviceType::Tv,
+        proto::DeviceType::Watch => DeviceType::Watch,
+        proto::DeviceType::Automotive => DeviceType::Automotive,
+        proto::DeviceType::Chromeos => DeviceType::Laptop,
+        _ => DeviceType::Unknown,
     }
 }
 
 /// Converts a local `DeviceType` to a proto `DeviceType`.
-pub fn device_type_to_proto(value: FormFactor) -> proto::DeviceType {
+pub fn device_type_to_proto(value: DeviceType) -> proto::DeviceType {
     match value {
-        FormFactor::Unknown => proto::DeviceType::Unknown,
-        FormFactor::Phone => proto::DeviceType::Phone,
-        FormFactor::Tablet => proto::DeviceType::Tablet,
-        FormFactor::Laptop => proto::DeviceType::Laptop,
-        FormFactor::Desktop => proto::DeviceType::Laptop,
-        FormFactor::Tv => proto::DeviceType::Tv,
-        FormFactor::Watch => proto::DeviceType::Watch,
-        FormFactor::Automotive => proto::DeviceType::Automotive,
-        FormFactor::Xr => proto::DeviceType::Unknown, // Or map to something else
+        DeviceType::Unknown => proto::DeviceType::Unknown,
+        DeviceType::Phone => proto::DeviceType::Phone,
+        DeviceType::Tablet => proto::DeviceType::Tablet,
+        DeviceType::Laptop => proto::DeviceType::Laptop,
+        DeviceType::Desktop => proto::DeviceType::Laptop,
+        DeviceType::Tv => proto::DeviceType::Tv,
+        DeviceType::Watch => proto::DeviceType::Watch,
+        DeviceType::Automotive => proto::DeviceType::Automotive,
+        DeviceType::Xr => proto::DeviceType::Unknown, // Or map to something else
     }
 }

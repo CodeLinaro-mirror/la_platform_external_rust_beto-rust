@@ -68,6 +68,8 @@ pub(crate) fn device_name() -> String {
             let _ = unsafe { GetComputerNameExW(ComputerNameDnsHostname, Some(PWSTR(buf.as_mut_ptr())), &mut size) };
             // Since this is a wide string, we must use UTF-16 here.
             String::from_utf16(&buf).ok().unwrap_or_default()
+        } else if #[cfg(target_os = "android")] {
+            get_system_property("ro.product.model").unwrap_or_else(|| "Android Device".to_string())
         } else if #[cfg(target_os = "linux")] {
             let name = hostname::get().unwrap_or_default();
             name.into_string().unwrap_or_default()
@@ -154,10 +156,45 @@ pub(crate) fn device_type() -> DeviceType {
                 }
             }
             DeviceType::Unknown
+        } else if #[cfg(target_os = "android")] {
+             get_android_device_type()
         } else if #[cfg(target_os = "linux")] {
             DeviceType::Unknown
         } else {
             DeviceType::Unknown
         }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn get_android_device_type() -> DeviceType {
+    let Some(characteristics) = get_system_property("ro.build.characteristics") else {
+        log::info!("Defaulting to Phone because ro.build.characteristics is missing");
+        return DeviceType::Phone;
+    };
+
+    if characteristics.contains("tablet") {
+        return DeviceType::Tablet;
+    }
+    if characteristics.contains("tv") {
+        return DeviceType::Tv;
+    }
+    if characteristics.contains("watch") {
+        return DeviceType::Watch;
+    }
+
+    log::info!("Defaulting to Phone because ro.build.characteristics={characteristics} does not contain tablet/tv/watch");
+    DeviceType::Phone
+}
+
+#[cfg(target_os = "android")]
+fn get_system_property(key: &str) -> Option<String> {
+    #[cfg(soong)]
+    {
+        rustutils::android::system_properties::read(key).unwrap_or_default()
+    }
+    #[cfg(not(soong))]
+    {
+        android_system_properties::AndroidSystemProperties::new().get(key)
     }
 }

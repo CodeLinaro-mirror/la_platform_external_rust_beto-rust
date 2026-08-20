@@ -16,7 +16,7 @@ crypto_provider.workspace = true
 crypto_provider_default = { workspace = true, default-features = false }
 
 cfg-if.workspace = true
-jni.workspace = true
+jni = "0.22"
 
 [features]
 default = ["rustcrypto"]

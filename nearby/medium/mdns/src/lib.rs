@@ -31,6 +31,10 @@ pub mod api;
 /// Platform-specific implementations.
 pub mod platform;
 
+/// Virtual mDNS module for multi-device simulation.
+#[cfg(feature = "test-utils")]
+pub mod virtual_mdns;
+
 /// A type alias for a boxed `MdnsApi` trait object.
 pub type Mdns = Box<dyn MdnsApi>;
 

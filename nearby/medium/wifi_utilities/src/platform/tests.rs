@@ -20,5 +20,8 @@
 //
 //
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "jni")))]
 mod android_tests;
+
+#[cfg(feature = "test-utils")]
+mod virtual_wifi_tests;

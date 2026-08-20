@@ -20,7 +20,10 @@
 
 //! Tests for the Android Wi-Fi Utilities implementation.
 
-use crate::platform::android::ffi::{WifiOperationModeFfi, WifiUtilitiesFfi, WifiUtilityErrorFfi};
+use crate::platform::android::ffi::{
+    WifiInfraInfoFfi, WifiInfraInfoListenerFfi, WifiOperationModeFfi, WifiUtilitiesFfi,
+    WifiUtilityErrorFfi,
+};
 use crate::platform::android::setup_wifi;
 use crate::{WifiOperationMode, WifiUtilityError};
 use async_trait::async_trait;
@@ -28,14 +31,30 @@ use serial_test::serial;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-#[derive(Debug)]
 struct MockWifiUtilitiesState {
     wifi_enabled: bool,
     p2p_supported: bool,
     aware_supported: bool,
     available_frequencies: HashMap<WifiOperationModeFfi, Result<Vec<u32>, WifiUtilityErrorFfi>>,
     connected_ap_frequency: Result<Option<u32>, WifiUtilityErrorFfi>,
+    connected_ap_ssid: Result<Option<String>, WifiUtilityErrorFfi>,
     scan_frequencies: Result<HashMap<u32, u32>, WifiUtilityErrorFfi>,
+    listener: Option<Arc<dyn WifiInfraInfoListenerFfi>>,
+}
+
+impl std::fmt::Debug for MockWifiUtilitiesState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MockWifiUtilitiesState")
+            .field("wifi_enabled", &self.wifi_enabled)
+            .field("p2p_supported", &self.p2p_supported)
+            .field("aware_supported", &self.aware_supported)
+            .field("available_frequencies", &self.available_frequencies)
+            .field("connected_ap_frequency", &self.connected_ap_frequency)
+            .field("connected_ap_ssid", &self.connected_ap_ssid)
+            .field("scan_frequencies", &self.scan_frequencies)
+            .field("listener", &self.listener.as_ref().map(|_| "WifiInfraInfoListenerFfi"))
+            .finish()
+    }
 }
 
 impl Default for MockWifiUtilitiesState {
@@ -46,7 +65,9 @@ impl Default for MockWifiUtilitiesState {
             aware_supported: false,
             available_frequencies: HashMap::new(),
             connected_ap_frequency: Ok(None),
+            connected_ap_ssid: Ok(None),
             scan_frequencies: Ok(HashMap::new()),
+            listener: None,
         }
     }
 }
@@ -85,6 +106,18 @@ impl WifiUtilitiesFfi for MockWifiUtilities {
 
     fn get_connected_ap_frequency(&self) -> Result<Option<u32>, WifiUtilityErrorFfi> {
         self.state.lock().unwrap().connected_ap_frequency.clone()
+    }
+
+    fn get_connected_ap_ssid(&self) -> Result<Option<String>, WifiUtilityErrorFfi> {
+        self.state.lock().unwrap().connected_ap_ssid.clone()
+    }
+
+    fn subscribe_wifi_infra_info(
+        &self,
+        listener: Arc<dyn WifiInfraInfoListenerFfi>,
+    ) -> Result<(), WifiUtilityErrorFfi> {
+        self.state.lock().unwrap().listener = Some(listener);
+        Ok(())
     }
 
     fn get_scan_frequencies(&self) -> Result<HashMap<u32, u32>, WifiUtilityErrorFfi> {
@@ -231,6 +264,86 @@ async fn test_get_connected_ap_frequency_error() {
         wifi_utils.get_connected_ap_frequency().unwrap_err(),
         WifiUtilityError::NotAvailable
     );
+}
+
+#[tokio::test]
+#[serial]
+async fn test_get_connected_ap_ssid_active_connection() {
+    let mock = get_mock();
+    {
+        let mut state = mock.state.lock().unwrap();
+        // STA is connected with SSID "MyAwesomeWifi".
+        state.connected_ap_ssid = Ok(Some("MyAwesomeWifi".to_string()));
+    }
+    let wifi_utils = crate::get().expect("Should be initialized");
+    assert_eq!(wifi_utils.get_connected_ap_ssid().unwrap(), Some("MyAwesomeWifi".to_string()));
+}
+
+#[tokio::test]
+#[serial]
+async fn test_get_connected_ap_ssid_no_connection() {
+    let mock = get_mock();
+    {
+        let mut state = mock.state.lock().unwrap();
+        // STA is not connected to any AP.
+        state.connected_ap_ssid = Ok(None);
+    }
+    let wifi_utils = crate::get().expect("Should be initialized");
+    assert_eq!(wifi_utils.get_connected_ap_ssid().unwrap(), None);
+}
+
+#[tokio::test]
+#[serial]
+async fn test_get_connected_ap_ssid_error() {
+    let mock = get_mock();
+    {
+        let mut state = mock.state.lock().unwrap();
+        state.connected_ap_ssid = Err(WifiUtilityErrorFfi::NotAvailable);
+    }
+    let wifi_utils = crate::get().expect("Should be initialized");
+    assert_eq!(wifi_utils.get_connected_ap_ssid().unwrap_err(), WifiUtilityError::NotAvailable);
+}
+
+#[tokio::test]
+#[serial]
+async fn test_get_wifi_infra_info_receiver() {
+    let mock = get_mock();
+    let wifi_utils = crate::get().expect("Should be initialized");
+
+    // Subscribe to get the receiver
+    let mut rx = wifi_utils.get_wifi_infra_info_receiver();
+
+    // Initial state should be None
+    assert_eq!(*rx.borrow(), None);
+
+    // Retrieve the registered mock listener
+    let listener = {
+        let state = mock.state.lock().unwrap();
+        state.listener.clone().expect("Listener should be registered")
+    };
+
+    // Trigger on_wifi_infra_info_changed with Some(WifiInfraInfoFfi)
+    listener.on_wifi_infra_info_changed(Some(WifiInfraInfoFfi {
+        ssid: "MyAwesomeWifi".to_string(),
+        connected_ap_frequency: 5180,
+        local_address: "192.168.1.100".to_string(),
+    }));
+
+    // Check that receiver got the update
+    assert!(rx.changed().await.is_ok());
+    assert_eq!(
+        *rx.borrow(),
+        Some(crate::WifiInfraInfo {
+            ssid: "MyAwesomeWifi".to_string(),
+            connected_ap_frequency: 5180,
+            local_address: "192.168.1.100".parse().unwrap(),
+        })
+    );
+
+    // Trigger with None
+    listener.on_wifi_infra_info_changed(None);
+    assert!(rx.changed().await.is_ok());
+    assert_eq!(*rx.borrow(), None);
 }
 
 #[tokio::test]

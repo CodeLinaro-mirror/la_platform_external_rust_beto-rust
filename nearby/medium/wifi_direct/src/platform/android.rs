@@ -145,7 +145,9 @@ impl TryFrom<ffi::WifiDirectGroupCreateResultFfi> for WifiDirectGroupCreateResul
                 .owner_ip_addr
                 .parse()
                 .map_err(|_| WifiDirectError::InvalidArgument)?,
+            scope_id: group.scope_id,
             group_token: WifiDirectGroupToken(group.group_token),
+            local_device_name: group.local_device_name,
         })
     }
 }
@@ -156,6 +158,7 @@ impl From<WifiDirectGroupJoinRequest> for ffi::WifiDirectGroupJoinRequestFfi {
             ssid: group.ssid,
             passphrase: group.passphrase,
             frequency_mhz: group.frequency_mhz,
+            target_device_name: group.target_device_name,
         }
     }
 }
@@ -170,6 +173,7 @@ impl TryFrom<ffi::WifiDirectClientNetworkInfoFfi> for WifiDirectClientNetworkInf
                 .interface_ip_addr
                 .parse()
                 .map_err(|_| WifiDirectError::InvalidArgument)?,
+            scope_id: network_info.scope_id,
             group_token: WifiDirectGroupToken(network_info.group_token),
         })
     }

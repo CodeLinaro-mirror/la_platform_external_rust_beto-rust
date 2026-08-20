@@ -12,9 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::analytics::ServiceId;
 use crate::analytics::{logger::AnalyticsLogger, AnalyticsEvent};
-use crate::{DiscoveryProtocol, ServiceId};
-use std::time::Instant;
 use tokio::time::{timeout, Duration};
 use unified_protocol_common::VisibilityScope;
 
@@ -23,10 +22,10 @@ async fn test_log_and_subscribe() -> Result<(), Box<dyn std::error::Error>> {
     let logger = AnalyticsLogger::new();
     let mut rx = logger.subscribe();
 
-    let real_start_time = Instant::now();
-    let expected_protocol = DiscoveryProtocol::Presence { service_id: ServiceId::from(1) };
+    let real_start_time = chrono::Utc::now();
+    let expected_service_id = ServiceId::from(1);
     let event = AnalyticsEvent::DiscoveryStarted {
-        protocol: expected_protocol.clone(),
+        service_id: expected_service_id,
         visibility_scope: VisibilityScope::Everyone,
     };
     logger.log(event.clone());
@@ -36,12 +35,12 @@ async fn test_log_and_subscribe() -> Result<(), Box<dyn std::error::Error>> {
     assert!(received_record.is_ok(), "Expected event to be Ok, but got Err: {received_record:?}");
     let received_inner_record = received_record?;
     assert!(
-        received_inner_record.time > real_start_time,
-        "Time from log() should be larger than caller start time"
+        received_inner_record.time >= real_start_time,
+        "Time from log() should be >= caller start time"
     );
-    let result_of_test =  match received_inner_record.event {
-        AnalyticsEvent::DiscoveryStarted { protocol, visibility_scope } => {
-            assert_eq!(protocol, expected_protocol, "Protocol mismatch");
+    let result_of_test = match received_inner_record.event {
+        AnalyticsEvent::DiscoveryStarted { service_id, visibility_scope } => {
+            assert_eq!(service_id, expected_service_id, "ServiceId mismatch");
             assert_eq!(visibility_scope, VisibilityScope::Everyone, "Visibility scope mismatch");
             Ok(())
         }
@@ -57,7 +56,7 @@ async fn test_multiple_subscribers() -> Result<(), Box<dyn std::error::Error>> {
     let mut rx2 = logger.subscribe();
 
     let event = AnalyticsEvent::DiscoveryStarted {
-        protocol: DiscoveryProtocol::Presence { service_id: ServiceId::from(1) },
+        service_id: ServiceId::from(1),
         visibility_scope: VisibilityScope::Everyone,
     };
     logger.log(event.clone());
